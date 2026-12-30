@@ -24,7 +24,7 @@
   const settings = $derived(measure.of(stream));
   const edgeUnit = $derived((schema?.parameters ?? []).find((parameter) => parameter.tag === "spectrum.start")?.unit ?? "Hz");
 
-  let frame = $state<DecodedFrame | null>(null);
+  let frame = $state.raw<DecodedFrame | null>(null);
   let header = $state<MeasureHeader | null>(null);
   $effect(() => {
     const current = stream;

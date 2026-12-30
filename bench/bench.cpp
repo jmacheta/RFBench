@@ -248,9 +248,9 @@ void local_stages(device::Frame const &frame, Options const &options) {
     traces("running", {clear_write, average, max_hold}, true);
   }
   server::SendQueue queue;
-  queue.set_streams("d", {{frame.stream, options.mode}});
+  queue.set_streams("d", {{frame.stream, options.mode == "all" ? server::Delivery::all : server::Delivery::latest}});
   stage("queue", [&] {
-    queue.push_frame("d", frame.stream, encoded);
+    queue.push_frame("d", frame.stream, encoded, false);
     std::ignore = queue.pop(std::chrono::milliseconds(0));
   });
 }

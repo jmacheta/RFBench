@@ -117,7 +117,9 @@ std::optional<std::string> unseen_port(measure::CalibrationInput const &input);
 // The ideal kit for an empty name.
 std::expected<measure::Kit, Refusal> stored_kit(std::string const &name);
 // calibration.kit.list, save and delete.
-Answer kit_request(std::string const &method, nlohmann::json const &params);
+[[nodiscard]] Answer kit_list(nlohmann::json const &params);
+[[nodiscard]] Answer kit_save(nlohmann::json const &params);
+[[nodiscard]] Answer kit_delete(nlohmann::json const &params);
 std::filesystem::path saved_path(std::string const &serial);
 
 // "s<receiving><driven>"; empty when the frame has none.

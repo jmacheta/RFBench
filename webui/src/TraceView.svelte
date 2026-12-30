@@ -1,23 +1,24 @@
 <script lang="ts">
+  import { applyKeyAction, writeToCenter } from "./lib/plot_gestures";
   import type { TileExports } from "./tile_ops";
   import { getContext, onMount } from "svelte";
   import uPlot from "uplot";
-  import { axisSetting, holdRange, withAxis, type Range } from "./lib/axis";
-  import { axisValues, channelValues, frameToPlotData, isStale, levelAxis, plotProvenance, stableLevelAxis, defaultLevelAxis, type PlotData, type PlotMarker, type PlotPoint, type PlotSeries, type PlotUnit, frameStep, tablePoints, levelsOfChannel } from "./lib/plot";
+  import { holdRange, withAxis, type Range } from "./lib/axis";
+  import { axisValues, frameToPlotData, isStale, levelAxis, plotProvenance, stableLevelAxis, type PlotUnit, frameStep, levelsOfChannel, seriesColor, seriesName } from "./lib/plot";
   import { latestFrames } from "./lib/latest";
-  import { cornerRows, plotLevel, plotX, readoutChannelIndex } from "./lib/readout";
-  import { measureOfFrame, type LimitSetting, type MarkerSetting, type Readout } from "./lib/measure";
-  import { failingOf, limitPieces, sampleLimitLine, worstLimits } from "./lib/limits";
+  import { cornerRows, plotX, readoutChannelIndex } from "./lib/readout";
+  import { measureOfFrame } from "./lib/measure";
+  import { worstLimits } from "./lib/limits";
   import { placeMarker } from "./lib/markers";
-  import { artOf, headlineOf, measurementOf, type MeasurementArt } from "./lib/measurement";
-  import { writableParameter } from "./lib/rendered";
+  import { headlineOf, measurementOf } from "./lib/measurement";
   import { measureOf } from "./lib/measure.svelte";
+  import { traceUnits } from "./lib/trace_units";
   import type { KeyAction } from "./lib/keys";
   import { applies, dataKind } from "./lib/data_kind";
   import { type Levels, type MenuItem } from "./lib/menu";
   import PlotMenu from "./PlotMenu.svelte";
   import TracePlot from "./TracePlot.svelte";
-  import { plannedRun, resultFrame, resultRange, runArt, runPoints, runSpan, underWay } from "./lib/run";
+  import { plannedRun, resultFrame, resultRange, runSpan, underWay } from "./lib/run";
   import type { Underlay } from "./lib/spectral2d";
   import Divider from "./Divider.svelte";
   import { partSizes } from "./lib/layout";
@@ -26,8 +27,7 @@
   import type { JsonValue, SchemaJson, SchemaStream, TableValue } from "./lib/panel";
   import type { DeviceSession } from "./lib/session.svelte";
   import { channelText, memoryTrace, type ViewPicture } from "./lib/picture";
-  import { seriesColor, seriesName } from "./lib/plot";
-  import { drawnMemories, drawnTraces, holds, markerTraceNo, mathApplied, memoryDash, memoryName, nameOf, type DrawnMemory } from "./lib/traces";
+  import { drawnTraces, holds, markerTraceNo, memoryName, nameOf } from "./lib/traces";
   import { channelLabel, isRunStream } from "./lib/views";
 
   let {
@@ -50,7 +50,7 @@
   const lastWriteSequence = $derived(session.lastWriteSequence);
   let showProvenance = $state(false);
 
-  let frame = $state<DecodedFrame | null>(null);
+  let frame = $state.raw<DecodedFrame | null>(null);
   // A stream's run, on its result stream alone.
   const run = $derived(isRunStream(schema, stream.id) ? (session.runs.status ?? (session.runs.plan === null ? null : plannedRun(session.runs.plan, session.runs.fields?.steps))) : null);
   // Before the first sweep of a run the last frame is the run's before.
@@ -62,7 +62,6 @@
   const limitCorner = $derived(worstLimits(measureOfFrame(frame)?.limits));
   const measurementCorner = $derived(headlineOf(measurementOf(measureOfFrame(frame)), frameStep(frame)));
   const deviceLevel = $derived(levelAxis(values, schema));
-  let memoryNotes = $state.raw<DrawnMemory[]>([]);
 
   const measure = $derived(measureOf(session));
   const streamId = $derived(stream.id);
@@ -85,8 +84,6 @@
   );
 
   const tileId = getContext<string>("tileId");
-  let units = $state.raw<PlotUnit[]>([]);
-  const plotSizes = $derived(partSizes(settings.sizes, units.length));
   let menu = $state<PlotMenu | null>(null);
   // plain state: the template never reads it
   let plots: Record<string, uPlot | null> = {};
@@ -99,186 +96,50 @@
     return () => off();
   });
 
-  $effect(() => {
+  const built = $derived.by(() => {
     const current = shown;
     if (current === null) {
-      units = [];
-      memoryNotes = [];
-      return;
+      return { units: [], memories: [] };
     }
     const counter = perf("plot");
     const begin = counter === null ? 0 : performance.now();
-    const data = frameToPlotData(current);
-    if (data === null) {
-      return;
-    }
-    const header = measureOfFrame(current);
-    const drawn = drawnMemories(measure.memoriesOf(streamId), current, traceSettings.traces, channels);
-    memoryNotes = drawn;
-    const entries = header?.traces ?? [];
-    const channelIds = data.series.map((series) => series.id);
-    const live = drawnTraces(current, traceSettings.traces, hidden, channels);
-    const readouts = header?.markers ?? [];
-    const markerSettings = traceSettings.markers;
-    const xs = axisValues(current.header.x);
-    // A split plot draws it only at the trace the measurement reads: the lowest-numbered one not blank.
-    const art = run === null ? artOf(measurementOf(header)) : runArt(run);
-    const marks = run === null ? null : runPoints(run);
-    const firstTrace = header?.traces[0]?.id;
-    const displayLine = applies.display_line.includes(dataKind(schema, stream, frameXUnit)) ? measure.displayLines[streamId] : undefined;
-    const plotArt = (drawn: boolean): MeasurementArt | null => {
-      if (art === null || !drawn) {
-        return null;
-      }
-      return {
-        bands: art.bands.map((band) => ({ from: plotX(band.from, data.xUnit), to: plotX(band.to, data.xUnit) })),
-        lines: art.lines.map((line) => ({ x: plotX(line.x, data.xUnit) })),
-        hlines: art.hlines?.map((hline) => ({ y: hline.y, dashed: hline.dashed })),
-        segments: art.segments?.map((segment) => ({ ...segment, from: plotX(segment.from, data.xUnit), to: plotX(segment.to, data.xUnit) })),
-        marks: art.marks.map((mark) => ({ x: plotX(mark.x, data.xUnit), y: mark.y, label: mark.label })),
-      };
-    };
-
-    const logX = canLog && logFrequency ? ("window" as const) : undefined;
-    const peaksOn = (lines: typeof live): PlotPoint[] =>
-      frameXUnit !== "Hz" ? [] : (marks ?? tablePoints(peakTables, channels, lines.map((line) => line.source))).map((point) => ({ ...point, x: plotX(point.x, data.xUnit) }));
-
-    const points = (keeps: (readout: Readout, setting: MarkerSetting | undefined, channelIndex: number | null) => boolean): PlotMarker[] =>
-      readouts.flatMap((readout) => {
-        const setting = markerSettings.find((marker) => marker.id === readout.id);
-        if (!readout.found || readout.x === undefined) {
-          return [];
-        }
-        const y = plotLevel(readout.y);
-        if (y === null) {
-          return [];
-        }
-        const channelIndex = readoutChannelIndex(readout, setting, channelIds, header, traceSettings.traces, firstChannel);
-        if (!keeps(readout, setting, channelIndex)) {
-          return [];
-        }
-        const ends = readout.left !== undefined && readout.right !== undefined ? { left: plotX(readout.left, data.xUnit), right: plotX(readout.right, data.xUnit) } : {};
-        return [{ id: readout.id, x: plotX(readout.x, data.xUnit), y, noise: readout.noise, noise_unit: readout.noise_unit, ...ends }];
-      });
-
-    const memoryDrawn = (readout: Readout, setting: MarkerSetting | undefined): boolean =>
-      readout.memory === undefined || drawn.some((memory) => holds(memory, setting, channels));
-
-    const liveSeries = (lines: typeof live): PlotSeries[] =>
-      lines.flatMap(({ id, name, index }) => (data.series[index] === undefined ? [] : [{ ...data.series[index], color: id, name }]));
-
-    const memorySeries = (memories: DrawnMemory[]): PlotSeries[] =>
-      memories.map(({ id, slot, name, frame: file }) => ({ id: name, unit: file.channels[0].unit, values: channelValues(file.channels[0]), dash: memoryDash(slot), color: id }));
-
-    /** null when the reference is missing: the line is not drawn then */
-    const referenceShift = (line: LimitSetting): { x: number; y: number } | null => {
-      if (line.relative !== true) {
-        return { x: 0, y: 0 };
-      }
-      if (line.reference === "ref_level") {
-        if ((header?.transducers ?? null) !== null) {
-          return null; // the reference level does not include the transducers
-        }
-        const parameter = (schema.parameters ?? []).find((candidate) => candidate.tag === "spectrum.ref_level");
-        const value = parameter === undefined ? undefined : values[parameter.id];
-        return typeof value === "number" ? { x: 0, y: value + (session.levelOffset ?? 0) + (header?.level_offset ?? 0) } : null;
-      }
-      // The server skips a marker on another channel than the line's target.
-      const target = line.channel ?? entries.find((entry) => entry.id === (line.trace_no ?? 1))?.source ?? "";
-      const readout = readouts.find((candidate) => candidate.id === line.reference && candidate.found && candidate.channel === target);
-      const level = readout === undefined || readout.x === undefined ? null : plotLevel(readout.y);
-      return level === null ? null : { x: readout?.x ?? 0, y: level };
-    };
-
-    /** The verdict is the server's. */
-    const limitSeries = (keeps: (line: LimitSetting) => boolean): PlotSeries[] =>
-      (traceSettings.limits ?? []).flatMap((line) => {
-        if (!measure.lineShown(streamId, line.id) || !keeps(line)) {
-          return [];
-        }
-        const shift = referenceShift(line);
-        if (shift === null) {
-          return [];
-        }
-        const entry = header?.limits?.lines.find((candidate) => candidate.id === line.id);
-        const failing = failingOf(entry, data.xUnit);
-        return [{ id: `line:${line.id}`, unit: data.series[0]?.unit ?? "", values: Float64Array.from(sampleLimitLine(line, data.x, data.xUnit, shift.x, shift.y)), dash: [6, 4], pieces: limitPieces(line, entry, data.xUnit, shift.x), failing }];
-      });
-
-    const names = (unitData: PlotData): { name: string; x: number; y: number }[] =>
-      drawn.flatMap((memory) => {
-        const series = unitData.series.find((candidate) => candidate.id === memory.name);
-        if (series === undefined) {
-          return [];
-        }
-        const last = series.values.length - 1;
-        return [{ name: memory.name, x: unitData.x[last] ?? 0, y: series.values[last] ?? 0 }];
-      });
-
-    // The first complete sweep's range is held, so the axis does not move from sweep to sweep.
-    const axisFor = (key: string, unitData: PlotData, lines: typeof live): Range | null => {
-      const unit = unitData.series[0]?.unit ?? "";
-      const own = axisSetting(settings, key, unit);
-      if (own !== null && own !== "auto") {
-        return own;
-      }
-      if (autoscale) {
-        return null;
-      }
-      if (run !== null) {
-        // A new run starts over.
-        const key = String(runSpan(run));
-        const held = heldLevels.key === key && run.unit !== "" ? heldLevels.range : null;
-        heldLevels = { key, range: resultRange(held, run, unitData.series.flatMap((series) => Array.from(series.values))) };
-        return heldLevels.range;
-      }
-      if (underlay?.axis != null) {
-        return underlay.axis;
-      }
-      // Corrected values and a math result have a unit and a level of their own.
-      const maths = traceSettings.traces.filter((trace) => lines.some((line) => line.id === trace.id) && mathApplied(trace, header)).map((trace) => `${trace.id}${trace.math}`);
-      const chain = header?.transducers ?? null;
-      if (deviceLevel !== null && chain === null && maths.length === 0) {
-        // the reference level is in dBFS: a calibrated trace stands `levelOffset` above it
-        const moved = (unit === "dBm" ? (session.levelOffset ?? 0) : 0) + (header?.level_offset ?? 0);
-        return { min: deviceLevel.min + moved, max: deviceLevel.max + moved };
-      }
-      const shownWindow = [unit, unitData.xUnit, unitData.x[0], unitData.x[unitData.x.length - 1], chain?.revision, header?.level_offset, ...maths].join(":");
-      return holdRange(`${tileId}:${key}`, shownWindow, current.header.complete !== false, () => defaultLevelAxis(unitData));
-    };
-
-    const overlayUnit = (): PlotUnit => {
-      const unitData: PlotData = { x: data.x, xUnit: data.xUnit, series: [...liveSeries(live), ...memorySeries(drawn), ...limitSeries(() => true)] };
-      return { key: "overlay", noDots: run !== null, data: unitData, axis: axisFor("overlay", unitData, live), markers: points(memoryDrawn), displayLine, art: plotArt(true), memoryNames: names(unitData), xs, readouts, logX, points: peaksOn(live) };
-    };
-
-    if (layout === "overlay" || live.length === 0) {
-      units = [overlayUnit()];
-    } else {
-      units = live.map((line) => {
-        const limits = limitSeries((limit) => (limit.channel === undefined || limit.channel === "" ? (limit.trace_no ?? 1) === line.id : limit.channel === line.source));
-        const unitData: PlotData = { x: data.x, xUnit: data.xUnit, series: [...liveSeries([line]), ...memorySeries(drawn.filter((memory) => memory.id === line.id)), ...limits] };
-        return {
-          key: `split-${line.id}`,
-          noDots: run !== null,
-          trace: line.id,
-          data: unitData,
-          axis: axisFor(`split-${line.id}`, unitData, [line]),
-          markers: points((readout, setting, channelIndex) =>
-            readout.memory !== undefined ? drawn.some((memory) => memory.id === line.id && holds(memory, setting, channels)) : channelIndex === line.index,
-          ),
-          displayLine,
-          art: plotArt(firstTrace === undefined ? line === live[0] : line.id === firstTrace),
-          memoryNames: names(unitData),
-          xs,
-          readouts,
-          logX,
-          points: peaksOn([line]),
-        };
-      });
-    }
+    const result = traceUnits({
+      frame: current,
+      schema,
+      values,
+      settings,
+      traceSettings,
+      hidden,
+      memories: measure.memory.of(streamId),
+      channels,
+      frameXUnit,
+      run,
+      logFrequency: canLog && logFrequency,
+      peakTables,
+      displayLine: applies.display_line.includes(dataKind(schema, stream, frameXUnit)) ? measure.displayLines[streamId] : undefined,
+      lineShown: (id) => measure.lineShown(streamId, id),
+      levelOffset: session.levelOffset,
+      deviceLevel,
+      underlayAxis: underlay?.axis ?? null,
+      hold: (key, window, complete, fit) => holdRange(`${tileId}:${key}`, window, complete, fit),
+      runRange,
+    });
     perfDone(counter, begin);
+    return result;
   });
+  const units = $derived<PlotUnit[]>(built.units);
+  const plotSizes = $derived(partSizes(settings.sizes, units.length));
+
+  function runRange(drawn: number[]): Range | null {
+    if (run === null) {
+      return null;
+    }
+    // A new run starts over.
+    const key = String(runSpan(run));
+    const held = heldLevels.key === key && run.unit !== "" ? heldLevels.range : null;
+    heldLevels = { key, range: resultRange(held, run, drawn) };
+    return heldLevels.range;
+  }
 
   // Asked by the step strip or the monitor's list.
   $effect(() => {
@@ -314,22 +175,11 @@
   }
 
   function applyAction(action: NonNullable<KeyAction>): void {
-    if (action.type === "markers") {
-      void measure.update(streamId, { markers: action.markers });
-      if (action.pick !== undefined) {
-        measure.pick(streamId, action.pick);
+    applyKeyAction(measure, streamId, action, (x) => {
+      if (frame?.header.x.unit === "Hz") {
+        void writeToCenter(session, x);
       }
-    } else {
-      void writeToCenter(action.x);
-    }
-  }
-
-  async function writeToCenter(x: number): Promise<void> {
-    const parameter = writableParameter(schema, "spectrum.center", session.values);
-    if (frame?.header.x.unit !== "Hz" || parameter === undefined) {
-      return;
-    }
-    await session.command([[parameter.id, x]]);
+    });
   }
 
   function levelsUnder(id: string): Levels | null {
@@ -340,7 +190,7 @@
     }
     const setting = traceSettings.markers.find((candidate) => candidate.id === id);
     const stored = readout.memory !== undefined;
-    const source = !stored ? frame : setting === undefined ? undefined : measure.memoriesOf(streamId).find((memory) => holds({ id: memory.trace, slot: memory.slot }, setting, channels))?.frame;
+    const source = !stored ? frame : setting === undefined ? undefined : measure.memory.of(streamId).find((memory) => holds({ id: memory.trace, slot: memory.slot }, setting, channels))?.frame;
     const index = !stored ? readoutChannelIndex(readout, setting, frame.channels.map((channel) => channel.id), header, traceSettings.traces, firstChannel) : 0;
     const channel = index === null ? undefined : source?.channels[index];
     return source === undefined || channel === undefined ? null : { xs: axisValues(source.header.x), levels: levelsOfChannel(channel) };
@@ -397,7 +247,7 @@
         if (series.id.startsWith("line:")) {
           return []; // the limit table lists them
         }
-        const memory = memoryNotes.find((note) => note.name === series.id);
+        const memory = built.memories.find((note) => note.name === series.id);
         if (memory !== undefined) {
           return [memoryTrace(name, memory, color)];
         }
@@ -409,7 +259,7 @@
         const readout = readouts[at];
         const setting = traceSettings.markers.find((marker) => marker.id === readout.id);
         if (readout.memory !== undefined && setting !== undefined) {
-          return { row, on: memoryName(markerTraceNo(setting, channels), readout.memory, traceSettings.traces, channels, measure.memoriesOf(streamId)) };
+          return { row, on: memoryName(markerTraceNo(setting, channels), readout.memory, traceSettings.traces, channels, measure.memory.of(streamId)) };
         }
         const index = readoutChannelIndex(readout, setting, channelIds, header, traceSettings.traces, firstChannel);
         return { row, on: all.find((trace) => trace.index === index)?.name ?? "" };
@@ -477,7 +327,7 @@
     {/each}
   </div>
   <PlotMenu bind:this={menu} {session} streamId={stream.id} />
-  <TraceReadout frame={shown} {schema} memories={memoryNotes} name={(id) => nameOf(id, traceSettings.traces, channels)} />
+  <TraceReadout frame={shown} {schema} memories={built.memories} name={(id) => nameOf(id, traceSettings.traces, channels)} />
   {#if showProvenance}
     <p class="provenance">{provenanceText}</p>
   {/if}

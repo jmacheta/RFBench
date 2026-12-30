@@ -120,7 +120,7 @@ measure::CalibrationInput input_of(ManualCalibration const &session) {
 
 } // namespace
 
-json DeviceManager::Impl::manual_event(DeviceEntry const &entry, std::string const &ended) {
+json manual_event(DeviceEntry const &entry, std::string const &ended) {
   json session; // null without one
   if(entry.manual != nullptr) {
     json steps = json::array();
@@ -168,10 +168,11 @@ void DeviceManager::Impl::check_manual(DeviceEntry &entry) {
   }
 }
 
-Answer DeviceManager::Impl::manual_start(DeviceEntry &entry, Vna const &vna, json const &params) {
-  if(entry.manual != nullptr) {
-    return refused("busy", "a manual calibration of " + entry.id + " is under way; finish or cancel it");
+Answer DeviceManager::Impl::manual_start(ClientId const & /*client*/, std::shared_ptr<DeviceEntry> const &held, Vna const &vna, json const &params) {
+  if(auto why = occupied(*held); why.has_value()) {
+    return std::unexpected(std::move(*why));
   }
+  DeviceEntry &entry = *held;
   auto const asked = params.find("ports");
   std::vector<unsigned> ports;
   if(asked != params.end() && asked->is_array()) {
@@ -228,8 +229,14 @@ Answer DeviceManager::Impl::manual_start(DeviceEntry &entry, Vna const &vna, jso
   return json::object();
 }
 
-Answer DeviceManager::Impl::manual_measure(ClientId const &client, std::shared_ptr<DeviceEntry> const &entry, Vna const &vna, json const &params) {
-  RFBENCH_ASSERT(entry->manual != nullptr);
+Answer DeviceManager::Impl::manual_measure(ClientId const &client, std::shared_ptr<DeviceEntry> const &held, Vna const &vna, json const &params) {
+  if(auto why = recording(*held); why.has_value()) {
+    return std::unexpected(std::move(*why));
+  }
+  if(held->manual == nullptr) {
+    return refused("bad_request", "there is no manual calibration of " + held->id);
+  }
+  auto const &entry = held;
   auto const step = params.value("step", json());
   if(!step.is_string() || !std::ranges::contains(entry->manual->steps, step.get<std::string>(), &ManualStep::id)) {
     return refused("bad_request", "step is no step of the calibration");
@@ -240,7 +247,12 @@ Answer DeviceManager::Impl::manual_measure(ClientId const &client, std::shared_p
   return json{{"operation", run->operation}};
 }
 
-Answer DeviceManager::Impl::manual_solve(DeviceEntry &entry) {
+Answer DeviceManager::Impl::manual_solve(ClientId const & /*client*/, std::shared_ptr<DeviceEntry> const &held, Vna const & /*vna*/,
+                                         json const & /*params*/) {
+  if(held->manual == nullptr) {
+    return refused("bad_request", "there is no manual calibration of " + held->id);
+  }
+  DeviceEntry &entry = *held;
   for(auto const &step : entry.manual->steps) {
     if(!entry.manual->measured.contains(step.id)) {
       return refused("bad_request", step.id + " is not measured");
@@ -277,46 +289,20 @@ Answer DeviceManager::Impl::manual_solve(DeviceEntry &entry) {
   return json{{"calibration", label_of(*entry.calibration, std::nullopt)}};
 }
 
-Answer DeviceManager::Impl::calibration_manual(ClientId const &client, std::shared_ptr<DeviceEntry> const &entry, Vna const &vna,
-                                               std::string const &method, json const &params) {
-  bool const abandon = method == "calibration.manual.abandon";
-  if(entry->job != nullptr && !(abandon && entry->manual != nullptr)) {
-    return refused("busy", entry->id + " is in use by a " + entry->job->kind);
+Answer DeviceManager::Impl::manual_abandon(ClientId const & /*client*/, std::shared_ptr<DeviceEntry> const &held, Vna const & /*vna*/,
+                                           json const & /*params*/) {
+  if(held->manual == nullptr) { // a job of something else is told of first
+    if(held->job != nullptr) {
+      return refused("busy", held->id + " is in use by a " + held->job->kind);
+    }
+    return refused("bad_request", "there is no manual calibration of " + held->id);
   }
-  if(entry->recording && (method == "calibration.manual.start" || method == "calibration.manual.measure")) {
-    return refused("busy", entry->id + " is recording");
+  if(held->job != nullptr) {
+    held->job->cancel(); // the running step's
   }
-  if(method == "calibration.manual.start") {
-    return manual_start(*entry, vna, params);
-  }
-  if(entry->manual == nullptr) {
-    return refused("bad_request", "there is no manual calibration of " + entry->id);
-  }
-  if(method == "calibration.manual.measure") {
-    return manual_measure(client, entry, vna, params);
-  }
-  if(method == "calibration.manual.solve") {
-    return manual_solve(*entry);
-  }
-  if(entry->job != nullptr) {
-    entry->job->cancel();
-  }
-  entry->manual.reset();
-  publish_manual(*entry);
+  held->manual.reset();
+  publish_manual(*held);
   return json::object();
-}
-
-// These name no device.
-void DeviceManager::Impl::do_kits(ClientId const &client, std::weak_ptr<Client> const &who, nlohmann::json const &id, std::string const &method,
-                                  json const &params, RequestLog const &log) {
-  QueuedAnswer answered;
-  {
-    device::Lock const lock{mutex}; // one writer of the kits file at a time
-    Answer const answer = kit_request(method, params);
-    answered = answer.has_value() ? queue_answer(queue_of(who), client, id, *answer, log)
-                                  : refuse(who, id, answer.error().code, answer.error().message, log);
-  }
-  write_answer(answered);
 }
 
 } // namespace rfbench::server

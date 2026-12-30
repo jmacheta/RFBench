@@ -43,7 +43,7 @@ std::optional<double> bounded(nlohmann::json const &params, char const *key, dou
   if(found == params.end() || found->is_null()) {
     return fallback;
   }
-  if(!found->is_number() || std::isnan(found->get<double>()) || found->get<double>() < 0 || found->get<double>() > high) {
+  if(!found->is_number() || found->get<double>() < 0 || found->get<double>() > high) {
     return std::nullopt;
   }
   return found->get<double>();
@@ -191,7 +191,7 @@ nlohmann::json DeviceMonitor::all_events() {
   return out;
 }
 
-nlohmann::json DeviceManager::Impl::monitor_event(DeviceEntry const &entry) {
+nlohmann::json monitor_event(DeviceEntry const &entry) {
   return event("monitor.status", {{"device", entry.id}, {"monitor", entry.monitor == nullptr ? nlohmann::json{} : entry.monitor->status()}});
 }
 
@@ -200,9 +200,7 @@ Answer DeviceManager::Impl::monitor_start(ClientId const &client, std::shared_pt
   if(entry->monitor != nullptr && entry->monitor->running) {
     return refused("busy", entry->id + " is being monitored");
   }
-  auto const named = params.find("stream");
-  auto const stream =
-      swept_stream(entry->cache.schema, named != params.end() && named->is_string() ? named->get<std::string>() : std::string{}, entry->id);
+  auto const stream = swept_stream(entry->cache.schema, text_of(params, "stream"), entry->id);
   if(!stream) {
     return std::unexpected(stream.error());
   }
@@ -325,8 +323,8 @@ bool DeviceManager::Impl::being_monitored(std::string const &name) const {
 }
 
 // Reads every file, so it runs on the worker pool.
-void DeviceManager::Impl::do_monitor_logs(std::weak_ptr<Client> const &who, nlohmann::json const &id, RequestLog const &log) {
-  post([this, who, id, log] {
+void DeviceManager::Impl::do_monitor_logs(MethodCall const &call) {
+  pool.post([this, caller = call.caller] {
     nlohmann::json listed = nlohmann::json::array();
     std::error_code failed;
     std::vector<std::string> names;
@@ -347,18 +345,15 @@ void DeviceManager::Impl::do_monitor_logs(std::weak_ptr<Client> const &who, nloh
         one["active"] = being_monitored(one["name"].get<std::string>());
       }
     }
-    reply(who, id, nlohmann::json{{"logs", std::move(listed)}}, log);
+    reply(caller, nlohmann::json{{"logs", std::move(listed)}});
   });
 }
 
-// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the request id and params, as every handler takes them
-void DeviceManager::Impl::do_monitor_delete(std::weak_ptr<Client> const &who, nlohmann::json const &id, nlohmann::json const &params,
-                                            RequestLog const &log) {
-  auto const given = params.find("name");
-  std::string const name = given != params.end() && given->is_string() ? given->get<std::string>() : std::string{};
+void DeviceManager::Impl::do_monitor_delete(MethodCall const &call) {
+  std::string const name = text_of(call.params, "name");
   std::error_code failed;
   if(!device::is_safe_file_name(name) || !std::filesystem::is_regular_file(monitor_file(name), failed)) {
-    reply_error(who, id, "bad_request", "there is no monitor log of that name", "", log);
+    reply(call.caller, refused("bad_request", "there is no monitor log of that name"));
     return;
   }
   bool active = false;
@@ -370,11 +365,11 @@ void DeviceManager::Impl::do_monitor_delete(std::weak_ptr<Client> const &who, nl
     }
   }
   if(active) {
-    reply_error(who, id, "busy", name + " is being written", "", log);
+    reply(call.caller, refused("busy", name + " is being written"));
   } else if(failed) {
-    reply_error(who, id, "io_error", "the log cannot be deleted: " + failed.message(), "", log);
+    reply(call.caller, refused("io_error", "the log cannot be deleted: " + failed.message()));
   } else {
-    reply(who, id, nlohmann::json::object(), log);
+    reply(call.caller, nlohmann::json::object());
   }
 }
 

@@ -24,9 +24,8 @@ bool take_flag(std::string_view text, bool &out) {
 }
 
 bool take_count(std::string_view text, std::uint64_t &out) {
-  auto const *const last = text.data() + text.size();
-  auto const [end, error] = std::from_chars(text.data(), last, out);
-  return error == std::errc{} && end == last;
+  auto const [end, error] = std::from_chars(text.data(), text.data() + text.size(), out);
+  return error == std::errc{} && end == text.data() + text.size();
 }
 
 bool take_real(std::string_view text, std::pair<double, double> range, double &out) {

@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
+  closeTab,
+  dropBlankTabs,
   followMode,
+  withRoot,
   partSizes,
   replaceTile,
   addTab,
@@ -533,5 +536,22 @@ describe("the edges of moving, dividing and reading back", () => {
     for (const active of [-1, 3, "1"]) {
       expect(read({ version: layout_version, active, tabs: [{ root: good }] })!.active).toBe(0);
     }
+  });
+});
+
+describe("the tabs of a workspace", () => {
+  const two = addTab(addTab(emptyWorkspace(), makeTile("sim:a", "s", "trace")), makeTile("sim:b", "", "trace"));
+  it("keeps the last tab, and the active one in range", () => {
+    expect(closeTab(two, 1).active).toBe(0);
+    expect(closeTab(closeTab(two, 1), 0).tabs).toHaveLength(1);
+  });
+  it("drops the tabs that show nothing of a device without plots", () => {
+    expect(dropBlankTabs(two, "sim:b").tabs).toHaveLength(1);
+    expect(dropBlankTabs(two, "sim:a")).toBe(two);
+  });
+  it("replaces the active tab's root", () => {
+    const root = makeTile("sim:a", "s", "trace");
+    expect(withRoot(two, root).tabs[1].root).toBe(root);
+    expect(withRoot(two, two.tabs[1].root)).toBe(two);
   });
 });

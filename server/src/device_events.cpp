@@ -74,7 +74,7 @@ std::shared_ptr<device::Frame const> over_last(std::shared_ptr<device::Frame con
 
 } // namespace
 
-void DeviceManager::Impl::offer_to_job(DeviceEntry &entry, std::shared_ptr<device::Frame const> const &raw) {
+void offer_to_job(DeviceEntry &entry, std::shared_ptr<device::Frame const> const &raw) {
   if(raw->swept.has_value() && entry.job != nullptr && raw->stream == entry.job->stream) {
     device::Lock const lock{entry.job->mutex};
     entry.job->arrived = std::chrono::steady_clock::now();
@@ -93,7 +93,7 @@ void DeviceManager::Impl::offer_to_job(DeviceEntry &entry, std::shared_ptr<devic
 
 // Everyone who asked to open is answered now.
 void DeviceManager::Impl::on_schema(DeviceEntry &entry, device::Schema schema, device::Values values, std::uint64_t sequence) {
-  std::vector<OpenWaiter> waiters;
+  std::vector<Caller> waiters;
   std::string opened;
   {
     device::Lock const lock{mutex};
@@ -141,7 +141,7 @@ void DeviceManager::Impl::on_schema(DeviceEntry &entry, device::Schema schema, d
     logging::server_log(device::Level::info, opened);
   }
   for(auto const &waiter : waiters) {
-    reply(waiter.client, waiter.id, nlohmann::json{{"device", entry.id}}, waiter.log);
+    reply(waiter, nlohmann::json{{"device", entry.id}});
   }
 }
 
@@ -199,7 +199,7 @@ std::optional<DeviceManager::Impl::Judging> DeviceManager::Impl::deliver_frame(D
   if(auto &last = entry.last_frames[frame->stream]; !running || last == nullptr || last->settings_sequence < frame->settings_sequence) {
     last = frame;
   }
-  Outgoing outgoing{.frame = frame, .schema = entry.cache.schema};
+  FrameToSend outgoing{.frame = frame, .schema = entry.cache.schema};
   for(ClientId const &watcher : entry.watchers) {
     send_frame(entry, watcher, outgoing);
   }
@@ -207,7 +207,7 @@ std::optional<DeviceManager::Impl::Judging> DeviceManager::Impl::deliver_frame(D
   return judging;
 }
 
-void DeviceManager::Impl::send_frame(DeviceEntry &entry, ClientId const &watcher, Outgoing &outgoing) {
+void DeviceManager::Impl::send_frame(DeviceEntry &entry, ClientId const &watcher, FrameToSend &outgoing) {
   RFBENCH_ASSERT(outgoing.frame != nullptr);
   device::Frame const &frame = *outgoing.frame;
   auto const client = clients.find(watcher);

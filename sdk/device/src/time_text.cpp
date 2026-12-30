@@ -67,7 +67,8 @@ Result<std::chrono::system_clock::time_point> parse_iso_utc(std::string_view tex
       micros = (micros * 10) + (digit - '0');
     }
   }
-  std::chrono::seconds const seconds = std::chrono::sys_days{date}.time_since_epoch() + hour + minute + second;
+  // Seconds first: days and hours are 32-bit on Windows, and the minutes of a far year overflow them.
+  auto const seconds = std::chrono::sys_seconds{std::chrono::sys_days{date}}.time_since_epoch() + hour + minute + second;
   // The system clock holds nanoseconds: a time that cannot convert without overflow is refused.
   constexpr std::int64_t nanos_max = std::numeric_limits<std::int64_t>::max();
   constexpr std::int64_t seconds_limit = nanos_max / std::nano::den;

@@ -529,7 +529,7 @@ TEST_F(Remote, ASchemaChangeAtTheRemoteIsReported) {
   std::string const id = other.open("sim:analyzer?speed=1000");
   auto device = opened(server.address("sim:analyzer%3Fspeed%3D1000"));
   ASSERT_NE(device, nullptr);
-  device->schema();
+  std::ignore = device->schema();
   ASSERT_TRUE(progress.acquire(*device, [this] { return !progress.frames.empty(); }).has_value());
   ASSERT_TRUE(other.call("device.write", {{"device", id}, {"changes", json::array({json::array({"unit.power", "dBmV"})})}}).contains("result"));
   ASSERT_TRUE(progress.acquire(*device, [this] { return progress.schema_changes > 0; }).has_value());

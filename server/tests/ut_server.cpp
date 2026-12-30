@@ -381,7 +381,7 @@ TEST_F(Server, AClientClosingADeviceAnotherUsesTellsTheOtherWhy) {
 TEST_F(Server, KeepsItsFilesOutOfTheUsersDataDirectory) {
   char const *const home = std::getenv("XDG_DATA_HOME"); // NOLINT(concurrency-mt-unsafe): nothing sets it now
   ASSERT_NE(home, nullptr);
-  EXPECT_EQ(std::filesystem::path{home}.parent_path(), std::filesystem::temp_directory_path());
+  EXPECT_TRUE(std::filesystem::equivalent(std::filesystem::path{home}.parent_path(), std::filesystem::temp_directory_path())) << home;
 }
 
 TEST_F(SimAnalyzer, NoFrameFollowsTheAnswerToUnwatchOrDeviceClosed) {

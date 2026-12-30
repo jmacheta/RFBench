@@ -400,6 +400,27 @@ export function emptyWorkspace(): Workspace {
   return { version: layout_version, tabs: [], active: 0, defaults: {} };
 }
 
+/** The same workspace when there is no tab or the root is the one it has. */
+export function withRoot(ws: Workspace, root: LayoutNode): Workspace {
+  const tab = ws.tabs[ws.active] as Layout | undefined;
+  return tab === undefined || root === tab.root ? ws : { ...ws, tabs: ws.tabs.map((entry, index) => (index === ws.active ? { ...entry, root } : entry)) };
+}
+
+/** The last tab stays. */
+export function closeTab(ws: Workspace, index: number): Workspace {
+  if (ws.tabs.length < 2) {
+    return ws;
+  }
+  const tabs = ws.tabs.filter((_, at) => at !== index);
+  return { ...ws, tabs, active: Math.min(index <= ws.active ? Math.max(0, ws.active - 1) : ws.active, tabs.length - 1) };
+}
+
+/** Without the tabs that show nothing of this device: it has nothing to plot. */
+export function dropBlankTabs(ws: Workspace, device: string): Workspace {
+  const tabs = ws.tabs.filter((entry) => !tilesOf(entry.root).every((tile) => tile.device === device && tile.stream === ""));
+  return tabs.length === ws.tabs.length ? ws : { ...ws, tabs, active: Math.max(0, Math.min(ws.active, tabs.length - 1)) };
+}
+
 export function addTab(ws: Workspace, root: LayoutNode): Workspace {
   return { ...ws, tabs: [...ws.tabs, { name: "", root }], active: ws.tabs.length };
 }

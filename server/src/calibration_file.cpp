@@ -10,6 +10,7 @@
 
 #include "rfbench/device/helpers.hpp"
 #include "rfbench/device/json.hpp"
+#include "write_file.hpp"
 
 namespace rfbench::server {
 
@@ -211,14 +212,7 @@ std::optional<std::string> unseen_port(measure::CalibrationInput const &input) {
   return std::nullopt;
 }
 
-std::filesystem::path saved_path(std::string const &serial) {
-  std::string name;
-  for(char const byte : serial) {
-    bool const plain = (byte >= 'a' && byte <= 'z') || (byte >= 'A' && byte <= 'Z') || (byte >= '0' && byte <= '9') || byte == '-';
-    name += plain ? byte : '_';
-  }
-  return user_data_directory("calibration") / (name + ".json");
-}
+std::filesystem::path saved_path(std::string const &serial) { return user_data_directory("calibration") / (file_safe(serial, '_') + ".json"); }
 
 std::vector<Complex> channel_of(device::Frame const &frame, unsigned receiving, unsigned driven) {
   std::string const id = std::format("s{}{}", receiving, driven);

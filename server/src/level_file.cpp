@@ -41,20 +41,11 @@ std::filesystem::path file_of(std::string const &key, std::string const &name) {
 
 } // namespace
 
-std::filesystem::path level_directory(std::string const &key) {
-  std::string name;
-  for(char const byte : key) {
-    bool const plain = (byte >= 'a' && byte <= 'z') || (byte >= 'A' && byte <= 'Z') || (byte >= '0' && byte <= '9') || byte == '-';
-    name += plain ? byte : '_';
-  }
-  return user_data_directory("level_calibration") / name;
-}
+std::filesystem::path level_directory(std::string const &key) { return user_data_directory("level_calibration") / file_safe(key, '_'); }
 
 bool valid_level_name(std::string const &name) {
-  return !name.empty() && name.size() <= max_name && name.front() != '.' && std::ranges::all_of(name, [](char byte) {
-    return (byte >= 'a' && byte <= 'z') || (byte >= 'A' && byte <= 'Z') || (byte >= '0' && byte <= '9') ||
-           std::string_view{" _.-"}.find(byte) != std::string_view::npos;
-  });
+  return !name.empty() && name.size() <= max_name && name.front() != '.' &&
+         std::ranges::all_of(name, [](char byte) { return is_plain(byte) || byte == ' ' || byte == '.'; });
 }
 
 nlohmann::json level_json(measure::LevelCalibration const &calibration) {

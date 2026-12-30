@@ -1674,6 +1674,7 @@ Settings measured_settings(rfbench::measure::MeasurementSpec spec) {
 
 // Every zero-span result carries it.
 constexpr char const *zero_span_caveat = "rise and fall are limited by the RBW";
+constexpr char const *spacing_caveat = "rise and fall are limited by the point spacing";
 
 // One real channel on the time axis from 0 to stop in s, with the RBW in the provenance.
 std::shared_ptr<Frame const> zero_span(std::vector<float> values, double stop = 0, std::string unit = "dBm",
@@ -2367,7 +2368,7 @@ TEST(Measure, ARectangularBurstTrainGivesItsBurstPowerOffLevelWidthPeriodAndDuty
   ASSERT_EQ(measurement.art.bands.size(), 3U);
   EXPECT_EQ(measurement.art.bands[0].from, 0.0);
   EXPECT_EQ(measurement.art.bands[0].to, 9.0);
-  EXPECT_TRUE(measurement.warnings.empty());
+  EXPECT_EQ(measurement.warnings, std::vector<std::string>{spacing_caveat});
 }
 
 TEST(Measure, ABurstWithLinearRampsGivesItsRiseAndFallTime) {
@@ -2399,6 +2400,29 @@ TEST(Measure, ABurstWithLinearRampsGivesItsRiseAndFallTime) {
   EXPECT_NEAR(row(measurement, "off_level").value.value(), -60.0, 1e-6);
 }
 
+// The pulses stand at places that are no multiple of the point spacing.
+TEST(Measure, ABurstTrainBetweenThePointsReadsItsWidthAndPeriodFinerThanTheSpacing) {
+  constexpr double period = 100.6;
+  constexpr double width = 31.4; // at half power
+  constexpr double ramp = 6;
+  std::vector<float> levels;
+  for(int point = 0; point < 501; ++point) {
+    double const from_middle = std::abs(std::fmod(point + 20.3, period) - (period / 2));
+    double const shape = std::clamp((((width + ramp) / 2) - from_middle) / ramp, 0.0, 1.0);
+    levels.push_back(dbm_of(1e-9 + (1e-2 * shape)));
+  }
+  Processor processor{measured_settings(spec_of("burst"))};
+  auto const result = processor.process(zero_span(levels, 500), schema(), 1);
+  ASSERT_TRUE(result.has_value());
+  ASSERT_TRUE(result->measurement.has_value());
+  auto const &measurement = *result->measurement;
+  EXPECT_NEAR(row(measurement, "width").value.value_or(0), width, 0.05);
+  EXPECT_NEAR(row(measurement, "period").value.value_or(0), period, 0.02);
+  EXPECT_NEAR(row(measurement, "rise").value.value_or(0), 0.8 * ramp, 0.1);
+  EXPECT_NEAR(row(measurement, "duty_cycle").value.value_or(0), 100 * width / period, 0.05);
+  EXPECT_TRUE(measurement.warnings.empty());
+}
+
 TEST(Measure, ASingleBurstAnswersNeedsTwoBurstsForPeriodAndDutyCycle) {
   // The period, repetition frequency and duty cycle need two bursts.
   std::vector<float> levels(10, dbm_of(1e-6));
@@ -2416,7 +2440,7 @@ TEST(Measure, ASingleBurstAnswersNeedsTwoBurstsForPeriodAndDutyCycle) {
   EXPECT_FALSE(row(measurement, "period").value.has_value());
   EXPECT_FALSE(row(measurement, "frequency").value.has_value());
   EXPECT_FALSE(row(measurement, "duty_cycle").value.has_value());
-  EXPECT_EQ(measurement.warnings, (std::vector<std::string>{"needs two bursts"}));
+  EXPECT_EQ(measurement.warnings, (std::vector<std::string>{"needs two bursts", spacing_caveat}));
 }
 
 TEST(Measure, ABurstCutByTheWindowEdgeLeavesTheWidthAndPeriodToTheCompleteOnes) {
@@ -2441,7 +2465,7 @@ TEST(Measure, ABurstCutByTheWindowEdgeLeavesTheWidthAndPeriodToTheCompleteOnes) 
   EXPECT_NEAR(row(measurement, "period").value.value(), 15.0, 1e-9); // x 10 to x 25
   ASSERT_TRUE(row(measurement, "duty_cycle").value.has_value());
   EXPECT_NEAR(row(measurement, "duty_cycle").value.value(), 66.65, 1e-2); // 100·width/15
-  EXPECT_TRUE(measurement.warnings.empty());
+  EXPECT_EQ(measurement.warnings, std::vector<std::string>{spacing_caveat});
 }
 
 TEST(Measure, AWindowWhoseBurstsTouchTheEdgesCarriesNoWidth) {
@@ -2679,7 +2703,7 @@ TEST(Measure, ABurstWithAFastRiseCarriesTheCaveatAfterTheReasons) {
   levels.insert(levels.end(), 10, dbm_of(1e-2));
   levels.insert(levels.end(), 10, dbm_of(1e-6));
   Processor processor{measured_settings(spec_of("burst"))};
-  auto const result = processor.process(zero_span(levels, 0.029), schema(), 1);
+  auto const result = processor.process(zero_span(levels, 0.0029), schema(), 1);
   ASSERT_TRUE(result.has_value());
   ASSERT_TRUE(result->measurement.has_value());
   auto const &measurement = *result->measurement;

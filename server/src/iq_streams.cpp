@@ -110,7 +110,7 @@ void DeviceManager::Impl::deliver_computed(DeviceEntry &entry, IqJob const &job,
   RFBENCH_ASSERT(computed != nullptr && entry.cache.spectrum_schema != nullptr);
   auto const frame = level_frame(entry, computed);
   entry.last_frames[frame->stream] = frame;
-  Outgoing outgoing{.frame = frame, .schema = *entry.cache.spectrum_schema};
+  FrameToSend outgoing{.frame = frame, .schema = *entry.cache.spectrum_schema};
   for(ClientId const &watcher : entry.watchers) {
     if(spec_of(entry.measures, watcher, frame->stream) == job.spec) {
       send_frame(entry, watcher, outgoing);

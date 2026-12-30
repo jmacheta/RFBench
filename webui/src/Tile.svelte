@@ -139,7 +139,7 @@
 
   const level = $derived(levelBadge(session.level, tile.stream));
   let uncalibrated = $state(false);
-  let frame = $state<DecodedFrame | null>(null);
+  let frame = $state.raw<DecodedFrame | null>(null);
   $effect(() => {
     const id = tile.stream;
     uncalibrated = false;
@@ -183,7 +183,7 @@
       channels: stream?.channels ?? [],
       traces: settings.traces,
       hidden: measure.hidden[tile.stream] ?? [],
-      memories: measure.memoriesOf(tile.stream),
+      memories: measure.memory.of(tile.stream),
       settings: tile.settings,
       unwrap: tile.settings.unwrap === true,
       timeDb: tile.settings.time_db === true && settings.time_domain?.mode === "bandpass",

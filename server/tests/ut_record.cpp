@@ -632,3 +632,9 @@ TEST_F(RecordServer, AManagerThatShutsDownFinishesItsRecording) {
 }
 
 } // namespace
+
+// A changed name would lose a saved calibration.
+TEST(FileSafe, KeepsLettersDigitsDashAndUnderscoreOnly) {
+  EXPECT_EQ(rfbench::server::file_safe("aZ0-_ .:/\\\xc4", '_'), "aZ0-_______");
+  EXPECT_EQ(rfbench::server::file_safe("aZ0-_ .", '-'), "aZ0-_--");
+}

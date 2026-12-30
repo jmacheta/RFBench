@@ -16,6 +16,7 @@ namespace rfbench::measure {
 namespace {
 
 constexpr std::string_view zero_span_caveat = "rise and fall are limited by the RBW";
+constexpr std::string_view spacing_caveat = "rise and fall are limited by the point spacing";
 
 // Peaks of noise: so few points long, and no higher over the rest.
 constexpr double noise_run_points = 3;
@@ -303,22 +304,21 @@ void run_burst(MeasurementResult &out, MeasurementSpec const &spec, MeasurementI
   if(split.complete.size() < 2) {
     out.warnings.emplace_back("needs two bursts");
   } else {
-    double period_sum = 0;
-    for(std::size_t k = 1; k < split.complete.size(); ++k) {
-      period_sum += prepared.x[split.complete[k].first] - prepared.x[split.complete[k - 1].first];
-    }
-    double const period = period_sum / static_cast<double>(split.complete.size() - 1);
+    auto const begins = [&](std::size_t first) { return power_crossing(prepared, first - 1, first, threshold_power); };
+    double const period =
+        (begins(split.complete.back().first) - begins(split.complete.front().first)) / static_cast<double>(split.complete.size() - 1);
     row_of(out, "period").value = period;
     row_of(out, "frequency").value = 1.0 / period;
     row_of(out, "duty_cycle").value = 100.0 * width / period;
   }
-  // Only when a measured rise or fall is faster than about 1/RBW; the reasons come first.
-  if(input.prov.rbw.has_value()) {
-    double const one_over_rbw = 1.0 / *input.prov.rbw;
-    auto const faster = [&out, one_over_rbw](char const *id) { return row_of(out, id).value.value_or(one_over_rbw) < one_over_rbw; };
-    if(faster("rise") || faster("fall")) {
-      out.warnings.emplace_back(zero_span_caveat);
-    }
+  // The reasons come first.
+  auto const an_edge_under = [&out](double limit) {
+    return row_of(out, "rise").value.value_or(limit) < limit || row_of(out, "fall").value.value_or(limit) < limit;
+  };
+  double const least_by_rbw = input.prov.rbw.has_value() ? 1.0 / *input.prov.rbw : 0;
+  double const least_by_spacing = 2 * (prepared.x[1] - prepared.x[0]); // a step reads as 0.8 of a spacing
+  if(an_edge_under(std::max(least_by_rbw, least_by_spacing))) {
+    out.warnings.emplace_back(least_by_rbw > least_by_spacing ? zero_span_caveat : spacing_caveat);
   }
 }
 

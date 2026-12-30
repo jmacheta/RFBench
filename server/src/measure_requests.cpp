@@ -320,75 +320,26 @@ DeviceManager::Impl::MeasureRequest::Reply DeviceManager::Impl::MeasureRequest::
                         {"max_delay", fit->max_delay}};
 }
 
-// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): method and device are different protocol fields; a wrapper type adds noise
-void DeviceManager::Impl::do_measure(ClientId const &client, std::weak_ptr<Client> const &who, nlohmann::json const &id, std::string const &method,
-                                     std::string const &device_id, nlohmann::json const &params, RequestLog const &log) {
-  using Handler = MeasureRequest::Reply (MeasureRequest::*)();
-  static constexpr std::array<std::pair<std::string_view, Handler>, 14> handlers{{
-      {"measure.set", &MeasureRequest::set},
-      {"measure.reset", &MeasureRequest::reset},
-      {"measure.store", &MeasureRequest::memory_store},
-      {"measure.clear", &MeasureRequest::memory_clear},
-      {"measure.save", &MeasureRequest::memory_save},
-      {"measure.load", &MeasureRequest::memory_load},
-      {"measure.limit.import", &MeasureRequest::limit_import},
-      {"measure.limit.export", &MeasureRequest::limit_export},
-      {"measure.ripple.import", &MeasureRequest::ripple_import},
-      {"measure.ripple.export", &MeasureRequest::ripple_export},
-      {"measure.transducer.import", &MeasureRequest::transducer_import},
-      {"measure.transducer.export", &MeasureRequest::transducer_export},
-      {"measure.fixture.import", &MeasureRequest::fixture_import},
-      {"measure.extension.auto", &MeasureRequest::extension_auto},
-  }};
-  QueuedAnswer answered;
-  {
-    device::Lock const lock{mutex};
-    answered = answer(
-        who, id,
-        [&]() RFBENCH_REQUIRES(mutex) -> Answer {
-          auto const found = find_entry(device_id);
-          if(!found.has_value()) {
-            return std::unexpected(found.error());
-          }
-          DeviceEntry &entry = **found;
-          auto const *const stream = trace_stream(entry.cache.schema, params);
-          if(stream == nullptr) {
-            return refused("bad_request", "stream names no trace stream of " + device_id);
-          }
-          MeasureRequest request{.entry = entry, .stream = *stream, .params = params, .key = {client, stream->id}};
-          // The dispatch only brings the methods of this table here.
-          auto reply = (request.*lookup(handlers, method).value())();
-          if(!reply.has_value()) {
-            return refused("bad_request", std::move(reply.error()));
-          }
-          show_again(entry, client, *stream);
-          return std::move(*reply);
-        }(),
-        log);
-  }
-  write_answer(answered);
-}
-
 // A change of layer 2 shows on the sweep already there; the next may take long or, on hold, never come.
 void DeviceManager::Impl::show_again(DeviceEntry &entry, ClientId const &client, device::Stream const &stream) {
   auto const last = entry.last_frames.find(stream.id);
   if(last == entry.last_frames.end() || last->second->y.has_value() || last->second->settings_sequence < entry.cache.settings_sequence) {
     return;
   }
-  Outgoing outgoing{.frame = last->second,
-                    .schema = stream.source.empty() || stream.id.ends_with(run_suffix) ? entry.cache.schema : *entry.cache.spectrum_schema};
+  FrameToSend outgoing{.frame = last->second,
+                       .schema = stream.source.empty() || stream.id.ends_with(run_suffix) ? entry.cache.schema : *entry.cache.spectrum_schema};
   send_frame(entry, client, outgoing);
 }
 
-void DeviceManager::Impl::drop_measures(DeviceEntry &entry, ClientId const &client) {
+void drop_measures(DeviceEntry &entry, ClientId const &client) {
   std::erase_if(entry.measures, [&client](auto const &held) { return held.first.first == client; });
   std::erase_if(entry.memories, [&client](auto const &held) { return held.first.first == client; });
 }
 
 // Null when the client gets the frame as it is. `input_extra` is merged into the `measure` header.
 // ponytail: processing and encoding per client under the manager mutex; share results of equal settings if many clients
-EncodedFrame DeviceManager::Impl::measured_frame(DeviceEntry &entry, ClientId const &client, std::shared_ptr<device::Frame const> const &frame,
-                                                 measure::Memory &memory, nlohmann::json const &input_extra) {
+EncodedFrame measured_frame(DeviceEntry &entry, ClientId const &client, std::shared_ptr<device::Frame const> const &frame, measure::Memory &memory,
+                            nlohmann::json const &input_extra) {
   auto held = entry.measures.find(std::pair{client, frame->stream});
   if(held == entry.measures.end()) {
     // With the default settings too, so that its frames carry the header's group delay before the client changes a setting.
@@ -441,7 +392,7 @@ EncodedFrame DeviceManager::Impl::measured_frame(DeviceEntry &entry, ClientId co
 }
 
 // Writes `false` to the parameter tagged `spectrum.continuous`, when the device has a writable one that is on.
-void DeviceManager::Impl::stop_continuous_run(DeviceEntry &entry, std::string const &stream, std::string const &reason) {
+void stop_continuous_run(DeviceEntry &entry, std::string const &stream, std::string const &reason) {
   if(entry.job != nullptr) {
     return; // the frames are the calibration's standards
   }

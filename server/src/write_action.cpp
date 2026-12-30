@@ -123,45 +123,30 @@ std::expected<device::Values, device::Error> parse_arguments(device::Schema cons
 } // namespace
 
 // Answered from the cache unless it asks for a refresh.
-void DeviceManager::Impl::do_read(std::weak_ptr<Client> const &who, nlohmann::json const &id, std::string const &device_id,
-                                  nlohmann::json const &params, RequestLog const &log) {
-  QueuedAnswer answered;
-  {
-    device::Lock const lock{mutex};
-    answered = [&]() RFBENCH_REQUIRES(mutex) -> QueuedAnswer {
-      auto const found = find_entry(device_id);
-      if(!found.has_value()) {
-        return refuse(who, id, found.error(), log);
-      }
-      auto const &entry = *found;
-      auto ids = ids_of(params);
-      if(!ids.has_value()) {
-        return refuse(who, id, ids.error(), log);
-      }
-      bool const refresh = params.contains("refresh") && params["refresh"].is_boolean() && params["refresh"].get<bool>();
-      if(!refresh) {
-        device::Values cached;
-        for(auto const &[vid, value] : entry->cache.values) {
-          if(ids->empty() || std::ranges::find(*ids, vid) != ids->end()) {
-            cached.emplace_back(vid, value);
-          }
-        }
-        return answer(who, id, nlohmann::json{{"values", device::to_json(cached)}}, log);
-      }
-      entry->runner->read(std::move(*ids), [this, who, id, entry, log](device::Result<device::Values> result) {
-        answer_read(*entry, who, id, std::move(result), log);
-      });
-      return {};
-    }();
+QueuedAnswer DeviceManager::Impl::do_read(MethodCall const &call, std::shared_ptr<DeviceEntry> const &entry) {
+  auto ids = ids_of(call.params);
+  if(!ids.has_value()) {
+    return queue_reply(call.caller, std::unexpected(ids.error()));
   }
-  write_answer(answered);
+  bool const refresh = call.params.contains("refresh") && call.params["refresh"].is_boolean() && call.params["refresh"].get<bool>();
+  if(!refresh) {
+    device::Values cached;
+    for(auto const &[vid, value] : entry->cache.values) {
+      if(ids->empty() || std::ranges::find(*ids, vid) != ids->end()) {
+        cached.emplace_back(vid, value);
+      }
+    }
+    return queue_reply(call.caller, nlohmann::json{{"values", device::to_json(cached)}});
+  }
+  entry->runner->read(std::move(*ids),
+                      [this, caller = call.caller, entry](device::Result<device::Values> result) { answer_read(*entry, caller, std::move(result)); });
+  return {};
 }
 
 // The watchers hear the values that differ.
-void DeviceManager::Impl::answer_read(DeviceEntry &entry, std::weak_ptr<Client> const &who, nlohmann::json const &id,
-                                      device::Result<device::Values> result, RequestLog const &log) {
+void DeviceManager::Impl::answer_read(DeviceEntry &entry, Caller const &caller, device::Result<device::Values> result) {
   if(!result) {
-    reply_error(who, id, std::string{device::enum_name(result.error().code)}, result.error().message, result.error().id, log);
+    reply(caller, std::unexpected(Refusal::of(result.error())));
     return;
   }
   {
@@ -182,101 +167,76 @@ void DeviceManager::Impl::answer_read(DeviceEntry &entry, std::weak_ptr<Client> 
       push_to_watchers(entry, values_event(entry, differing, entry.cache.settings_sequence));
     }
   }
-  reply(who, id, nlohmann::json{{"values", device::to_json(*result)}}, log);
+  reply(caller, nlohmann::json{{"values", device::to_json(*result)}});
 }
 
-void DeviceManager::Impl::do_write(std::weak_ptr<Client> const &who, nlohmann::json const &id, std::string const &device_id,
-                                   nlohmann::json const &params, RequestLog const &log) {
-  QueuedAnswer answered;
-  std::string write_line; // the debug line of a write the manager answers itself
-  {
-    device::Lock const lock{mutex};
-    answered = [&]() RFBENCH_REQUIRES(mutex) -> QueuedAnswer {
-      auto const found = find_entry(device_id, Need::use);
-      if(!found.has_value()) {
-        return refuse(who, id, found.error(), log);
-      }
-      auto const &entry = *found;
-      auto request = parse_changes(entry->cache.schema, params);
-      if(!request.has_value()) {
-        return refuse(who, id, request.error(), log);
-      }
-      if(entry->manual != nullptr) { // the sweeps taken so far would not fit the new setting
-        auto const held = std::ranges::find_if(request->changes, [&](auto const &change) {
-          return std::ranges::contains(entry->manual->held, change.first, &std::pair<device::Id, device::Value>::first);
-        });
-        if(held != request->changes.end()) {
-          return refuse(who, id, "busy", held->first + " is held by the manual calibration; finish or cancel it first", log);
-        }
-      }
-      nlohmann::json const asked = device::to_json(request->changes);
-      if(request->changes.empty()) { // every entry was refused: the device is not called
-        nlohmann::json results = write_results(request->slots, {});
-        write_line = "write " + entry->id + " " + device::json_text(asked) + " -> " + device::json_text(results);
-        return answer(who, id,
-                      nlohmann::json{{"results", std::move(results)},
-                                     {"changed", nlohmann::json::object()},
-                                     {"settings_sequence", entry->cache.settings_sequence}},
-                      log);
-      }
-      entry->runner->write(std::move(request->changes), [who, id, entry, slots = std::move(request->slots), asked,
-                                                         log](device::Result<device::WriteReport> result) {
-        if(!result) {
-          reply_error(who, id, std::string{device::enum_name(result.error().code)}, result.error().message, result.error().id, log);
-          return;
-        }
-        nlohmann::json results = write_results(slots, result->results);
-        logging::server_log(device::Level::debug, "write " + entry->id + " " + device::json_text(asked) + " -> " + device::json_text(results));
-        reply(who, id,
-              nlohmann::json{
-                  {"results", std::move(results)}, {"changed", device::to_json(result->changed)}, {"settings_sequence", result->settings_sequence}},
-              log);
-      });
-      return {};
-    }();
+// NOLINTNEXTLINE(readability-convert-member-functions-to-static): a handler like the others
+QueuedAnswer DeviceManager::Impl::do_write(MethodCall const &call, std::shared_ptr<DeviceEntry> const &entry) {
+  auto request = parse_changes(entry->cache.schema, call.params);
+  if(!request.has_value()) {
+    return queue_reply(call.caller, std::unexpected(request.error()));
   }
-  if(!write_line.empty()) {
-    logging::server_log(device::Level::debug, write_line); // outside the manager mutex
+  if(entry->manual != nullptr) { // the sweeps taken so far would not fit the new setting
+    auto const held = std::ranges::find_if(request->changes, [&](auto const &change) {
+      return std::ranges::contains(entry->manual->held, change.first, &std::pair<device::Id, device::Value>::first);
+    });
+    if(held != request->changes.end()) {
+      return queue_reply(call.caller, refused("busy", held->first + " is held by the manual calibration; finish or cancel it first"));
+    }
   }
-  write_answer(answered);
+  nlohmann::json const asked = device::to_json(request->changes);
+  if(request->changes.empty()) { // every entry was refused: the device is not called
+    nlohmann::json results = write_results(request->slots, {});
+    std::string note = "write " + entry->id + " " + device::json_text(asked) + " -> " + device::json_text(results);
+    QueuedAnswer answered = queue_reply(call.caller, nlohmann::json{{"results", std::move(results)},
+                                                                    {"changed", nlohmann::json::object()},
+                                                                    {"settings_sequence", entry->cache.settings_sequence}});
+    answered.note = std::move(note);
+    answered.note_level = device::Level::debug;
+    return answered;
+  }
+  entry->runner->write(std::move(request->changes), [caller = call.caller, entry, slots = std::move(request->slots),
+                                                     asked](device::Result<device::WriteReport> result) {
+    if(!result) {
+      reply(caller, std::unexpected(Refusal::of(result.error())));
+      return;
+    }
+    nlohmann::json results = write_results(slots, result->results);
+    logging::server_log(device::Level::debug, "write " + entry->id + " " + device::json_text(asked) + " -> " + device::json_text(results));
+    reply(caller, nlohmann::json{{"results", std::move(results)},
+                                 {"changed", device::to_json(result->changed)},
+                                 {"settings_sequence", result->settings_sequence}});
+  });
+  return {};
 }
 
 // The oN lets the action's progress and its done reach that client.
-void DeviceManager::Impl::do_run(ClientId const &client, std::weak_ptr<Client> const &who, nlohmann::json const &id, std::string const &device_id,
-                                 nlohmann::json const &params, RequestLog const &log) {
-  QueuedAnswer answered;
-  {
-    device::Lock const lock{mutex};
-    answered = [&]() RFBENCH_REQUIRES(mutex) -> QueuedAnswer {
-      auto const found = find_entry(device_id, Need::use);
-      if(!found.has_value()) {
-        return refuse(who, id, found.error(), log);
-      }
-      DeviceEntry const &entry = **found;
-      auto const action = params.find("action");
-      if(action == params.end() || !action->is_string()) {
-        return refuse(who, id, "bad_request", "there is no action", log);
-      }
-      std::string const name = action->get<std::string>();
-      device::Values arguments;
-      if(auto const asked = params.find("arguments"); asked != params.end()) {
-        if(!asked->is_object()) {
-          return refuse(who, id, "bad_request", "arguments is not an object", log);
-        }
-        auto parsed = parse_arguments(entry.cache.schema, name, *asked);
-        if(!parsed.has_value()) {
-          return refuse(who, id, std::string{device::enum_name(parsed.error().code)}, parsed.error().message, log, parsed.error().id);
-        }
-        arguments = std::move(*parsed);
-      }
-      auto operation = std::make_shared<Operation>();
-      operation->id = "o" + std::to_string(next_operation++);
-      operation->client = client;
-      operation->device = device_id;
-      operation->entry = *found;
-      // Before run(), so that a done callback already running finds and erases it.
-      operations.emplace(operation->id, operation);
-      operation->runner_op = entry.runner->run(name, std::move(arguments), [this, who, operation, log](device::Result<device::Values> result) {
+Answer DeviceManager::Impl::do_run(MethodCall const &call, std::shared_ptr<DeviceEntry> const &entry) {
+  auto const action = call.params.find("action");
+  if(action == call.params.end() || !action->is_string()) {
+    return refused("bad_request", "there is no action");
+  }
+  std::string const name = action->get<std::string>();
+  device::Values arguments;
+  if(auto const asked = call.params.find("arguments"); asked != call.params.end()) {
+    if(!asked->is_object()) {
+      return refused("bad_request", "arguments is not an object");
+    }
+    auto parsed = parse_arguments(entry->cache.schema, name, *asked);
+    if(!parsed.has_value()) {
+      return std::unexpected(Refusal::of(parsed.error()));
+    }
+    arguments = std::move(*parsed);
+  }
+  auto operation = std::make_shared<Operation>();
+  operation->id = "o" + std::to_string(next_operation++);
+  operation->client = call.client;
+  operation->device = entry->id;
+  operation->entry = entry;
+  // Before run(), so that a done callback already running finds and erases it.
+  operations.emplace(operation->id, operation);
+  operation->runner_op =
+      entry->runner->run(name, std::move(arguments), [this, who = call.caller.who, operation](device::Result<device::Values> result) {
         {
           device::Lock const guard{mutex};
           operations.erase(operation->id);
@@ -287,40 +247,36 @@ void DeviceManager::Impl::do_run(ClientId const &client, std::weak_ptr<Client> c
           reply_event(who, event("operation.done", {{"operation", operation->id}, {"error", device::to_json(result.error())}}));
         }
       });
-      return answer(who, id, nlohmann::json{{"operation", operation->id}}, log);
-    }();
-  }
-  write_answer(answered); // the answer is queued before the mutex is released
+  return nlohmann::json{{"operation", operation->id}}; // queued before the mutex is released
 }
 
-// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): id and params are different protocol fields; a wrapper type adds noise
-void DeviceManager::Impl::do_cancel(std::weak_ptr<Client> const &who, nlohmann::json const &id, nlohmann::json const &params, RequestLog const &log) {
+void DeviceManager::Impl::do_cancel(MethodCall const &call) {
   QueuedAnswer answered;
   {
     device::Lock const lock{mutex};
-    answered = [&]() RFBENCH_REQUIRES(mutex) -> QueuedAnswer {
-      auto const asked = params.find("operation");
-      if(asked == params.end() || !asked->is_string()) {
-        return refuse(who, id, "bad_request", "there is no operation", log);
+    answered = queue_reply(call.caller, [&]() RFBENCH_REQUIRES(mutex) -> Answer {
+      auto const asked = call.params.find("operation");
+      if(asked == call.params.end() || !asked->is_string()) {
+        return refused("bad_request", "there is no operation");
       }
       std::string const wanted = asked->get<std::string>();
       auto const listed = operations.find(wanted);
       if(listed == operations.end()) {
-        return refuse(who, id, "bad_request", "there is no operation " + wanted, log);
+        return refused("bad_request", "there is no operation " + wanted);
       }
       auto const operation = listed->second;
       if(operation->job != nullptr) { // the server's own
         operation->job->cancel();
-        return answer(who, id, nlohmann::json::object(), log);
+        return nlohmann::json::object();
       }
       // Another entry of the same id is a reopened device, which does not run the operation.
       auto const open = find_entry(operation->device);
       if(!open.has_value() || *open != operation->entry.lock()) {
-        return refuse(who, id, "no_such_device", "there is no device " + operation->device, log);
+        return refused("no_such_device", "there is no device " + operation->device);
       }
       (*open)->runner->cancel(operation->runner_op);
-      return answer(who, id, nlohmann::json::object(), log);
-    }();
+      return nlohmann::json::object();
+    }());
   }
   write_answer(answered);
 }

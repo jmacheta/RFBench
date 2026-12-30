@@ -242,6 +242,22 @@ struct DeviceManager::Impl::MeasureRequest {
   [[nodiscard]] Reply memory_load();
 };
 
+// The trace stream the request names, one of Handler's changes to it, and the sweep there shown again.
+template <auto Handler>
+Answer DeviceManager::Impl::measured(ClientId const &client, std::shared_ptr<DeviceEntry> const &entry, nlohmann::json const &params) {
+  auto const *const stream = trace_stream(entry->cache.schema, params);
+  if(stream == nullptr) {
+    return refused("bad_request", "stream names no trace stream of " + entry->id);
+  }
+  MeasureRequest request{.entry = *entry, .stream = *stream, .params = params, .key = {client, stream->id}};
+  auto reply = (request.*Handler)();
+  if(!reply.has_value()) {
+    return refused("bad_request", std::move(reply.error()));
+  }
+  show_again(*entry, client, *stream);
+  return std::move(*reply);
+}
+
 } // namespace rfbench::server
 
 #endif

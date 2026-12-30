@@ -12,6 +12,7 @@
 #include "rfbench/device/sigmf.hpp"
 #include "rfbench/transport/contract.hpp"
 #include "server_internal.hpp"
+#include "write_file.hpp"
 
 namespace rfbench::server {
 namespace {
@@ -23,28 +24,28 @@ constexpr double max_record_limit = 1e15;
 
 std::filesystem::path recordings_directory() { return user_data_directory("recordings"); }
 
-// Or why it is none.
-std::optional<std::string> limit_of(nlohmann::json const &params, RecordLimit &limit) {
+Parsed<RecordLimit> record_limit_of(nlohmann::json const &params) {
+  RecordLimit limit;
   auto const seconds = params.find("seconds");
   auto const bytes = params.find("bytes");
   if(seconds != params.end() && bytes != params.end()) {
-    return "give seconds or bytes, not both";
+    return std::unexpected("give seconds or bytes, not both");
   }
   auto const usable = [](nlohmann::json const &value) {
     return value.is_number() && value.get<double>() > 0 && value.get<double>() <= max_record_limit;
   };
   if(bytes != params.end()) {
     if(!usable(*bytes) || bytes->get<double>() < 8) {
-      return "bytes is not a number of at least one sample";
+      return std::unexpected("bytes is not a number of at least one sample");
     }
     limit.bytes = static_cast<std::uint64_t>(bytes->get<double>());
-    return std::nullopt;
+    return limit;
   }
   if(seconds != params.end() && !usable(*seconds)) {
-    return "seconds is not a positive number";
+    return std::unexpected("seconds is not a positive number");
   }
   limit.seconds = seconds != params.end() ? seconds->get<double>() : default_record_seconds;
-  return std::nullopt;
+  return limit;
 }
 
 nlohmann::json listed_recording(std::filesystem::path const &directory, std::string const &name) {
@@ -80,12 +81,7 @@ nlohmann::json listed_recording(std::filesystem::path const &directory, std::str
 
 // <serial or device id>_<yyyymmdd-hhmmss>, numbered when taken; safe as a file name on every system.
 std::string unused_file_name(std::filesystem::path const &directory, std::string const &device, std::initializer_list<std::string_view> extensions) {
-  std::string name;
-  for(char const character : device.substr(0, 64)) {
-    bool const plain = (character >= 'a' && character <= 'z') || (character >= 'A' && character <= 'Z') || (character >= '0' && character <= '9') ||
-                       character == '-' || character == '_';
-    name += plain ? character : '-';
-  }
+  std::string name = file_safe(std::string_view{device}.substr(0, 64), '-');
   name += '_';
   for(char const character : device::format_iso_utc(std::chrono::system_clock::now()).substr(0, 19)) {
     if(character != '-' && character != ':') {
@@ -105,7 +101,7 @@ std::string unused_file_name(std::filesystem::path const &directory, std::string
   return unused;
 }
 
-nlohmann::json DeviceManager::Impl::recording_event(DeviceEntry const &entry, RecordStatus const &status) {
+nlohmann::json recording_event(DeviceEntry const &entry, RecordStatus const &status) {
   nlohmann::json params{{"device", entry.id},        {"name", status.name}, {"active", status.active}, {"bytes", status.bytes},
                         {"seconds", status.seconds}, {"gaps", status.gaps}, {"reason", status.reason}};
   if(status.limit.bytes > 0) {
@@ -132,99 +128,68 @@ void DeviceManager::Impl::on_recording(DeviceEntry &entry, RecordStatus const &s
                       "recording " + status.name + " of " + entry.id + " ended, " + std::to_string(status.bytes) + " bytes: " + status.reason);
 }
 
-void DeviceManager::Impl::do_record_start(ClientId const &client, std::weak_ptr<Client> const &who, nlohmann::json const &id,
-                                          std::string const &device_id, nlohmann::json const &params, RequestLog const &log) {
-  QueuedAnswer answered;
-  std::shared_ptr<Recorder> finished; // the last recording's, joined after the lock is released
-  std::string note;
-  {
-    device::Lock const lock{mutex};
-    answered = [&]() RFBENCH_REQUIRES(mutex) -> QueuedAnswer {
-      auto const found = find_entry(device_id);
-      if(!found.has_value()) {
-        return refuse(who, id, found.error(), log);
-      }
-      DeviceEntry &entry = **found;
-      if(entry.recording) {
-        return refuse(who, id, "busy", device_id + " is recording", log);
-      }
-      if(entry.job != nullptr) {
-        return refuse(who, id, "busy", device_id + " is in use by a " + entry.job->kind, log);
-      }
-      RecordLimit limit;
-      if(auto const why = limit_of(params, limit); why.has_value()) {
-        return refuse(who, id, "bad_request", *why, log);
-      }
-      auto const &streams = entry.cache.schema.streams;
-      auto const asked = params.find("stream");
-      auto const stream = std::ranges::find_if(
-          streams, [&](device::Stream const &one) { return one.kind == device::StreamKind::iq && (asked == params.end() || *asked == one.id); });
-      if(stream == streams.end()) {
-        return refuse(who, id, "unsupported", "the device delivers no IQ stream in its current mode", log);
-      }
-      if(stream->channels.empty()) {
-        return refuse(who, id, "unsupported", "the IQ stream carries no channel", log);
-      }
-      if(!recordable(entry.cache.schema)) {
-        return refuse(who, id, "unsupported", "the device replays a recording", log);
-      }
-      auto const directory = recordings_directory();
-      auto const *const rate_parameter = device::find_tagged(entry.cache.schema.parameters, "iq.sample_rate");
-      auto const *const value = rate_parameter == nullptr ? nullptr : device::find_value(entry.cache.values, rate_parameter->id);
-      double const rate = value == nullptr ? 0 : device::as_number(*value).value_or(0);
-      if(!std::isfinite(rate) || rate <= 0) {
-        return refuse(who, id, "unsupported", "the device states no sample rate", log);
-      }
-      Recorder::Setup setup{.directory = directory,
-                            .name = unused_file_name(directory, entry.serial.empty() ? entry.id : entry.serial,
-                                                     {device::sigmf_meta_extension, device::sigmf_data_extension}),
-                            .stream = stream->id,
-                            .hardware = entry.label,
-                            .software = std::string{"rfbench "} + RFBENCH_VERSION,
-                            .rate = rate,
-                            .level = level_of_recording(entry, *stream),
-                            .limit = limit,
-                            .channels = stream->channels.size(),
-                            .channel_labels = stream->channel_labels};
-      std::string const name = setup.name;
-      auto started =
-          Recorder::start(std::move(setup), RecorderOptions{}, [this, &entry](RecordStatus const &status) { on_recording(entry, status); });
-      if(!started.has_value()) {
-        return refuse(who, id, std::string{device::enum_name(started.error().code)}, started.error().message, log);
-      }
-      finished = std::exchange(entry.recorder, std::move(*started));
-      entry.recording = true;
-      entry.runner->watch(); // a recording keeps the device acquiring, watched or not
-      auto const queued = queue_answer(queue_of(who), client, id, nlohmann::json{{"name", name}}, log);
-      push_to_watchers(entry, recording_event(entry, entry.recorder->status()));
-      note = "recording " + name + " of " + entry.id + " started";
-      return queued;
-    }();
+QueuedAnswer DeviceManager::Impl::do_record_start(MethodCall const &call, std::shared_ptr<DeviceEntry> const &found) {
+  DeviceEntry &entry = *found;
+  if(auto why = recording(entry); why.has_value()) {
+    return queue_reply(call.caller, std::unexpected(std::move(*why)));
   }
-  if(!note.empty()) {
-    logging::server_log(device::Level::info, note);
+  auto const limit = record_limit_of(call.params);
+  if(!limit.has_value()) {
+    return queue_reply(call.caller, refused("bad_request", limit.error()));
   }
-  write_answer(answered);
+  auto const &streams = entry.cache.schema.streams;
+  auto const asked = call.params.find("stream");
+  auto const stream = std::ranges::find_if(
+      streams, [&](device::Stream const &one) { return one.kind == device::StreamKind::iq && (asked == call.params.end() || *asked == one.id); });
+  if(stream == streams.end()) {
+    return queue_reply(call.caller, refused("unsupported", "the device delivers no IQ stream in its current mode"));
+  }
+  if(stream->channels.empty()) {
+    return queue_reply(call.caller, refused("unsupported", "the IQ stream carries no channel"));
+  }
+  if(!recordable(entry.cache.schema)) {
+    return queue_reply(call.caller, refused("unsupported", "the device replays a recording"));
+  }
+  auto const directory = recordings_directory();
+  auto const *const rate_parameter = device::find_tagged(entry.cache.schema.parameters, "iq.sample_rate");
+  auto const *const value = rate_parameter == nullptr ? nullptr : device::find_value(entry.cache.values, rate_parameter->id);
+  double const rate = value == nullptr ? 0 : device::as_number(*value).value_or(0);
+  if(!std::isfinite(rate) || rate <= 0) {
+    return queue_reply(call.caller, refused("unsupported", "the device states no sample rate"));
+  }
+  Recorder::Setup setup{.directory = directory,
+                        .name = unused_file_name(directory, entry.serial.empty() ? entry.id : entry.serial,
+                                                 {device::sigmf_meta_extension, device::sigmf_data_extension}),
+                        .stream = stream->id,
+                        .hardware = entry.label,
+                        .software = std::string{"rfbench "} + RFBENCH_VERSION,
+                        .rate = rate,
+                        .level = level_of_recording(entry, *stream),
+                        .limit = *limit,
+                        .channels = stream->channels.size(),
+                        .channel_labels = stream->channel_labels};
+  std::string const name = setup.name;
+  auto started = Recorder::start(std::move(setup), RecorderOptions{}, [this, &entry](RecordStatus const &status) { on_recording(entry, status); });
+  if(!started.has_value()) {
+    return queue_reply(call.caller, std::unexpected(Refusal::of(started.error())));
+  }
+  std::shared_ptr<Recorder> finished = std::exchange(entry.recorder, std::move(*started));
+  entry.recording = true;
+  entry.runner->watch(); // a recording keeps the device acquiring, watched or not
+  QueuedAnswer answered = queue_reply(call.caller, nlohmann::json{{"name", name}});
+  push_to_watchers(entry, recording_event(entry, entry.recorder->status()));
+  answered.note = "recording " + name + " of " + entry.id + " started";
+  answered.retired = std::move(finished); // the last recording's, joined after the lock is released
+  return answered;
 }
 
-void DeviceManager::Impl::do_record_stop(ClientId const &client, std::weak_ptr<Client> const &who, nlohmann::json const &id,
-                                         std::string const &device_id, RequestLog const &log) {
-  QueuedAnswer answered;
-  {
-    device::Lock const lock{mutex};
-    answered = [&]() RFBENCH_REQUIRES(mutex) -> QueuedAnswer {
-      auto const found = find_entry(device_id);
-      if(!found.has_value()) {
-        return refuse(who, id, found.error(), log);
-      }
-      DeviceEntry const &entry = **found;
-      if(entry.recording) {
-        entry.recorder->stop("stopped"); // the writer's last device.recording says so
-      }
-      return queue_answer(queue_of(who), client, id, nlohmann::json::object(), log);
-    }();
+// NOLINTNEXTLINE(readability-convert-member-functions-to-static): a handler like the others
+Answer DeviceManager::Impl::do_record_stop(ClientId const & /*client*/, std::shared_ptr<DeviceEntry> const &entry,
+                                           nlohmann::json const & /*params*/) {
+  if(entry->recording) {
+    entry->recorder->stop("stopped"); // the writer's last device.recording says so
   }
-  write_answer(answered);
+  return nlohmann::json::object();
 }
 
 // Taken out under the lock, ended and joined without it.
@@ -237,8 +202,8 @@ void DeviceManager::Impl::drop_recorder(DeviceEntry &entry) {
 }
 
 // Reads every metadata file, so it runs on the worker pool.
-void DeviceManager::Impl::do_recordings_list(std::weak_ptr<Client> const &who, nlohmann::json const &id, RequestLog const &log) {
-  post([this, who, id, log] {
+void DeviceManager::Impl::do_recordings_list(MethodCall const &call) {
+  pool.post([this, caller = call.caller] {
     auto const directory = recordings_directory();
     nlohmann::json listed = nlohmann::json::array();
     for(auto const &name : device::list_recordings(directory)) {
@@ -250,7 +215,7 @@ void DeviceManager::Impl::do_recordings_list(std::weak_ptr<Client> const &who, n
         one["recording"] = being_recorded(one["name"].get<std::string>());
       }
     }
-    reply(who, id, nlohmann::json{{"recordings", std::move(listed)}}, log);
+    reply(caller, nlohmann::json{{"recordings", std::move(listed)}});
   });
 }
 
@@ -259,19 +224,16 @@ bool DeviceManager::Impl::being_recorded(std::string const &name) const {
 }
 
 // recordings.delete: both files, never of a recording being written or open as a device.
-// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the request id and params, as every handler takes them
-void DeviceManager::Impl::do_recordings_delete(std::weak_ptr<Client> const &who, nlohmann::json const &id, nlohmann::json const &params,
-                                               RequestLog const &log) {
-  auto const given = params.find("name");
-  std::string const name = given != params.end() && given->is_string() ? given->get<std::string>() : std::string{};
+void DeviceManager::Impl::do_recordings_delete(MethodCall const &call) {
+  std::string const name = text_of(call.params, "name");
   auto const directory = recordings_directory();
   auto const meta = device::recording_path(directory, name, device::sigmf_meta_extension);
   std::error_code failed;
   if(!device::is_safe_file_name(name) || !std::filesystem::is_regular_file(meta, failed)) {
-    reply_error(who, id, "bad_request", "there is no recording of that name", "", log);
+    reply(call.caller, refused("bad_request", "there is no recording of that name"));
     return;
   }
-  std::string refused;
+  std::string busy;
   {
     device::Lock const lock{mutex};
     bool const open = std::ranges::any_of(devices, [&](auto const &held) {
@@ -279,9 +241,9 @@ void DeviceManager::Impl::do_recordings_delete(std::weak_ptr<Client> const &who,
       return !held.second->dead && address.has_value() && address->plugin == "file" && address->locator == name;
     });
     if(being_recorded(name)) {
-      refused = name + " is being recorded";
+      busy = name + " is being recorded";
     } else if(open) {
-      refused = name + " is open as a device; close it first";
+      busy = name + " is open as a device; close it first";
     } else {
       std::filesystem::remove(device::recording_path(directory, name, device::sigmf_data_extension), failed);
       if(!failed) {
@@ -289,12 +251,12 @@ void DeviceManager::Impl::do_recordings_delete(std::weak_ptr<Client> const &who,
       }
     }
   }
-  if(!refused.empty()) {
-    reply_error(who, id, "busy", refused, "", log);
+  if(!busy.empty()) {
+    reply(call.caller, refused("busy", busy));
   } else if(failed) {
-    reply_error(who, id, "io_error", "the recording cannot be deleted: " + failed.message(), "", log);
+    reply(call.caller, refused("io_error", "the recording cannot be deleted: " + failed.message()));
   } else {
-    reply(who, id, nlohmann::json::object(), log);
+    reply(call.caller, nlohmann::json::object());
   }
 }
 

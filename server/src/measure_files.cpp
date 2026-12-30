@@ -50,6 +50,19 @@ std::vector<std::string> csv_rows(std::string const &text) {
   return rows;
 }
 
+// The `key=value` pairs of the header row, in their order; a later one wins.
+std::vector<std::pair<std::string, std::string>> csv_header(std::string const &row) {
+  std::vector<std::pair<std::string, std::string>> pairs;
+  std::istringstream header{row.substr(1)};
+  std::string token;
+  while(header >> token) {
+    if(auto const separator = token.find('='); separator != std::string::npos) {
+      pairs.emplace_back(token.substr(0, separator), token.substr(separator + 1));
+    }
+  }
+  return pairs;
+}
+
 /** A `#` header row with the unit and the interpolation, the `x,y` row and one row per point. The line has no id. */
 Parsed<measure::LimitSpec> parse_limit_csv(std::string const &text) {
   measure::LimitSpec line;
@@ -60,26 +73,15 @@ Parsed<measure::LimitSpec> parse_limit_csv(std::string const &text) {
   std::string kind = "upper";
   std::string interp;
   std::string format = "logmag";
-  {
-    // space-separated `key=value` pairs
-    std::istringstream header{std::string{std::string_view{rows.front()}.substr(1)}};
-    std::string token;
-    while(header >> token) {
-      auto const separator = token.find('=');
-      if(separator == std::string::npos) {
-        continue;
-      }
-      auto const key = token.substr(0, separator);
-      auto const value = token.substr(separator + 1);
-      if(key == "unit") {
-        line.unit = value;
-      } else if(key == "interp") {
-        interp = value;
-      } else if(key == "kind") {
-        kind = value;
-      } else if(key == "format") {
-        format = value;
-      }
+  for(auto const &[key, value] : csv_header(rows.front())) {
+    if(key == "unit") {
+      line.unit = value;
+    } else if(key == "interp") {
+      interp = value;
+    } else if(key == "kind") {
+      kind = value;
+    } else if(key == "format") {
+      format = value;
     }
   }
   if(line.unit.empty() || interp.empty()) {
@@ -122,27 +124,16 @@ Parsed<measure::RippleTableSpec> parse_ripple_csv(std::string const &text) {
   }
   std::string format = "logmag";
   bool has_trace = false;
-  {
-    // space-separated `key=value` pairs
-    std::istringstream header{std::string{std::string_view{rows.front()}.substr(1)}};
-    std::string token;
-    while(header >> token) {
-      auto const separator = token.find('=');
-      if(separator == std::string::npos) {
-        continue;
+  for(auto const &[key, value] : csv_header(rows.front())) {
+    if(key == "trace") {
+      std::int64_t number = 0;
+      if(!parse_number(value, number) || !std::in_range<std::uint8_t>(number)) {
+        return std::unexpected("the CSV header's trace is not a number");
       }
-      auto const key = token.substr(0, separator);
-      auto const value = token.substr(separator + 1);
-      if(key == "trace") {
-        std::int64_t number = 0;
-        if(!parse_number(value, number) || !std::in_range<std::uint8_t>(number)) {
-          return std::unexpected("the CSV header's trace is not a number");
-        }
-        table.trace_no = static_cast<std::uint8_t>(number);
-        has_trace = true;
-      } else if(key == "format") {
-        format = value;
-      }
+      table.trace_no = static_cast<std::uint8_t>(number);
+      has_trace = true;
+    } else if(key == "format") {
+      format = value;
     }
   }
   if(!has_trace) {
