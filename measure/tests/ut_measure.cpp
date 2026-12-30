@@ -5649,3 +5649,10 @@ TEST(Measure, ASpuriousRangeWithAGapDoesNotPass) {
   EXPECT_EQ(row(holed, "range1").reason, "has points without a value");
   EXPECT_EQ(holed.warnings, (std::vector<std::string>{"points without a value are skipped", "range 1 has points without a value"}));
 }
+
+TEST(Measure, AToiDoesNotTakeARippleOnAToneForTheOtherTone) {
+  // The tone at 40 Hz reads -10, -10.2, -10.1 dBm; the second tone is the -14 dBm at 60 Hz.
+  auto const result = measurement_of(mask_trace({{40, -10.0F}, {41, -10.2F}, {42, -10.1F}, {60, -14.0F}}), spec_of("toi"));
+  EXPECT_NEAR(row(result, "tone1").x.value_or(0), 40.0, 1e-9);
+  EXPECT_NEAR(row(result, "tone2").x.value_or(0), 60.0, 1e-9);
+}

@@ -638,8 +638,9 @@ void run_toi_side(MeasurementResult &out, Intermod const &intermod, Side const &
   out.art.marks.push_back({.x = *product.x, .y = *product.value, .label = "IM3"});
 }
 
-/** The two tones given, or the two highest peaks; nullopt with the reason in `out`. */
-std::optional<std::array<Tone, 2>> tones_of(MeasurementResult &out, MeasurementSpec const &spec, Prepared const &prepared, double window) {
+/** The two tones given, or the two highest peaks that stand out by the excursion; nullopt with the reason in `out`. */
+std::optional<std::array<Tone, 2>> tones_of(MeasurementResult &out, MeasurementSpec const &spec, MeasurementInput const &input, double window) {
+  Prepared const &prepared = input.prepared;
   std::array<Tone, 2> tones;
   auto const first = optional_field(spec, "tone1");
   auto const second = optional_field(spec, "tone2");
@@ -659,9 +660,12 @@ std::optional<std::array<Tone, 2>> tones_of(MeasurementResult &out, MeasurementS
       tones[static_cast<std::size_t>(position)] = Tone{.x = prepared.x[point], .level = prepared.level[point]};
     }
   } else {
-    auto const found = peaks_of(prepared.level);
+    auto found = peaks_of(prepared.level);
+    bool const several = found.size() >= 2;
+    double const excursion = std::max(input.excursion - (held_value(input.previous, "tone1") ? hold_db : 0), 0.0);
+    std::erase_if(found, [&](Peak const &peak) { return !stands_out(prepared.level, peak, excursion); });
     if(found.size() < 2) {
-      out.warnings.emplace_back("fewer than two peaks");
+      out.warnings.emplace_back(several ? "no two tones above the noise" : "fewer than two peaks");
       return std::nullopt;
     }
     std::array<Peak, 2> const top{found[0], found[1]};
@@ -679,7 +683,7 @@ std::optional<std::array<Tone, 2>> tones_of(MeasurementResult &out, MeasurementS
 void run_toi(MeasurementResult &out, MeasurementSpec const &spec, MeasurementInput const &input) {
   Prepared const &prepared = input.prepared;
   Intermod const intermod{.input = input, .noise = noise_of(prepared.level), .window = number_of_field(spec, "window")};
-  auto const found_tones = tones_of(out, spec, prepared, intermod.window);
+  auto const found_tones = tones_of(out, spec, input, intermod.window);
   if(!found_tones.has_value()) {
     return;
   }
