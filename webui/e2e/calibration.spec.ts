@@ -223,6 +223,10 @@ test("a manual calibration with an own kit: every step, a reload in the middle, 
   const exported = readFileSync(await download.path(), "utf8");
   expect(JSON.parse(exported)).toEqual({ name: "bench", open: { c0: 49.4 } });
   await editor.getByRole("button", { name: "Delete kit" }).click();
+  await editor.getByRole("button", { name: "Keep" }).click();
+  await expect(dialog(page).getByLabel("Kit on port 1", { exact: true })).toHaveValue("bench");
+  await editor.getByRole("button", { name: "Delete kit" }).click();
+  await editor.getByRole("button", { name: "Delete", exact: true }).click();
   await expect(dialog(page).getByLabel("Kit on port 1", { exact: true })).toHaveValue("");
   await editor.getByLabel("Kit file").setInputFiles({ name: "k.json", mimeType: "application/json", buffer: Buffer.from(exported) });
   await expect(dialog(page).getByLabel("Kit on port 1", { exact: true })).toHaveValue("bench");
