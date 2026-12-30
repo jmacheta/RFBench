@@ -56,7 +56,9 @@ public:
   using Entry = JobCalls::Entry;
 
   SweepCalls(DeviceManager::Impl &manager, std::shared_ptr<Job> run, Entry entry, Sweeper sweeper)
-      : calls(manager, std::move(run)), entry(std::move(entry)), sweeper(std::move(sweeper)) {}
+      : calls(manager, std::move(run)), entry(std::move(entry)), sweeper(std::move(sweeper)) {
+    RFBENCH_ASSERT(this->entry != nullptr);
+  }
 
   // Keeps the settings that restore() puts back; `more` is what the job changes beside the sweeper's.
   Result<void> remember(std::vector<device::Id> more = {});

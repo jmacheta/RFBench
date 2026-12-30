@@ -19,7 +19,10 @@ struct Place {
   std::size_t trace = 0; // indices
   std::size_t memory = 0;
 
-  [[nodiscard]] measure::Memory::Slot &in(measure::Memory &memories) const { return memories.slots[trace][memory]; }
+  [[nodiscard]] measure::Memory::Slot &in(measure::Memory &memories) const {
+    RFBENCH_ASSERT(trace < memories.slots.size() && memory < measure::memory_limit);
+    return memories.slots[trace][memory];
+  }
 };
 
 // The first memory of trace 1 by default.
@@ -177,6 +180,7 @@ Parsed<nlohmann::json> memory_reply(measure::Memory &memories, Place place, std:
 
 /** The parameter of the trace out of a file of one or two ports; the frame has the stream's id. */
 Parsed<device::Frame> touchstone_frame(std::string const &text, device::Stream const &stream, device::Id const &source) {
+  RFBENCH_ASSERT(!stream.channels.empty());
   device::Id const &wanted = source.empty() ? stream.channels.front() : source;
   auto const found = std::ranges::find(s_parameters, std::string_view{wanted}); // NOLINT(readability-qualified-auto): an iterator, a class with MSVC
   if(found == s_parameters.end()) {
@@ -211,6 +215,7 @@ Parsed<device::Frame> touchstone_frame(std::string const &text, device::Stream c
 }
 
 measure::Memory::Slot slot_of_channel(device::Frame frame, std::vector<std::vector<double>> delay, std::size_t channel, measure::TraceMode mode) {
+  RFBENCH_ASSERT(channel < frame.channels.size());
   frame.channels = std::vector<device::Channel>{std::move(frame.channels[channel])};
   measure::Memory::Slot slot;
   slot.frame = std::make_shared<device::Frame const>(std::move(frame));
@@ -282,7 +287,7 @@ DeviceManager::Impl::MeasureRequest::Reply DeviceManager::Impl::MeasureRequest::
   }
   auto const text = to_string(*bytes);
   // a frame message begins with the length of its header, its fourth byte is 0
-  if(text.size() > 3 && text[3] != '\0' && std::ranges::contains(s_parameters, std::string_view{stream.channels.front()})) {
+  if(text.size() > 3 && text[3] != '\0' && !stream.channels.empty() && std::ranges::contains(s_parameters, std::string_view{stream.channels.front()})) {
     auto frame = touchstone_frame(text, stream, current().traces[place->trace].source);
     if(!frame.has_value()) {
       return std::unexpected(frame.error());

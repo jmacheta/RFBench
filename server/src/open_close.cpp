@@ -198,6 +198,7 @@ std::string DeviceManager::Impl::next_device_id(std::string const &plugin, std::
 // The table takes the entry, and the request waits for its result.
 std::shared_ptr<DeviceEntry> DeviceManager::Impl::start_open(Caller const &caller, std::string const &address,
                                                              std::shared_ptr<device::PluginLibrary> const &library, std::string const &plugin) {
+  RFBENCH_ASSERT(library != nullptr);
   auto entry = std::make_shared<DeviceEntry>();
   entry->address = address;
   entry->plugin = plugin;
@@ -399,9 +400,11 @@ void DeviceManager::Impl::stop_entry(DeviceEntry &entry) {
 
 // The entry leaves the table, and the opens that waited for it run.
 void DeviceManager::Impl::finish_close(std::shared_ptr<DeviceEntry> const &entry) {
+  RFBENCH_ASSERT(entry != nullptr);
   std::vector<std::function<void()>> waiting;
   {
     device::Lock const lock{mutex};
+    RFBENCH_ASSERT(entry->closing);
     take_out(entry);
     waiting.swap(entry->after_close);
   }

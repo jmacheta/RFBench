@@ -30,6 +30,7 @@ std::string answer_line(ClientId const &client, RequestLog const &log, std::stri
 }
 
 std::string statistics_line(std::string const &device_id, std::string const &address, FrameStats const &stats) {
+  RFBENCH_ASSERT(stats.frames > 0);
   auto const seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - stats.window_begin).count();
   auto const frames = static_cast<double>(stats.frames);
   return device_id + " " + address + ": " + one_decimal(frames / seconds) + " frames/s, interval mean " +

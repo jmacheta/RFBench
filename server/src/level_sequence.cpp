@@ -387,7 +387,7 @@ Result<DeviceManager::Impl::LevelSequence::Probe> DeviceManager::Impl::LevelSequ
       return Probe{.peak = now->raw_peak, .level = **set, .flag = ""};
     }
     flag = clipped ? "clipped" : "weak";
-    double const next = std::clamp(level + (clipped ? -level_step_db : level_step_db), levels.first, highest_level(freq_hz));
+    double const next = std::min(std::max(level + (clipped ? -level_step_db : level_step_db), levels.first), highest_level(freq_hz));
     if(std::abs(next - **set) < frequency_tolerance) {
       break;
     }

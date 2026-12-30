@@ -16,6 +16,7 @@ namespace rfbench::server {
 
 // The choice that measures every S_ji of the given ports, or null.
 device::Choice const *choice_with(device::Parameter const &select, std::vector<unsigned> const &ports) {
+  RFBENCH_ASSERT(!ports.empty());
   auto const found = std::ranges::find_if(select.choices, [&](device::Choice const &choice) {
     auto const listed = tag_values(choice.tag_value);
     return std::ranges::all_of(ports, [&](unsigned receiving) {
@@ -50,6 +51,7 @@ std::string frequency_text(double hertz) {
 // `SOLT 1,2 · 100 kHz–6 GHz`, with a note when the stimulus level is not the calibration's.
 std::string label_of(ActiveCalibration const &calibration, std::optional<double> level_dbm) {
   auto const &ports = calibration.correction.ports();
+  RFBENCH_ASSERT(!ports.empty());
   std::string out = calibration.trl ? "TRL " : "SOLT ";
   if(ports.size() == 1) {
     out = "SOL ";

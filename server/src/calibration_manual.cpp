@@ -62,6 +62,7 @@ Values held_settings(Values const &cached, Vna const &vna) {
 }
 
 measure::ThroughStandard two_port(ManualStep const &step, std::vector<std::vector<Complex>> const &sweeps, measure::Coefficient table) {
+  RFBENCH_ASSERT(sweeps.size() == 4);
   return {.first = step.first,
           .second = step.second,
           .through = std::move(table),
@@ -72,6 +73,7 @@ measure::ThroughStandard two_port(ManualStep const &step, std::vector<std::vecto
 }
 
 std::expected<measure::CalibrationInput, std::string> trl_input_of(ManualCalibration const &session) {
+  RFBENCH_ASSERT(session.line_delay_s.has_value() && session.ports.size() == 2);
   measure::TrlInput input;
   input.frequencies_hz = session.frequencies;
   input.reflect = measure::standard_coefficient(session.kits.front().shorted, StandardKind::shorted, session.frequencies);

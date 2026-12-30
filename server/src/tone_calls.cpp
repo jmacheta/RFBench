@@ -75,6 +75,7 @@ Result<void> DeviceManager::Impl::ToneCalls::sleep(std::chrono::milliseconds dur
 
 // Switched off, its settings remembered.
 Result<void> DeviceManager::Impl::ToneCalls::prepare_generator() {
+  RFBENCH_ASSERT(generator != nullptr);
   device::Parameter mode;
   {
     device::Lock const lock{calls.manager.mutex};

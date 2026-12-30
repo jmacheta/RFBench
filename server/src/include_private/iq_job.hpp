@@ -35,7 +35,7 @@ public:
     bool lost = false; // blocks before this one were dropped
   };
 
-  explicit BlockQueue(std::size_t max_samples) : max_samples(max_samples) {}
+  explicit BlockQueue(std::size_t max_samples) : max_samples(max_samples) { RFBENCH_ASSERT(max_samples > 0); }
 
   void push(IqBlock block) RFBENCH_PRE(block.frame != nullptr && block.schema != nullptr) {
     {

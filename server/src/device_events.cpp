@@ -161,6 +161,7 @@ void DeviceManager::Impl::on_acquire_started(DeviceEntry &entry) {
 
 // Encoded once for every client without layer-2 settings on the stream; the others get their own processed frame.
 void DeviceManager::Impl::on_frame(DeviceEntry &entry, std::shared_ptr<device::Frame const> const &raw) {
+  RFBENCH_ASSERT(raw != nullptr);
   if(auto const sweep = deliver_frame(entry, raw); sweep.has_value()) {
     judge(entry, *sweep);
   }
@@ -178,8 +179,8 @@ std::optional<DeviceManager::Impl::Judging> DeviceManager::Impl::deliver_frame(D
     entry.last_raw[raw->stream] = raw;
     time_sweep(entry, *raw);
   }
+  RFBENCH_ASSERT(!entry.recording || entry.recorder != nullptr);
   if(entry.recording && frame->stream == entry.recorder->stream()) {
-    RFBENCH_ASSERT(entry.recorder != nullptr);
     entry.recorder->push(frame, entry.cache.schema_of_iq); // the recording takes the stream whatever the clients watch
   }
   if(entry.job != nullptr && entry.job->corrected && !running && frame->stream == entry.job->stream) {

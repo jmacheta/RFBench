@@ -55,7 +55,9 @@ public:
               std::shared_ptr<MeasurementRun> data)
       : sweeps(manager, std::move(calls), std::move(entry), std::move(sweeper)), data(std::move(data)), corrections(this->data->layer),
         detector(tagged(schema, "spectrum.detector")), trace_mode(tagged(schema, "spectrum.trace_mode")), vbw(tagged(schema, "spectrum.vbw")),
-        sweep_time(tagged(schema, "spectrum.sweep_time")), fft_window(tagged(schema, "spectrum.window")) {}
+        sweep_time(tagged(schema, "spectrum.sweep_time")), fft_window(tagged(schema, "spectrum.window")) {
+    RFBENCH_ASSERT(this->data->result.steps.size() == this->data->result.profile.steps.size());
+  }
 
   void operator()() {
     auto const result = JobCalls::guarded([this] { return execute(); });
@@ -422,6 +424,7 @@ private:
 
   // The parts of one window, each combined over the step's sweeps; the window's trace grows with each sweep.
   Result<double> sweep_window(std::size_t index, std::size_t place) {
+    RFBENCH_ASSERT(place < data->result.steps[index].windows.size());
     measure::Interval const window = data->result.steps[index].windows[place].span;
     measure::Conditions const &conditions = about(index).conditions;
     if(auto const done = configure(index, data->result.written_rbw(index), window); !done) {
@@ -588,6 +591,7 @@ private:
       measure_occupied(index);
     }
     std::ranges::stable_sort(found, {}, &measure::Finding::x);
+    RFBENCH_ASSERT(found.empty() || !data->result.steps[index].windows.empty()); // not in the lambda: GCC 16 loses `this` there
     update([&] {
       for(auto const &one : found) {
         auto const carrier = data->result.inputs.carrier.value_or(0);
@@ -636,6 +640,7 @@ private:
   Result<void> measure_again(std::size_t index, std::uint32_t id) {
     measure::Conditions const &conditions = about(index).conditions;
     auto const emission = std::ranges::find(data->result.emissions, id, &RunEmission::id);
+    RFBENCH_ASSERT(emission != data->result.emissions.end());
     measure::Remeasure const again = data->result.remeasure_of(index, *emission);
     if(conditions.zero_span && !data->result.zero_span) {
       warn(index, "no zero span, a narrow sweep is used");
@@ -720,7 +725,7 @@ private:
 };
 
 void DeviceManager::Impl::launch_run(std::shared_ptr<DeviceEntry> const &entry) {
-  RFBENCH_ASSERT(entry->measurement != nullptr && entry->job == nullptr);
+  RFBENCH_ASSERT(entry->measurement != nullptr && entry->job == nullptr && entry->runner != nullptr);
   MeasurementRun &data = *entry->measurement;
   data.state = RunState::running;
   data.problem.clear();
