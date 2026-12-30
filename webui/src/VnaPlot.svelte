@@ -20,10 +20,10 @@
   import { measureOfFrame, timeDomainNotice, type Readout } from "./lib/measure";
   import { placeMarker } from "./lib/markers";
   import { measureOf } from "./lib/measure.svelte";
-    import { cursorTags } from "./lib/cursor_tags";
+  import { cursorTags } from "./lib/cursor_tags";
   import { key_help } from "./lib/keys";
   import { applyKeyAction, markerKey, plotGestures, writeToCenter, zoomOf } from "./lib/plot_gestures";
-    import { formatQuantity, levelText, numberText, readoutText } from "./lib/format";
+  import { formatQuantity, levelText, numberText, readoutText } from "./lib/format";
   import type { DecodedFrame } from "./lib/protocol";
   import type { JsonValue, SchemaJson, SchemaStream } from "./lib/panel";
   import type { DeviceSession } from "./lib/session.svelte";

@@ -102,7 +102,7 @@ export function zoomOf(u: uPlot, xs: ArrayLike<number>, xUnit: string): { min: n
   return { min: frameX(min, xUnit), max: frameX(max, xUnit), left: u.over.offsetLeft };
 }
 
-/** The marker keys of a plot with `xs` on its x axis; false: the key is not one of them. */
+/** The marker keys of a plot with `xs` on its x axis. */
 export function markerKey(
   event: KeyboardEvent,
   xs: ArrayLike<number>,

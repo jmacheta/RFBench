@@ -65,3 +65,9 @@ export function keyAction(press: Pick<KeyboardEvent, "key" | "shiftKey" | "ctrlK
       return null;
   }
 }
+
+/** The letter or digit of an Alt shortcut; by the key's place where Option on macOS made another character of it. */
+export function altKey(press: Pick<KeyboardEvent, "key" | "code">): string {
+  const typed = press.key.toLowerCase();
+  return /^[a-z0-9]$/.test(typed) ? typed : (/^(?:Key|Digit|Numpad)([A-Z0-9])$/.exec(press.code)?.[1].toLowerCase() ?? "");
+}

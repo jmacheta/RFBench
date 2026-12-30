@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { altKey } from "./lib/keys";
   import { onDestroy, onMount, setContext, tick, untrack } from "svelte";
   import { SvelteMap } from "svelte/reactivity";
   import type { Attachment } from "svelte/attachments";
@@ -688,9 +689,7 @@
     if (!event.altKey) {
       return;
     }
-    // by the key's place: Option on macOS changes the character
-    const key = /^Key([A-Z])$/.exec(event.code)?.[1].toLowerCase() ?? "";
-    const digit = /^(?:Digit|Numpad)([1-9])$/.exec(event.code)?.[1];
+    const key = altKey(event);
     const side = ({ ArrowLeft: "left", ArrowRight: "right", ArrowUp: "top", ArrowDown: "bottom" } as const)[event.key as "ArrowLeft"];
     if (event.shiftKey && side !== undefined) {
       // Before the focused plot, which takes the arrows for its markers.
@@ -715,8 +714,8 @@
       event.preventDefault();
       return;
     }
-    if (digit !== undefined && placed[Number(digit) - 1] !== undefined) {
-      focusId = placed[Number(digit) - 1].id;
+    if (/^[1-9]$/.test(key) && placed[Number(key) - 1] !== undefined) {
+      focusId = placed[Number(key) - 1].id;
       event.preventDefault();
     } else if (key === "m" && focused !== undefined) {
       toggleMaximize(focused.id);

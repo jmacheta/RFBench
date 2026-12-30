@@ -4,7 +4,7 @@
   import { getContext, onMount } from "svelte";
   import uPlot from "uplot";
   import { holdRange, withAxis, type Range } from "./lib/axis";
-  import { axisValues, frameToPlotData, isStale, levelAxis, plotProvenance, stableLevelAxis, type PlotUnit, frameStep, levelsOfChannel } from "./lib/plot";
+  import { axisValues, frameToPlotData, isStale, levelAxis, plotProvenance, stableLevelAxis, type PlotUnit, frameStep, levelsOfChannel, seriesColor, seriesName } from "./lib/plot";
   import { latestFrames } from "./lib/latest";
   import { cornerRows, plotX, readoutChannelIndex } from "./lib/readout";
   import { measureOfFrame } from "./lib/measure";
@@ -27,7 +27,6 @@
   import type { JsonValue, SchemaJson, SchemaStream, TableValue } from "./lib/panel";
   import type { DeviceSession } from "./lib/session.svelte";
   import { channelText, memoryTrace, type ViewPicture } from "./lib/picture";
-  import { seriesColor, seriesName } from "./lib/plot";
   import { drawnTraces, holds, markerTraceNo, memoryName, nameOf } from "./lib/traces";
   import { channelLabel, isRunStream } from "./lib/views";
 

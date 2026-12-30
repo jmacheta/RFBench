@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { keyAction, key_help, type KeyContext } from "./keys";
+import { altKey, keyAction, key_help, type KeyContext } from "./keys";
 
 /** One peak marker active at 100 MHz on a 20 MHz window. */
 const context: KeyContext = {
@@ -67,5 +67,17 @@ describe("a key held with Ctrl, Cmd or Alt", () => {
         expect(keyAction({ ...press(key), [held]: true }, context)).toBeNull();
       }
     }
+  });
+});
+
+describe("altKey", () => {
+  it("is the typed letter, whatever the layout", () => {
+    expect(altKey({ key: "M", code: "Semicolon" })).toBe("m");
+    expect(altKey({ key: "2", code: "Digit2" })).toBe("2");
+  });
+  it("is the key's place where the character is another one", () => {
+    expect(altKey({ key: "µ", code: "KeyM" })).toBe("m");
+    expect(altKey({ key: "&", code: "Digit1" })).toBe("1");
+    expect(altKey({ key: "ArrowLeft", code: "ArrowLeft" })).toBe("");
   });
 });
