@@ -30,7 +30,7 @@ rfbench_add_plugin(fsh SOURCES src/plugin.cpp)
 target_link_libraries(rfbench_plugin_fsh PRIVATE rfbench_fsh)
 
 if (RFBENCH_TESTS)
-  add_executable(rfbench_ut_fsh tests/ut_fsh.cpp)
+  add_executable(rfbench_ut_fsh tests/ut_fsh.cpp tests/ut_fsh_state.cpp)
   target_link_libraries(rfbench_ut_fsh PRIVATE rfbench_fsh rfbench_test_support GTest::gtest_main)
   target_compile_definitions(
     rfbench_ut_fsh PRIVATE RFBENCH_UT_FSH_DATA="${CMAKE_CURRENT_SOURCE_DIR}/tests/data" RFBENCH_UT_MODULE_FSH="$<TARGET_FILE:rfbench_plugin_fsh>"
