@@ -96,9 +96,13 @@ std::expected<Table, std::string> loss_of(nlohmann::json const &params) {
       out.clear(); // one point left would hold everywhere
     }
   }
-  bool const ascending = std::ranges::adjacent_find(out, [](auto const &low, auto const &high) { return !(low.first < high.first); }) == out.end();
-  if(out.empty() || !ascending || (out.size() > 1 && !(out.front().first > 0)) ||
-     !std::ranges::all_of(out, [](auto const &point) { return std::isfinite(point.first) && std::isfinite(point.second); })) {
+  std::vector<double> at;
+  for(auto const &point : out) {
+    at.push_back(point.first);
+  }
+  // one loss holds everywhere: its frequency is not used
+  if(out.empty() || (out.size() > 1 && !ascending_frequencies(at)) ||
+     !std::ranges::all_of(out, [](auto const &point) { return std::isfinite(point.second); })) {
     return std::unexpected("there is no loss between generator and receiver: loss_db, loss or loss_s2p (0 for none)");
   }
   return out;

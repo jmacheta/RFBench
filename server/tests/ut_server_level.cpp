@@ -508,6 +508,29 @@ TEST_F(LevelTest, ShuttingDownRestoresTheGenerator) {
   EXPECT_LT(peak().first, -60);
 }
 
+TEST_F(LevelTest, AnImportedCalibrationNeedsAscendingGainFrequenciesAboveZero) {
+  bench();
+  auto const imported = [&](std::vector<double> const &hz) {
+    json gains = json::array();
+    for(double const at : hz) {
+      gains.push_back({{"element", "gain.lna"}, {"hz", at}, {"steps", json::array({json::array({10, 0}), json::array({20, 10})})}});
+    }
+    json const points = json::array({{{"hz", 1e7}, {"k_db", 0}, {"flags", json::array()}}, {{"hz", 1e9}, {"k_db", 0}, {"flags", json::array()}}});
+    json const curve{{"receiver", ""}, {"antenna", ""}, {"reference", json::object()}, {"points", points}, {"gains", gains}};
+    json const file{{"format", "rfbench-level-calibration"},
+                    {"version", 1},
+                    {"name", "x"},
+                    {"time", ""},
+                    {"source", ""},
+                    {"curves", json::array({curve})}};
+    return code_of(call("calibration.level.import", {{"device", sdr}, {"name", "x"}, {"file", server_test::file_json(file.dump())}}));
+  };
+  EXPECT_EQ(imported({1e7, 1e9}), "");
+  EXPECT_EQ(imported({0, 1e9}), "bad_request");
+  EXPECT_EQ(imported({1e9, 1e7}), "bad_request");
+  EXPECT_EQ(imported({1e9, 1e9}), "bad_request");
+}
+
 TEST_F(LevelTest, FilesAreKeptListedRenamedImportedAndLoadedAgain) {
   bench("cable=1&rx_channels=2");
   auto const named = [&](json more) {
