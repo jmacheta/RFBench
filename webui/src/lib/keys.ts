@@ -1,7 +1,7 @@
 import { addMarker, deleteMarker, nextMarkerId, placeMarker } from "./markers";
 import type { MarkerSetting } from "./measure";
 
-export type KeyAction = { type: "markers"; markers: MarkerSetting[] } | { type: "center"; x: number } | null;
+export type KeyAction = { type: "markers"; markers: MarkerSetting[]; pick?: string } | { type: "center"; x: number } | null;
 
 export interface KeyContext {
   markers: MarkerSetting[];
@@ -23,15 +23,22 @@ export function keyAction(press: Pick<KeyboardEvent, "key" | "shiftKey" | "ctrlK
   const { markers, activeId, activeX, step, window: width, centre } = context;
   const move = (delta: number): KeyAction =>
     activeId === "" || activeX === null ? null : { type: "markers", markers: placeMarker(markers, activeId, activeX + delta) };
+  const peak = (kind: "peak_left" | "peak_right"): KeyAction => {
+    if (activeId === "") {
+      return null;
+    }
+    const added = addMarker(markers, kind, undefined, activeId);
+    return { type: "markers", markers: added, pick: added[added.length - 1].id };
+  };
   switch (key) {
     case "ArrowLeft":
       return move(shift ? -width / 10 : -step);
     case "ArrowRight":
       return move(shift ? width / 10 : step);
     case "ArrowUp":
-      return activeId === "" ? null : { type: "markers", markers: addMarker(markers, "peak_right", undefined, activeId) };
+      return peak("peak_right");
     case "ArrowDown":
-      return activeId === "" ? null : { type: "markers", markers: addMarker(markers, "peak_left", undefined, activeId) };
+      return peak("peak_left");
     case "p":
       return { type: "markers", markers: addMarker(markers, "peak") };
     case "n":

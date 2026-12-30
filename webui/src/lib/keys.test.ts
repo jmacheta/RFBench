@@ -22,9 +22,9 @@ describe("key actions", () => {
     const right = keyAction(press("ArrowRight", true), context);
     expect(right).toEqual({ type: "markers", markers: [{ id: "M1", kind: "x", x: 102e6 }] });
   });
-  it("adds a peak right or left of the active marker with up and down", () => {
-    expect(keyAction(press("ArrowUp", false), context)).toEqual({ type: "markers", markers: [{ id: "M1", kind: "peak" }, { id: "M2", kind: "peak_right", of: "M1" }] });
-    expect(keyAction(press("ArrowDown", false), context)).toEqual({ type: "markers", markers: [{ id: "M1", kind: "peak" }, { id: "M2", kind: "peak_left", of: "M1" }] });
+  it("adds a peak right or left of the active marker with up and down, and picks it so that the next press goes on from it", () => {
+    expect(keyAction(press("ArrowUp", false), context)).toEqual({ type: "markers", markers: [{ id: "M1", kind: "peak" }, { id: "M2", kind: "peak_right", of: "M1" }], pick: "M2" });
+    expect(keyAction(press("ArrowDown", false), context)).toEqual({ type: "markers", markers: [{ id: "M1", kind: "peak" }, { id: "M2", kind: "peak_left", of: "M1" }], pick: "M2" });
   });
   it("adds a peak with p and a new x marker at the centre with n", () => {
     expect(keyAction(press("p", false), context)).toEqual({ type: "markers", markers: [{ id: "M1", kind: "peak" }, { id: "M2", kind: "peak" }] });

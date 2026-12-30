@@ -266,6 +266,9 @@
     event.preventDefault();
     if (action.type === "markers") {
       void measure.update(streamId, { markers: action.markers });
+      if (action.pick !== undefined) {
+        measure.pick(streamId, action.pick);
+      }
     } else {
       void writeToCenter(action.x);
     }
