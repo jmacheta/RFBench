@@ -232,15 +232,8 @@ private:
 
   /** Data under other settings than before gets another settings sequence. */
   Values changes_since(Values const &before) {
-    Values changed;
-    bool shaped = false;
-    for(auto const &[id, old_value] : before) {
-      if(Value now = value_of(id); !same_value(now, old_value)) {
-        shaped = shaped || shapes_data(id);
-        changed.emplace_back(id, std::move(now));
-      }
-    }
-    if(shaped) {
+    Values changed = changed_since(before, snapshot());
+    if(std::ranges::any_of(changed, [&](auto const &entry) { return shapes_data(entry.first); })) {
       ++settings_sequence;
       pending.reset();
     }
@@ -268,12 +261,7 @@ private:
     } else {
       auto const *const own = find_parameter(instrument->parameters, id);
       RFBENCH_ASSERT(own != nullptr);
-      Value wanted = value;
-      if(auto const number = as_number(value); number.has_value() && !own->ranges.empty()) {
-        double const inside = std::clamp(*number, own->ranges.front().min, own->ranges.front().max);
-        wanted = own->type == Type::integer ? Value{static_cast<std::int64_t>(inside)} : Value{inside};
-      }
-      if(auto const sent = instrument->set(id, wanted, progress); !sent.has_value()) {
+      if(auto const sent = instrument->set(id, clamped(value, *own), progress); !sent.has_value()) {
         return std::unexpected(sent.error());
       }
       adopt_window();

@@ -39,19 +39,7 @@ Result<Values> SiglentDevice::read(std::span<Id const> ids, Progress &progress) 
     }
     look_due = true;
   }
-  Values all = values();
-  if(ids.empty()) {
-    return all;
-  }
-  Values wanted;
-  for(auto const &id : ids) {
-    Value const *const value = find_value(all, id);
-    if(value == nullptr) {
-      return fail(Code::invalid_argument, "not a parameter of the current mode", id);
-    }
-    wanted.emplace_back(id, *value);
-  }
-  return wanted;
+  return pick(values(), ids);
 }
 
 Result<WriteReport> SiglentDevice::write(Values const &changes, Progress &progress) {

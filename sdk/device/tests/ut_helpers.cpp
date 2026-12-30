@@ -137,6 +137,40 @@ TEST(Helpers, AnExpertMarkKeepsTheDefaultAlreadyGiven) {
   EXPECT_TRUE(list[0].default_value.has_value());
 }
 
+TEST(Helpers, ChangedSinceKeepsWhatDiffersAndWhatIsNew) {
+  Values const before{{"a", Value{1.0}}, {"b", Value{true}}};
+  Values const now{{"a", Value{1.0}}, {"b", Value{false}}, {"c", Value{2.0}}};
+  auto const changed = changed_since(before, now);
+  ASSERT_EQ(changed.size(), 2U);
+  EXPECT_EQ(changed[0].first, "b");
+  EXPECT_EQ(changed[1].first, "c");
+}
+
+TEST(Helpers, PickAnswersTheAskedValuesAndRefusesAnUnknownId) {
+  Values const all{{"a", Value{1.0}}, {"b", Value{true}}};
+  EXPECT_EQ(pick(all, {})->size(), 2U);
+  std::vector<Id> const some{"b"};
+  EXPECT_EQ(pick(all, some)->front().first, "b");
+  std::vector<Id> const unknown{"b", "z"};
+  auto const refused = pick(all, unknown);
+  ASSERT_FALSE(refused.has_value());
+  EXPECT_EQ(refused.error().id, "z");
+}
+
+TEST(Helpers, OnlyACloseEndsAnAcquireWithAnError) {
+  EXPECT_TRUE(ended_by(StopReason::pause).has_value());
+  EXPECT_TRUE(ended_by(StopReason::idle).has_value());
+  EXPECT_EQ(ended_by(StopReason::close).error().code, Code::cancelled);
+}
+
+TEST(Helpers, ClampedMovesANumberIntoTheNearestRangeAndLeavesTheRest) {
+  Parameter points = param("points", "Points", Type::integer);
+  points.ranges = {Range{.min = 1, .max = 10, .step = 1}, Range{.min = 100, .max = 200, .step = 1}};
+  EXPECT_TRUE(same_value(clamped(Value{std::int64_t{80}}, points), Value{std::int64_t{100}}));
+  EXPECT_TRUE(same_value(clamped(Value{true}, points), Value{true}));
+  EXPECT_TRUE(same_value(clamped(Value{5.0}, param("free", "Free", Type::real)), Value{5.0}));
+}
+
 TEST(Helpers, APresetWritesOutputsFirstAndLeavesWhatAnAutoSwitchSets) {
   Schema schema;
   Parameter automatic = param("rbw.auto", "RBW auto", Type::boolean);

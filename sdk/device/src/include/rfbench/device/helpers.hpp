@@ -76,6 +76,45 @@ namespace rfbench::device {
 [[nodiscard]] bool same_value(Value const &left, Value const &right);
 
 /**
+ * The values that are not as they were: changed, or not there before.
+ *
+ * @param before the values held before
+ * @param now the values held now
+ *
+ * @return the entries of `now`, in its order
+ */
+[[nodiscard]] Values changed_since(Values const &before, Values now);
+
+/**
+ * What a read answers from all the values of a device.
+ *
+ * @param all every value
+ * @param ids the ids asked for; empty: all
+ *
+ * @return the values of `ids` in their order, or Code::invalid_argument for an id `all` does not hold
+ */
+[[nodiscard]] Result<Values> pick(Values all, std::span<Id const> ids);
+
+/**
+ * What an acquire returns when it is asked to stop.
+ *
+ * @param stop why
+ *
+ * @return Code::cancelled on a close, else nothing
+ */
+[[nodiscard]] Result<void> ended_by(StopReason stop);
+
+/**
+ * A number moved to the nearest one the parameter's ranges hold, of the parameter's type.
+ *
+ * @param value the value
+ * @param parameter the parameter
+ *
+ * @return the value itself where it is no number or the parameter has no ranges
+ */
+[[nodiscard]] Value clamped(Value const &value, Parameter const &parameter);
+
+/**
  * Tells whether an id is one of the sweep window: sweep.start, .stop, .center or .span.
  *
  * @param id the id

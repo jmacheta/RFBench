@@ -197,21 +197,7 @@ Values FileDevice::follow_segment() {
   return {{"iq.center", Value{center}}, {"iq.sample_rate", Value{rate}}};
 }
 
-Result<Values> FileDevice::read(std::span<Id const> ids, [[maybe_unused]] Progress &progress) {
-  Values all = all_values();
-  if(ids.empty()) {
-    return all;
-  }
-  Values values;
-  for(Id const &id : ids) {
-    auto const *const value = find_value(all, id);
-    if(value == nullptr) {
-      return std::unexpected(Error{.code = Code::invalid_argument, .message = "file: unknown parameter", .id = id});
-    }
-    values.emplace_back(id, *value);
-  }
-  return values;
-}
+Result<Values> FileDevice::read(std::span<Id const> ids, [[maybe_unused]] Progress &progress) { return pick(all_values(), ids); }
 
 Result<WriteReport> FileDevice::write(Values const &changes, [[maybe_unused]] Progress &progress) {
   Schema const now = schema();
@@ -249,10 +235,8 @@ Result<WriteReport> FileDevice::write(Values const &changes, [[maybe_unused]] Pr
     report.results.push_back(std::move(result));
   }
   static_cast<void>(follow_segment());
-  for(auto &[id, value] : all_values()) {
-    if(auto const *const old = find_value(before, id); old == nullptr || !same_value(*old, value)) {
-      report.changed.emplace_back(id, std::move(value));
-    }
+  for(auto &entry : changed_since(before, all_values())) {
+    report.changed.push_back(std::move(entry));
   }
   reported_position = position;
   report.settings_sequence = settings_sequence;
@@ -336,7 +320,7 @@ Result<void> FileDevice::acquire(Sink &sink) {
       if(position != reported_position) {
         report_position(sink);
       }
-      return stop == StopReason::close ? Result<void>{cancelled()} : Result<void>{};
+      return ended_by(stop);
     }
     if(!continuous && single_left == 0) {
       return {}; // stopped: the runner calls again after a second, or after a write or an action

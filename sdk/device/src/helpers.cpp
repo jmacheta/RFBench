@@ -118,6 +118,53 @@ bool same_value(Value const &left, Value const &right) {
       left);
 }
 
+Values changed_since(Values const &before, Values now) {
+  std::erase_if(now, [&](auto const &entry) {
+    Value const *const old = find_value(before, entry.first);
+    return old != nullptr && same_value(*old, entry.second);
+  });
+  return now;
+}
+
+Result<Values> pick(Values all, std::span<Id const> ids) {
+  if(ids.empty()) {
+    return all;
+  }
+  Values picked;
+  for(Id const &id : ids) {
+    Value const *const value = find_value(all, id);
+    if(value == nullptr) {
+      return std::unexpected(Error{.code = Code::invalid_argument, .message = "unknown parameter", .id = id});
+    }
+    picked.emplace_back(id, *value);
+  }
+  return picked;
+}
+
+Result<void> ended_by(StopReason stop) {
+  if(stop == StopReason::close) {
+    return std::unexpected(Error{.code = Code::cancelled, .message = "acquire was ended by close", .id = ""});
+  }
+  return {};
+}
+
+Value clamped(Value const &value, Parameter const &parameter) {
+  auto const number = as_number(value);
+  if(!number.has_value() || parameter.ranges.empty()) {
+    return value;
+  }
+  double nearest = *number;
+  double distance = std::numeric_limits<double>::infinity();
+  for(Range const &range : parameter.ranges) {
+    double const inside = std::clamp(*number, range.min, range.max);
+    if(std::abs(inside - *number) < distance) {
+      distance = std::abs(inside - *number);
+      nearest = inside;
+    }
+  }
+  return parameter.type == Type::integer ? Value{static_cast<std::int64_t>(nearest)} : Value{nearest};
+}
+
 bool is_window_id(std::string_view id) { return id == "sweep.start" || id == "sweep.stop" || id == "sweep.center" || id == "sweep.span"; }
 
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): a window and the range it goes into, named at every call
@@ -171,19 +218,7 @@ void set_defaults(std::span<Parameter> parameters, Values const &defaults) {
     if(found == nullptr) {
       continue;
     }
-    Value value = *found;
-    if(auto const number = as_number(value); number.has_value() && !parameter.ranges.empty()) {
-      double nearest = *number;
-      double distance = std::numeric_limits<double>::infinity();
-      for(Range const &range : parameter.ranges) {
-        double const inside = std::clamp(*number, range.min, range.max);
-        if(std::abs(inside - *number) < distance) {
-          distance = std::abs(inside - *number);
-          nearest = inside;
-        }
-      }
-      value = parameter.type == Type::integer ? Value{static_cast<std::int64_t>(nearest)} : Value{nearest};
-    }
+    Value value = clamped(*found, parameter);
     if(!check_change(std::array{parameter}, parameter.id, value).has_value()) {
       parameter.default_value = std::move(value);
     }

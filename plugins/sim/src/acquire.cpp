@@ -1,3 +1,4 @@
+#include "rfbench/device/helpers.hpp"
 #include "rfbench/transport/contract.hpp"
 #include "sim_internal.hpp"
 
@@ -348,10 +349,7 @@ std::vector<std::complex<float>> half_of(std::vector<std::complex<float>> sample
 Result<void> SimDevice::acquire_iq(Sink &sink) {
   for(;;) {
     if(StopReason const stop = sink.stop_requested(); stop != StopReason::none) {
-      if(stop == StopReason::close) {
-        return std::unexpected(Error{.code = Code::cancelled, .message = "sim: acquire was ended by close", .id = ""});
-      }
-      return Result<void>{}; // pause and idle stop the block loop without losing the stream position
+      return ended_by(stop); // pause and idle stop the block loop without losing the stream position
     }
     double const block_s = static_cast<double>(iq_block_samples) / iq_sample_rate_hz;
     bool const gap = iq_overflow_every > 0 && ((iq_blocks + 1) % static_cast<std::uint64_t>(iq_overflow_every)) == 0;
@@ -395,10 +393,7 @@ Result<void> SimDevice::acquire_iq(Sink &sink) {
       return std::unexpected(Error{.code = Code::disconnected, .message = "sim: the simulated device went away", .id = ""});
     }
     if(!sleep_real(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::duration<double>(block_s)), sink)) {
-      if(sink.stop_requested() == StopReason::close) {
-        return std::unexpected(Error{.code = Code::cancelled, .message = "sim: acquire was ended by close", .id = ""});
-      }
-      return Result<void>{}; // blocks come at the real sample rate; pause or idle ends acquire
+      return ended_by(sink.stop_requested()); // blocks come at the real sample rate; pause or idle ends acquire
     }
   }
 }
@@ -406,10 +401,7 @@ Result<void> SimDevice::acquire_iq(Sink &sink) {
 Result<void> SimDevice::acquire_dpx(Sink &sink) {
   for(;;) {
     if(StopReason const stop = sink.stop_requested(); stop != StopReason::none) {
-      if(stop == StopReason::close) {
-        return std::unexpected(Error{.code = Code::cancelled, .message = "sim: acquire was ended by close", .id = ""});
-      }
-      return Result<void>{};
+      return ended_by(stop);
     }
     if(dpx_sequence != settings_sequence) { // the history belongs to one window
       dpx_sequence = settings_sequence;
@@ -528,13 +520,10 @@ Result<void> SimDevice::acquire(Sink &sink) {
   }
   for(;;) {
     if(StopReason const stop = sink.stop_requested(); stop != StopReason::none) {
-      if(stop == StopReason::close) {
-        return std::unexpected(Error{.code = Code::cancelled, .message = "sim: acquire was ended by close", .id = ""});
-      }
-      if(!pending.running) {
+      if(stop != StopReason::close && !pending.running) {
         clear_busy(sink); // without a pending sweep the device is responsive: busy must not linger
       }
-      return Result<void>{}; // pause and idle are the returns the runner asked for, not failures
+      return ended_by(stop);
     }
     if(!pending.running) {
       bool const arm = continuous || armed_once;
@@ -548,10 +537,7 @@ Result<void> SimDevice::acquire(Sink &sink) {
       }
     }
     if(StopReason const stop = run_sweep(sink); stop != StopReason::none) {
-      if(stop == StopReason::close) {
-        return std::unexpected(Error{.code = Code::cancelled, .message = "sim: acquire was ended by close", .id = ""}); // the sweep stays pending
-      }
-      return Result<void>{}; // pause and idle keep the sweep pending for the next acquire
+      return ended_by(stop); // pause and idle keep the sweep pending for the next acquire
     }
     if(!deliver_sweep(sink)) {
       return std::unexpected(Error{.code = Code::disconnected, .message = "sim: the simulated device went away", .id = ""});
