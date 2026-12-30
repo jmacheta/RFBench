@@ -220,6 +220,21 @@ test.describe("on a screen of two pixels per CSS pixel", () => {
   });
 });
 
+test("a marker drag goes on when the pointer leaves the plot and comes back", async ({ page }) => {
+  await openMarkers(page);
+  await markers(page).getByRole("button", { name: "Add marker" }).click();
+  await expect(row(page, "M1").locator(".x")).toBeVisible();
+  const point = await markerPixel(page, plot(page), "M1");
+  const box = (await plot(page).boundingBox())!;
+  const before = await numberIn(page, "M1", ".x");
+  await page.mouse.move(point.x, point.y + 60);
+  await page.mouse.down();
+  await page.mouse.move(point.x, box.y - 20);
+  await page.mouse.move(point.x + 60, point.y + 60, { steps: 5 });
+  await page.mouse.up();
+  await expect.poll(() => numberIn(page, "M1", ".x")).toBeGreaterThan(before + 0.5e6);
+});
+
 test("the corner lists every marker, one aligned line each, and shows nothing without one", async ({ page }) => {
   await openMarkers(page);
   await expect(page.getByTestId("readout-corner")).toHaveCount(0);

@@ -619,6 +619,8 @@
     if (dragId !== "") {
       onDown(dragId);
       if (container !== null) {
+        // The drag goes on over the axes; uPlot's zoom gesture is off for it.
+        container.setPointerCapture(event.pointerId);
         container.style.cursor = "grabbing";
       }
     }
@@ -688,7 +690,8 @@
     onpointerdown={onPointerDown}
     onpointermove={onPointerMove}
     onpointerup={onPointerUp}
-    onpointerleave={() => (dragId = "")}
+    onpointerleave={onPointerUp}
+    onpointercancel={onPointerUp}
     onkeydown={onKeyDown}
     oncontextmenu={onContextMenu}
   ></div>

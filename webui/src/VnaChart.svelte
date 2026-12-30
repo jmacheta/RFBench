@@ -531,6 +531,7 @@
         cursor = -1;
         dragId = "";
       }}
+      onpointercancel={onPointerUp}
       onkeydown={onKeyDown}
       oncontextmenu={(event) => onContextMenu(event)}
     ></canvas>
