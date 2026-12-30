@@ -75,6 +75,8 @@ public:
   TestDevice(bool reports_sweep, bool disconnects, bool signals, bool loses_replies)
       : reports_sweep(reports_sweep), disconnects(disconnects), signals(signals), loses_replies(loses_replies) {}
 
+  bool iq_without_rate = false; // an IQ stream and no sample rate
+
   [[nodiscard]] Schema schema() override {
     Schema schema;
     schema.device_label = "Event test device";
@@ -105,6 +107,9 @@ public:
     fail.label = "Fail";
     fail.description = "Fails with a device error.";
     schema.actions.push_back(std::move(fail));
+    if(iq_without_rate) {
+      schema.streams.push_back(Stream{.id = "rx", .label = "rx", .kind = StreamKind::iq, .channels = {"rx[1]"}, .group = "", .source = {}});
+    }
     if(signals) {
       Parameter rbw;
       rbw.id = "rbw";
@@ -460,7 +465,9 @@ public:
       return std::make_unique<SearchDevice>(!parsed->locator.contains("gain"), !parsed->locator.contains("empty"), parsed->locator.contains("images"),
                                             parsed->locator.contains("hot"));
     }
-    return std::make_unique<TestDevice>(reports_sweep, parsed->locator == "drop", parsed->locator == "signals", parsed->locator == "lost");
+    auto made = std::make_unique<TestDevice>(reports_sweep, parsed->locator == "drop", parsed->locator == "signals", parsed->locator == "lost");
+    made->iq_without_rate = parsed->locator == "norate";
+    return made;
   }
 };
 

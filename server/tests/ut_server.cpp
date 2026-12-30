@@ -4145,6 +4145,17 @@ std::set<std::string> frame_header_keys() {
   return keys;
 }
 
+TEST_F(EvTest, ARecordingWithoutASampleRateIsRefused) {
+  ClientId const client = hello();
+  std::string const device = open_device(client, "evtest:norate");
+  ASSERT_FALSE(device.empty());
+  manager->request(client, request(100, "record.start", {{"device", device}}));
+  auto const answer = wait_answer(*manager, client, 100);
+  ASSERT_TRUE(answer.has_value());
+  EXPECT_EQ((*answer)["error"]["code"], "unsupported") << answer->dump();
+  EXPECT_EQ((*answer)["error"]["message"], "the device states no sample rate") << answer->dump();
+}
+
 TEST_F(SimAnalyzer, APresetSetsTheStartSettingsOfTheModeAndSwitchesTheOutputOff) {
   open();
   auto const preset_after = [&](std::vector<std::pair<std::string, nlohmann::json>> const &changes) {

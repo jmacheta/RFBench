@@ -59,7 +59,7 @@ public:
     device::Id stream;      // the iq stream recorded
     std::string hardware;   // the device's label
     std::string software;   // the server's name and version
-    double rate = 0;        // at the start, 0 when unknown
+    double rate = 0;        // at the start
     nlohmann::json level{}; // the level calibration's name and each channel's dBm − dBFS at the start, null without one
     RecordLimit limit;
     std::size_t channels = 1;                     // of the stream; every frame carries them all
