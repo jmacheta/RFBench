@@ -76,7 +76,7 @@ after closing and reopening.
 | `operation.cancel` | `{"operation"}` | `{}`; any client may cancel |
 | `run.start` | `{"device", "stream", "profile", "inputs", "steps"?, "start"?, "stop"?, "rbw"?}` | `{}` |
 | `run.continue` | `{"device", "steps"?, "rbw"?}` | `{}`; without `steps`: the chosen ones not yet measured |
-| `run.estimate` | as `run.start` | `{"steps": [{"id", "sweeps", "seconds"}], "seconds", "single": {"seconds", "rbw_hz"} or null, "suggested"}` |
+| `run.estimate` | as `run.start` | `{"steps": [{"id", "sweeps", "seconds"}], "seconds", "single": {"seconds", "rbw_hz"} or null, "suggested", "limits"}` |
 | `run.stop` | `{"device"}` | `{}` |
 | `run.clear` | `{"device"}` | `{}`; refused while the run is under way |
 | `run.profiles` | | `{"profiles", "fields"}`: the standards' profiles; `fields` are the tables `steps` and `limits` of their form |
@@ -297,7 +297,8 @@ own bandwidth, and a max hold of such sums reads a pulsed signal high (the step 
 steps and the settings before the first sweep),
 `single` the other as `{"seconds", "rbw_hz"}` (seconds null where no step allows it), `steps` are those of the `rbw` asked; a time is null
 while the server has timed no sweep of the device, for `single` none of 10 kHz or narrower. `suggested` is `single` when
-that is known and not slower. A remeasure step counts the emissions found so far.
+that is known and not slower. A remeasure step counts the emissions found so far. `limits` is the limit line of the plan, as in the run's state,
+empty where no edge or reference is known yet.
 
 `state` is `running`, `stopping`, `stopped`, `done` or `failed` (`problem` says why); a step's is `off`, `waiting`,
 `running`, `measured` or `failed`. The result is the trace stream `<stream>.run`. A run goes on when its client leaves,

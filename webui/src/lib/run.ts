@@ -79,12 +79,13 @@ export interface Emission {
 
 export type Rbw = "profile" | "single"; // "single": one narrow RBW where the steps allow it
 
-/** `run.estimate`. */
+/** `run.estimate`; `limits` is the line of the plan. */
 export interface RunEstimate {
   steps: { id: string; sweeps: number; seconds: number | null }[];
   seconds: number | null; // the profile's way
   single: { seconds: number | null; rbw_hz: number } | null; // null where no step allows it
   suggested: Rbw;
+  limits: RunStatus["limits"];
 }
 
 export interface RunStatus {
@@ -282,32 +283,8 @@ export const emissionText = (emission: Emission, unit: string): { x: string; lev
   note: emission.harmonic === 0 ? "" : `${numberText(emission.harmonic)}×`,
 });
 
-/** The limit line as far as the plan alone says it: absolute limits whose edges and inputs are known. */
-function plannedLimits(plan: RunPlan): RunStatus["limits"] {
-  const inputs: Record<string, unknown> = { ...Object.fromEntries(plan.profile.inputs.map((field) => [field.id, field.default])), ...plan.inputs };
-  const number = (value: unknown): number => (typeof value === "number" ? value : NaN);
-  const edge = (value: Edge): number =>
-    typeof value === "number" ? value : "input" in value ? number(inputs[value.input]) : Math.max(value.widths * number(inputs.width), value.at_least ?? 0);
-  return plan.profile.limits.flatMap((limit) => {
-    if (limit.unit === "dBc") {
-      return [];
-    }
-    const [from, to, level, last] = [edge(limit.start), edge(limit.stop), limit.level, limit.level_stop ?? limit.level];
-    const [low, high] = limit.from === "carrier" ? [number(inputs.carrier), number(inputs.carrier)] : limit.from === "band" ? [number(inputs.band_start), number(inputs.band_stop)] : [0, 0];
-    const above = { from: high + from, to: high + to, y: level, y2: last };
-    // `carrier` and `band` count both ways, mirrored
-    const pieces = limit.from === "carrier" || limit.from === "band" ? [{ from: low - to, to: low - from, y: last, y2: level }, above] : [above];
-    return pieces.flatMap((piece) => {
-      const start = Math.max(piece.from, plan.start ?? 0);
-      const stop = Math.min(piece.to, plan.stop ?? Infinity);
-      const at = (x: number): number => piece.y + ((piece.y2 - piece.y) * (x - piece.from)) / (piece.to - piece.from);
-      return stop > start ? [{ from: start, to: stop, y: at(start), y2: at(stop), step: "", state: null }] : [];
-    });
-  });
-}
-
 /** What the strip shows before a start: the plan's steps, waiting or off; `table` is the form of a step. */
-export function plannedRun(plan: RunPlan, table?: Field): RunStatus {
+export function plannedRun(plan: RunPlan, table?: Field, limits: RunStatus["limits"] = []): RunStatus {
   const action = (value: string): string => table?.columns?.find((column) => column.id === "action")?.options?.find((option) => option.value === value)?.label ?? value;
   const edge = (value: Edge | undefined): string => (value === undefined ? "" : typeof value === "number" ? hzText(value) : valueWords(value));
   /** "88–108 MHz": a unit both ends share is said once. */
@@ -339,7 +316,7 @@ export function plannedRun(plan: RunPlan, table?: Field): RunStatus {
       used: {},
       warnings: [],
     })),
-    limits: plannedLimits(plan),
+    limits,
     emissions: [],
     warnings: [],
   };

@@ -451,6 +451,17 @@ auto planned_for(DeviceEntry const &entry, nlohmann::json const &params)
   return planned_run(entry.cache.schema, last_raw_of(entry, (*stream)->id), entry.level.get(), (*stream)->id, params);
 }
 
+
+// Of the run's levels, in the client's layer on the stream.
+void set_unit(DeviceEntry &entry, ClientId const &client, MeasurementRun &run) {
+  auto const sweeper = Sweeper::of(entry.cache.schema);
+  RFBENCH_ASSERT(sweeper.has_value());
+  auto const readable = readable_of(entry.cache.schema, sweeper->start, last_raw_of(entry, run.stream), entry.level.get());
+  auto const held = entry.measures.find(std::pair{client, run.stream});
+  run.layer = held == entry.measures.end() ? measure::Settings{} : held->second.settings();
+  run.unit = unit_of(entry.cache.schema, entry.cache.values, readable.last, run.layer);
+}
+
 } // namespace
 
 Answer DeviceManager::Impl::run_start(ClientId const &client, std::shared_ptr<DeviceEntry> const &entry, nlohmann::json const &params) {
@@ -462,12 +473,7 @@ Answer DeviceManager::Impl::run_start(ClientId const &client, std::shared_ptr<De
     return std::unexpected(planned.error());
   }
   auto run = std::move(*planned);
-  auto const sweeper = Sweeper::of(entry->cache.schema);
-  RFBENCH_ASSERT(sweeper.has_value());
-  auto const readable = readable_of(entry->cache.schema, sweeper->start, last_raw_of(*entry, run->stream), entry->level.get());
-  auto const held = entry->measures.find(std::pair{client, run->stream});
-  run->layer = held == entry->measures.end() ? measure::Settings{} : held->second.settings();
-  run->unit = unit_of(entry->cache.schema, entry->cache.values, readable.last, run->layer);
+  set_unit(*entry, client, *run);
   bool const absolute = std::ranges::any_of(run->result.limits, [](measure::RunLimit const &one) { return one.limit.unit != "dBc"; });
   if(!measure::LevelUnit::of(run->unit) && absolute) {
     return refused("bad_request", std::format("{} reads in {}, the limits need dBm", entry->id, run->unit));
@@ -536,12 +542,13 @@ Answer DeviceManager::Impl::run_continue(ClientId const & /*client*/, std::share
 }
 
 // NOLINTNEXTLINE(readability-convert-member-functions-to-static): a handler like the others
-Answer DeviceManager::Impl::run_estimate(ClientId const & /*client*/, std::shared_ptr<DeviceEntry> const &entry, nlohmann::json const &params) {
+Answer DeviceManager::Impl::run_estimate(ClientId const &client, std::shared_ptr<DeviceEntry> const &entry, nlohmann::json const &params) {
   auto const planned = planned_for(*entry, params);
   if(!planned) {
     return std::unexpected(planned.error());
   }
   MeasurementRun &run = **planned;
+  set_unit(*entry, client, run);
   bool const asked = run.result.single;
   auto const per_step = [&] {
     nlohmann::json out = nlohmann::json::array();
@@ -576,8 +583,13 @@ Answer DeviceManager::Impl::run_estimate(ClientId const & /*client*/, std::share
     }
   }
   bool const better = single.is_object() && single["seconds"].is_number() && seconds.is_number() && single["seconds"] <= seconds;
-  return nlohmann::json{
-      {"steps", std::move(steps)}, {"seconds", seconds}, {"single", std::move(single)}, {"suggested", better ? "single" : "profile"}};
+  run.result.single = asked;
+  plan_parts(run, entry->cache.schema, entry->cache.values);
+  return nlohmann::json{{"steps", std::move(steps)},
+                        {"seconds", seconds},
+                        {"single", std::move(single)},
+                        {"suggested", better ? "single" : "profile"},
+                        {"limits", limits_json(run, level_unit(run.unit))}};
 }
 
 Answer DeviceManager::Impl::run_stop(ClientId const & /*client*/, std::shared_ptr<DeviceEntry> const &entry, nlohmann::json const & /*params*/) {

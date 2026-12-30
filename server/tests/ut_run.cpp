@@ -799,6 +799,9 @@ TEST_F(MeasurementRun, TheEstimateIsNearTheTimeARunTakesAfterOneSweep) {
   // 10 kHz was never timed: no time and no suggestion.
   EXPECT_TRUE(estimate["single"]["seconds"].is_null());
   EXPECT_EQ(estimate["single"]["rbw_hz"], 10e3);
+  // The limit line of the plan, before any sweep: nothing judged yet.
+  ASSERT_FALSE(estimate["limits"].empty()) << estimate.dump();
+  EXPECT_TRUE(estimate["limits"][0]["state"].is_null());
   EXPECT_EQ(estimate["suggested"], "profile");
   auto const begun = std::chrono::steady_clock::now();
   ASSERT_EQ(run(timed(4))["state"], "done");

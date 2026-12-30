@@ -102,31 +102,9 @@ it("sends only what was typed: the server has the defaults", () => {
 it("words the time and takes the suggested RBW until one is chosen", () => {
   expect([null, undefined, 0.2, 40, 59.6, 250, 4800].map(durationText)).toEqual(["", "", "≈ 1 s", "≈ 40 s", "≈ 1 min", "≈ 4 min", "≈ 1 h 20 min"]);
   const plan: RunPlan = { profile: customProfile({ start: 0, stop: 1 }), inputs: {}, off: [] };
-  const estimate = { steps: [], seconds: 10, single: { seconds: 9, rbw_hz: 10e3 }, suggested: "single" as const };
+  const estimate = { steps: [], seconds: 10, single: { seconds: 9, rbw_hz: 10e3 }, suggested: "single" as const, limits: [] };
   expect([rbwOf(plan, null), rbwOf(plan, estimate), rbwOf({ ...plan, rbw: "profile" }, estimate)]).toEqual(["profile", "single", "profile"]);
   expect(startParams("spectrum", { ...plan, rbw: "single" }).rbw).toBe("single");
-});
-
-it("draws the planned limit line grey from what the plan alone says", () => {
-  const inputs: Profile["inputs"] = [
-    { id: "carrier", label: "Carrier", kind: "number" },
-    { id: "width", label: "Width", kind: "number", default: 1e5 },
-  ];
-  const limits: Profile["limits"] = [
-    { start: 1e6, stop: 3e6, from: "zero", level: -36, unit: "dBm" },
-    { start: { widths: 1, at_least: 2e5 }, stop: { widths: 5 }, from: "carrier", level: -20, level_stop: -30, unit: "dBm" },
-    { start: 0, stop: 1e6, level: -40, unit: "dBc" },
-  ];
-  const profile: Profile = { ...customProfile({ start: 0, stop: 1 }), inputs, limits };
-  const piece = (from: number, to: number, y: number, y2: number) => ({ from, to, y, y2, step: "", state: null });
-  expect(plannedRun({ profile, inputs: { carrier: 1e7 }, off: [] }).limits).toEqual([
-    piece(1e6, 3e6, -36, -36),
-    piece(9.5e6, 9.8e6, -30, -20),
-    piece(10.2e6, 10.5e6, -20, -30),
-  ]);
-  // clipped to the overall range, the level follows the slope; no carrier, no windows around it
-  expect(plannedRun({ profile, inputs: { carrier: 1e7 }, off: [], start: 2e6, stop: 9.65e6 }).limits).toEqual([piece(2e6, 3e6, -36, -36), piece(9.5e6, 9.65e6, -30, -25)]);
-  expect(plannedRun({ profile, inputs: {}, off: [] }).limits).toEqual([piece(1e6, 3e6, -36, -36)]);
 });
 
 describe("the result plot", () => {
