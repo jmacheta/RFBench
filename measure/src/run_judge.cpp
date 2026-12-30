@@ -16,11 +16,15 @@ constexpr double bandwidth_slack = 1.01;
 constexpr double tone_db = 6;      // a point so far above the mean around it is a discrete tone
 constexpr double around_rbws = 10; // what that mean is taken over
 
-/** A point without a value counts as no power, so that a sum over it holds. */
+/** A point without a value wins no search, level -inf, and counts as no power, so that a sum over it holds. */
 Prepared prepare_trace(Trace const &trace) {
   Prepared out{.scale = Scale::db, .x = trace.x, .level = trace.level, .power = {}};
-  for(double const level : trace.level) {
-    out.power.push_back(std::isnan(level) ? 0 : to_power(level, Scale::db));
+  for(double &level : out.level) {
+    bool const gap = std::isnan(level);
+    out.power.push_back(gap ? 0 : to_power(level, Scale::db));
+    if(gap) {
+      level = -std::numeric_limits<double>::infinity();
+    }
   }
   if(!out.x.empty()) {
     out.x_min = out.x.front();

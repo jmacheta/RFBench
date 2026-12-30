@@ -377,6 +377,13 @@ TEST(RunJudge, TheHighestLevelIsThatOfOnePoint) {
   EXPECT_EQ(highest_level({.x = {1, 2}, .level = {nan, nan}}), std::nullopt);
 }
 
+TEST(RunJudge, ATraceThatStartsWithoutAValueHasAHighestPoint) {
+  auto const window = window_below_peak({.x = {0, 1, 2, 3}, .level = {nan, -60, -20, -60}}, 6);
+  ASSERT_TRUE(window.has_value());
+  EXPECT_NEAR(window->from, 1.85, 1e-9); // 6 of the 40 dB to the neighbour
+  EXPECT_NEAR(window->to, 2.15, 1e-9);
+}
+
 TEST(RunJudge, TheSmallestMarginOfTheLimitsCounts) {
   JudgeRules const two{
       .limits = {{.limit = flat(0, 100e3, -60)}, {.limit = flat(50e3, 60e3, -90)}}, .reference = {}, .rbw = 1000, .noise_bandwidth = 1000};
