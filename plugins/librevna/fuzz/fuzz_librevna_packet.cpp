@@ -1,5 +1,5 @@
 // Fed in pieces of 1-16 bytes. A decoded packet encodes again to one that decodes to the same type and payload.
-#include "rfbench/plugins/librevna/librevna_protocol.hpp"
+#include "librevna_protocol.hpp"
 
 #include <algorithm>
 #include <cstddef>

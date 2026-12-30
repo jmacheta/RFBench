@@ -20,7 +20,7 @@
 #include "rfbench/device/device.hpp"
 #include "rfbench/device/segments.hpp"
 #include "rfbench/plugins/librevna/librevna_device.hpp"
-#include "rfbench/plugins/librevna/librevna_protocol.hpp"
+#include "librevna_protocol.hpp"
 #include "rfbench/transport/contract.hpp"
 
 namespace rfbench::plugins::librevna {

@@ -16,7 +16,7 @@
 #include <utility>
 #include <vector>
 
-#include "rfbench/plugins/librevna/librevna_protocol.hpp"
+#include "librevna_protocol.hpp"
 
 namespace rfbench::librevna_test {
 
