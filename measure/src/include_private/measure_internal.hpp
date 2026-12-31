@@ -209,6 +209,19 @@ inline std::size_t data_points(device::Channel const &channel) {
   return std::get<std::vector<std::complex<float>>>(channel.data).size();
 }
 
+/** Not measured: NaN in the point, in either part of a complex one, or in its delay or unwrapped phase. */
+inline bool has_no_value(device::Channel const &channel, std::size_t point, std::vector<double> const &levels = {})
+    RFBENCH_PRE(point < data_points(channel)) {
+  if(!levels.empty() && std::isnan(levels[point])) {
+    return true;
+  }
+  if(auto const *values = std::get_if<std::vector<float>>(&channel.data); values != nullptr) {
+    return std::isnan((*values)[point]);
+  }
+  auto const value = std::get<std::vector<std::complex<float>>>(channel.data)[point];
+  return std::isnan(value.real()) || std::isnan(value.imag());
+}
+
 /** group_delay from a phase already unwrapped. */
 [[nodiscard]] std::vector<double> delay_of(std::vector<double> const &phase, std::vector<double> const &freqs, DelayAperture const &aperture);
 

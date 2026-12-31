@@ -75,6 +75,9 @@ Add a limit line in the Measure section (up to 8), by points or from a JSON or C
 absolute, or relative to the reference level or a marker. It is judged only where the trace is in the line's unit and
 range; otherwise it says why.
 
+A point without a value is not measured, in every verdict: a failure elsewhere stands, but nothing passes that speaks of
+such a point. That holds for the points a running sweep has not reached yet, too.
+
 The line is colored piece by piece:
 
 | Color | Meaning |

@@ -667,6 +667,47 @@ TEST(Measure, AnUnwrapOrDelayRippleTableMeasuresThatFormat) {
   EXPECT_NEAR(run(rfbench::measure::SFormat::delay), 0.0, 1e-12);
 }
 
+TEST(Measure, AComplexPointWithoutAValueGivesNoPassToALineOrABand) {
+  float const none = std::numeric_limits<float>::quiet_NaN();
+  auto const run = [](std::vector<std::complex<float>> const &values, double line_stop, std::optional<std::uint32_t> swept = std::nullopt) {
+    Settings settings = with_limits({limit_line("L1", {{0, -3}, {line_stop, -3}}, "dB")});
+    settings.ripple = {{.id = "R1", .name = "", .bands = {{.f1 = 0, .f2 = line_stop, .max = 1}}}};
+    Processor processor{std::move(settings)};
+    auto input = std::make_shared<Frame>(*complex_frame(values));
+    input->swept = swept;
+    return processor.process(input, schema(), 1).value();
+  };
+  // -20 dB everywhere: under the -3 dB line, with no ripple.
+  for(std::complex<float> const hole : {std::complex<float>{none, 0}, std::complex<float>{0, none}}) {
+    auto const inside = run({{0.1F, 0}, {0.1F, 0}, hole}, 2);
+    EXPECT_FALSE(inside.limits.value().lines.at(0).evaluated);
+    EXPECT_FALSE(inside.ripple.value().tables.at(0).evaluated);
+    auto const outside = run({{0.1F, 0}, {0.1F, 0}, hole}, 1);
+    EXPECT_TRUE(outside.limits.value().lines.at(0).evaluated);
+    EXPECT_TRUE(outside.ripple.value().tables.at(0).evaluated);
+  }
+  // A failure beside the gap stands: 0 dB is over the line and 20 dB of ripple.
+  auto const failing = run({{1, 0}, {0.1F, 0}, {none, none}}, 2);
+  EXPECT_TRUE(failing.limits.value().lines.at(0).evaluated);
+  EXPECT_FALSE(failing.limits.value().lines.at(0).passed);
+  EXPECT_TRUE(failing.ripple.value().tables.at(0).evaluated);
+  EXPECT_FALSE(failing.ripple.value().tables.at(0).passed);
+  // A running sweep is not judged as passed before the line was swept.
+  auto const running = run({{0.1F, 0}, {none, none}, {none, none}}, 2, 1);
+  EXPECT_FALSE(running.limits.value().lines.at(0).evaluated);
+}
+
+TEST(Measure, ADelayLineBesideAGapIsNotPassed) {
+  // The delay at x 1 reads over the gap at x 2, which lies past the line's end.
+  Settings settings = with_limits({limit_line("L1", {{0, 1}, {1, 1}}, "s")});
+  settings.limits[0].format = rfbench::measure::SFormat::delay;
+  settings.delay_aperture = {.value = 1};
+  Processor processor{std::move(settings)};
+  float const none = std::numeric_limits<float>::quiet_NaN();
+  auto const result = processor.process(complex_frame({{1, 0}, {1, 0}, {none, none}}), schema(), 1).value();
+  EXPECT_FALSE(result.limits.value().lines.at(0).evaluated);
+}
+
 TEST(Measure, ALogLineIsLinearInTheLogOfXAndARelativeLinesGapMovesWithItsMarker) {
   Settings log_line = with_limits({limit_line("L1", {{10, -40}, {1000, -60}})});
   log_line.limits[0].interp = rfbench::measure::LimitInterp::log;

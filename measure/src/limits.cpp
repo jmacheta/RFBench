@@ -155,10 +155,7 @@ bool scan_points(LimitResult &out, Scan const &scan) RFBENCH_PRE(scan.coords.siz
   for(auto [point, at_x] : enumerate(coords)) {
     auto const level = point_level(channel, static_cast<std::size_t>(point), format, levels);
     if(!level.has_value()) {
-      if(auto const *values = std::get_if<std::vector<float>>(&channel.data);
-         values != nullptr && std::isnan((*values)[static_cast<std::size_t>(point)])) {
-        gap = gap || line_level(line, at_x - shift.x).has_value();
-      }
+      gap = gap || (has_no_value(channel, static_cast<std::size_t>(point), levels) && line_level(line, at_x - shift.x).has_value());
       continue;
     }
     auto const judged = margin_at(line, {.x = at_x, .y = level.value()}, shift);
