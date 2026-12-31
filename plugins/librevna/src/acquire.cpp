@@ -282,10 +282,13 @@ Result<bool> LibreVnaDevice::wait_for_cycle(device::Sink &sink) {
       report_progress(cycle, sink);
     }
     if(received->has_value()) {
-      cycle.last_packet = now;
+      // A network sweep lives by its points: an idle device still sends its status. In the analyzer the status comes from the sweep,
+      // and one point may take longer than the limit.
+      if(mode != Mode::vna || (*received)->type == PacketType::VNADatapoint) {
+        cycle.last_packet = now;
+      }
       handle_packet(received->value());
       announce(sink);
-      continue;
     }
     if(now - cycle.last_packet >= options.stall_limit) {
       std::ignore = set_idle(); // best effort

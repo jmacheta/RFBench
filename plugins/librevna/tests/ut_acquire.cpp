@@ -182,6 +182,30 @@ TEST(LibreVna, ALibreVnaStallTimesOut) {
   EXPECT_FALSE(std::get<bool>(read_one(session, "sweeping")));
 }
 
+// An idle LibreVNA sends a status a second: that is no sign of a sweep.
+TEST(LibreVna, ASweepThatOnlyStatusesAnswerStalls) {
+  Session session;
+  ASSERT_TRUE(session.open(test_options(150ms))) << session.error.message;
+  write_ok(session, {{"sweep.points", std::int64_t{11}}}, "the sweep");
+  session.fake->silent = true;
+  session.fake->status_every_reads = 3;
+  std::atomic<bool> done{false};
+  std::optional<Result<void>> outcome;
+  std::thread acquiring{[&] {
+    outcome = session.device->acquire(session.sink);
+    done = true;
+  }};
+  for(int attempt = 0; attempt < 1000 && !done; ++attempt) {
+    std::this_thread::sleep_for(5ms);
+  }
+  session.sink.request(StopReason::cancel); // ends a wait that never stalls
+  acquiring.join();
+  ASSERT_TRUE(outcome.has_value());
+  ASSERT_FALSE(outcome->has_value());
+  EXPECT_EQ(outcome->error().code, Code::timeout);
+  EXPECT_FALSE(sent_of_type(session, PacketType::SetIdle).empty());
+}
+
 TEST(LibreVna, ALibreVnaStatusChangeReachesTheSink) {
   Session session;
   ASSERT_TRUE(session.open()) << session.error.message;

@@ -101,6 +101,7 @@ public:
 
   std::optional<std::uint16_t> skip_point_at; // never sent; a middle point
   bool silent = false;
+  int status_every_reads = 0; // a status the device sends by itself, between the reads that bring nothing
   std::int64_t budget = -1; // generate at most this many points, then go silent
   std::chrono::milliseconds point_delay{0};
   std::optional<std::int64_t> announce_after;      // after this many points, a status packet of the current script
@@ -369,6 +370,9 @@ public:
         std::this_thread::sleep_for(point_delay);
         return packet;
       }
+      if(status_every_reads > 0 && ++quiet_reads % status_every_reads == 0) {
+        return Packet{.type = PacketType::DeviceStatus, .payload = build_device_status()};
+      }
     }
     std::this_thread::sleep_for(timeout);
     return std::nullopt;
@@ -414,6 +418,7 @@ private:
   bool one_pass = false; // one pass of a standby sweep (FW VNA.cpp:429)
   bool started = false;
   std::int64_t generated = 0;
+  std::int64_t quiet_reads = 0;
   std::uint16_t gen_next = 0;
   std::int64_t gen_pass = 0;
   std::int64_t points_until_status = -1;
