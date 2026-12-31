@@ -215,19 +215,6 @@ Result<Table> table_from_json(nlohmann::json const &json) {
   return table;
 }
 
-template <class T, class Decode> Result<std::vector<T>> array_elements(nlohmann::json const &json, Decode decode) {
-  std::vector<T> elements;
-  elements.reserve(json.size());
-  for(auto const &element : json) {
-    auto value = decode(element);
-    if(!value.has_value()) {
-      return std::unexpected(value.error());
-    }
-    elements.push_back(std::move(*value));
-  }
-  return elements;
-}
-
 // Empty: a vector<double>; all integers: a vector<int64>; else a vector<double>.
 Result<Value> untyped_array_from_json(nlohmann::json const &json) {
   if(json.empty()) {

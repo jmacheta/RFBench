@@ -108,6 +108,20 @@ inline Result<std::string> string_element(nlohmann::json const &item, std::strin
   return item.get<std::string>();
 }
 
+// Each element of a JSON array, or the first error.
+template <class T, class Decode> Result<std::vector<T>> array_elements(nlohmann::json const &json, Decode decode) {
+  std::vector<T> elements;
+  elements.reserve(json.size());
+  for(auto const &element : json) {
+    auto value = decode(element);
+    if(!value.has_value()) {
+      return std::unexpected(value.error());
+    }
+    elements.push_back(std::move(*value));
+  }
+  return elements;
+}
+
 // Reads the fields of one JSON object and keeps the first error. A missing field leaves what `into` holds.
 class FieldReader {
 public:
@@ -210,15 +224,7 @@ public:
       wrong_type(name, "array", *found);
       return;
     }
-    into.reserve(found->size());
-    for(auto const &item : *found) {
-      auto decoded = decode(item);
-      if(!decoded.has_value()) {
-        keep(decoded.error());
-        return;
-      }
-      into.push_back(std::move(*decoded));
-    }
+    take(array_elements<T>(*found, decode), into);
   }
 
   // the value, or the first error

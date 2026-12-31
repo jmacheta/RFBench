@@ -28,11 +28,10 @@ Result<Choice> choice_from_json(nlohmann::json const &json) {
 }
 
 Result<std::vector<Choice>> choices_from_json(nlohmann::json const &json) {
-  nlohmann::json const wrapped{{"options", json}};
-  FieldReader fields{wrapped};
-  std::vector<Choice> options;
-  fields.read_all("options", options, choice_from_json);
-  return fields.finish(std::move(options));
+  if(!json.is_array()) {
+    return std::unexpected(invalid("the choices of a column are a JSON array, found " + std::string(json.type_name())));
+  }
+  return array_elements<Choice>(json, choice_from_json);
 }
 
 nlohmann::json choices_to_json(std::vector<Choice> const &choices) {
@@ -231,9 +230,6 @@ nlohmann::json to_json(Schema const &schema) {
 }
 
 Result<Schema> schema_from_json(nlohmann::json const &json) {
-  if(!json.is_object()) {
-    return std::unexpected(invalid("a schema is a JSON object, found " + std::string(json.type_name())));
-  }
   FieldReader fields{json};
   Schema schema;
   fields.read("device_label", schema.device_label);

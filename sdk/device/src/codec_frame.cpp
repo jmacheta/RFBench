@@ -43,56 +43,33 @@ nlohmann::json axis_to_json(Axis const &axis) {
 }
 
 Result<Axis> axis_from_json(nlohmann::json const &json) {
-  if(!json.is_object()) {
-    return std::unexpected(
-        invalid("a frame axis is a JSON object with start/stop/count/unit or points/unit, found " + std::string(json.type_name())));
-  }
+  FieldReader fields{json};
   Axis axis;
-  if(json.contains("start") && json.contains("stop")) { // both or neither: at("stop") alone would throw
-    auto const start = finite_from_json(json.at("start"), "an axis's start");
-    if(!start.has_value()) {
-      return std::unexpected(start.error());
-    }
-    auto const stop = finite_from_json(json.at("stop"), "an axis's stop");
-    if(!stop.has_value()) {
-      return std::unexpected(stop.error());
-    }
-    FieldReader fields{json};
+  auto const *const start = fields.optional("start");
+  auto const *const stop = fields.optional("stop");
+  if(start != nullptr && stop != nullptr) {
+    Grid grid;
     std::uint64_t count = 0;
+    fields.take(finite_from_json(*start, "an axis's start"), grid.start);
+    fields.take(finite_from_json(*stop, "an axis's stop"), grid.stop);
     fields.read("count", count);
     if(count > std::numeric_limits<std::uint32_t>::max()) {
       return std::unexpected(invalid("an axis count does not fit in 32 bits"));
     }
-    axis.points = Grid{.start = *start, .stop = *stop, .count = static_cast<std::uint32_t>(count)};
-    if(auto const checked = fields.finish(true); !checked.has_value()) {
-      return std::unexpected(checked.error());
-    }
-  } else if(json.contains("points")) {
-    if(!json.at("points").is_array()) {
-      return std::unexpected(invalid("an axis's points are a JSON array, found " + std::string(json.at("points").type_name())));
-    }
+    grid.count = static_cast<std::uint32_t>(count);
+    axis.points = grid;
+  } else if(fields.optional("points") != nullptr) {
     std::vector<double> points;
-    points.reserve(json.at("points").size());
-    for(auto const &point : json.at("points")) {
-      auto const value = finite_from_json(point, "an axis point");
-      if(!value.has_value()) {
-        return std::unexpected(value.error());
-      }
-      points.push_back(*value);
-    }
+    fields.read_all("points", points, [](nlohmann::json const &item) { return finite_from_json(item, "an axis point"); });
     axis.points = std::move(points);
   } else {
-    return std::unexpected(invalid("a frame axis holds start/stop/count or points"));
+    return std::unexpected(invalid("a frame axis is a JSON object with start/stop/count/unit or points/unit"));
   }
-  FieldReader fields{json};
   fields.read("unit", axis.unit);
   return fields.finish(std::move(axis));
 }
 
 Result<Channel> channel_from_json(nlohmann::json const &json) {
-  if(!json.is_object()) {
-    return std::unexpected(invalid("a frame channel is a JSON object with id, unit and complex, found " + std::string(json.type_name())));
-  }
   FieldReader fields{json};
   Channel channel{.id = {}, .unit = {}, .data = std::vector<float>{}};
   bool is_complex = false;
