@@ -3559,6 +3559,41 @@ TEST_F(Generator, ASoapyBothReceiversAreRefusedWhileTheWaveformNeedsMoreThanThei
   EXPECT_TRUE(std::get<bool>(*find(values(), "generator.output")));
 }
 
+TEST_F(Generator, ASoapyDoesNotSwitchOnTheOutputWhoseTrackingWasRefused) {
+  open("lime");
+  (void)written({{Id{"sweep.span"}, Value{0.0}}});
+  fake::fake().clear_calls();
+  auto const report = written({{Id{"generator.tracking"}, Value{true}}, {Id{"generator.output"}, Value{true}}});
+  ASSERT_EQ(report.results.size(), 2U);
+  EXPECT_EQ(report.results[0].outcome, Outcome::rejected);
+  EXPECT_EQ(report.results[1].outcome, Outcome::rejected);
+  EXPECT_FALSE(output_is_on());
+  EXPECT_EQ(std::ranges::count(fake::fake().tx_writes(), std::string{"setup_stream"}), 0);
+}
+
+TEST_F(Generator, ASoapySwitchesOffBeforeTheRestOfTheWriteMovesTheCarrier) {
+  open("lime");
+  ASSERT_EQ(output(true).outcome, Outcome::applied);
+  fake::fake().clear_calls();
+  (void)written({{Id{"generator.frequency"}, Value{900e6}}, {Id{"generator.output"}, Value{false}}});
+  auto const writes = fake::fake().tx_writes();
+  EXPECT_LT(std::ranges::find(writes, std::string{"close_stream"}), std::ranges::find(writes, std::string{"set_frequency"}));
+  EXPECT_FALSE(output_is_on());
+}
+
+TEST_F(Generator, ASoapySwitchesOffBeforeTheReceiverThatTheOutputWouldRefuse) {
+  open("lime");
+  (void)written({{Id{"sweep.span"}, Value{100e6}},
+                 {Id{"generator.waveform"}, Value{"fm"}},
+                 {Id{"generator.offset"}, Value{10e6}},
+                 {Id{"generator.deviation"}, Value{5e6}}});
+  ASSERT_EQ(output(true).outcome, Outcome::applied);
+  auto const report = written({{Id{"receiver"}, Value{std::string{"both"}}}, {Id{"generator.output"}, Value{false}}});
+  ASSERT_EQ(report.results.size(), 2U);
+  EXPECT_EQ(report.results[0].outcome, Outcome::applied) << report.results[0].message;
+  EXPECT_EQ(report.results[1].outcome, Outcome::applied);
+}
+
 TEST_F(Generator, ASoapyAnFftWindowWhoseRateTheWaveformDoesNotFitIsRefused) {
   open("lime");
   (void)written({{Id{"trace.window"}, Value{"rectangle"}}, {Id{"sweep.span"}, Value{1e3}}, {Id{"rbw"}, Value{60e3}}});

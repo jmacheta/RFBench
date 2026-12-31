@@ -47,10 +47,18 @@ Result<WriteReport> SoapyDevice::write(Values const &changes, Progress &progress
   double const held_fixed_bandwidth = fixed_bandwidth;
 
   std::vector<WriteResult> results(changes.size());
-  // The receiver first: its new stream takes the settings held before the write.
+  // An output off first, so that nothing moves a carrier that is to go; then the receiver, whose new stream takes the settings
+  // held before the write. An output on is applied last, after the derivation.
   std::vector<std::size_t> order(changes.size());
   std::ranges::iota(order, std::size_t{0});
-  std::ranges::stable_partition(order, [&](std::size_t index) { return changes[index].first == "receiver"; });
+  auto const rank = [&](std::size_t index) {
+    auto const &[id, value] = changes[index];
+    if(id == "generator.output" && value == Value{false}) {
+      return 0;
+    }
+    return id == "receiver" ? 1 : 2;
+  };
+  std::ranges::stable_sort(order, {}, rank);
   for(std::size_t const index : order) {
     auto const &entry = changes[index];
     auto applied = apply_change(index, entry.first, entry.second, state);
@@ -247,6 +255,15 @@ void SoapyDevice::switch_output_on(WriteState &state, std::vector<WriteResult> &
     return;
   }
   WriteResult &result = results[*state.output_on_entry];
+  // Not the output the write asked for: a tracking sweep that was refused would be a fixed carrier.
+  if(!generator->is_on() && std::ranges::any_of(results, [](WriteResult const &other) {
+       return other.outcome == Outcome::rejected && other.id.starts_with("generator.") && other.id != "generator.output";
+     })) {
+    result.outcome = Outcome::rejected;
+    result.message = "another generator setting of this write was refused";
+    result.value = Value{generator->reads_on()};
+    return;
+  }
   Result<void> done{};
   if(!generator->is_on()) {
     switching_on = true;
