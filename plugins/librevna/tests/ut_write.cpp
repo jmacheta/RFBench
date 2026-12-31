@@ -476,17 +476,18 @@ TEST(LibreVna, ARefusedSetIdleRejectsTheModeSwitchInASweep) {
 TEST(LibreVna, AValueIsHeldAsThePacketCarriesIt) {
   Session session;
   ASSERT_TRUE(session.open()) << session.error.message;
-  auto const check = [&](std::string const &id, double asked, double held) {
-    auto const report = session.write({{id, asked}});
+  auto const check = [&](std::pair<Id, Value> const &asked, double held) {
+    auto const &id = asked.first;
+    auto const report = session.write({asked});
     ASSERT_TRUE(report.has_value());
     EXPECT_EQ(report->results.front().outcome, Outcome::coerced) << id;
     EXPECT_NEAR(std::get<double>(report->results.front().value), held, 1e-12) << id;
   };
-  check("if_bandwidth", 1000.4, 1000);
-  check("generator.level", -12.344, -12.34);
+  check({"if_bandwidth", 1000.4}, 1000);
+  check({"generator.level", -12.344}, -12.34);
   EXPECT_EQ(session.write({{"generator.level", -12.29}})->results.front().outcome, Outcome::applied) << "the packet carries it";
   write_ok(session, {{"mode", text("analyzer")}}, "the analyzer");
-  check("rbw", 13.4, 13);
+  check({"rbw", 13.4}, 13);
 }
 
 TEST(LibreVna, FixedPowerAppliesWhereTheStimulusLevelIsOne) {

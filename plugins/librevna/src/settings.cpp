@@ -59,6 +59,10 @@ constexpr std::array<Option, 3> sparameter_sets{{{.id = "forward", .label = "S11
                                                  {.id = "full", .label = "S11, S21, S12, S22", .tag_value = "s11,s21,s12,s22"},
                                                  {.id = "reverse", .label = "S12, S22", .tag_value = "s12,s22"}}};
 
+// The units of the packets.
+constexpr double level_step_db = 0.01;
+constexpr double dwell_step_s = 1e-6;
+
 Range points_range(DeviceInfo const &info) { return {.min = 2, .max = static_cast<double>(info.max_points), .step = 1}; }
 Range if_bandwidth_range(DeviceInfo const &info) {
   return {.min = static_cast<double>(info.min_ifbw_hz), .max = static_cast<double>(info.max_ifbw_hz), .step = 1};
@@ -72,8 +76,8 @@ Range frequency_range(DeviceInfo const &info) {
 Range offset_range(DeviceInfo const &info) {
   return {.min = -static_cast<double>(info.max_freq_hz), .max = static_cast<double>(info.max_freq_hz), .step = 1};
 }
-Range level_range(DeviceInfo const &info) { return {.min = info.cdbm_min / 100.0, .max = info.cdbm_max / 100.0, .step = 0.01}; }
-Range dwell_range(DeviceInfo const &info) { return {.min = 0, .max = static_cast<double>(info.max_dwell_time_us) / 1e6, .step = 1e-6}; }
+Range level_range(DeviceInfo const &info) { return {.min = info.cdbm_min / 100.0, .max = info.cdbm_max / 100.0, .step = level_step_db}; }
+Range dwell_range(DeviceInfo const &info) { return {.min = 0, .max = static_cast<double>(info.max_dwell_time_us) / 1e6, .step = dwell_step_s}; }
 Range average_range(DeviceInfo const & /*info*/) { return {.min = 1, .max = static_cast<double>(max_average_count), .step = 1}; }
 
 constexpr std::array table{
