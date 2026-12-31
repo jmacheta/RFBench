@@ -43,6 +43,12 @@ TEST(Helpers, AWrittenCenterNeverLeavesAnEmptyWindow) {
   EXPECT_EQ(around(-5, 20, 0, 100), Window(0, 20));
   EXPECT_EQ(around(0, 500, 0, 100), Window(0, 100));
   EXPECT_EQ(around(99995, 955872.7500752482, 1e5, 6e9).first, 1e5) << "no rounding below the range";
+  double const low = 298264.0873109584;
+  double const high = 4215088655.394648;
+  auto const rounded = around(0, high - low, low, high); // here low + half is above high - half
+  EXPECT_GE(rounded.first, low);
+  EXPECT_NEAR(rounded.first, low, 1e-6);
+  EXPECT_EQ(rounded.second, high);
 }
 
 TEST(Helpers, LookupsFindByIdAndTagAndAnswerNullWhenAbsent) {

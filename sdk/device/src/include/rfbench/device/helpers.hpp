@@ -210,8 +210,8 @@ struct WindowPlan {
 struct WindowLimits {
   double low_hz = 0;
   double high_hz = 0;
-  double least_span_hz = 0;
-  double step_hz = 0; // the edges are multiples of it; 0: any
+  double least_span_hz = 0; // a multiple of step_hz when that is not 0
+  double step_hz = 0;       // the edges are multiples of it; 0: any
 };
 
 /**
@@ -228,7 +228,8 @@ struct WindowLimits {
  * @return the plan
  */
 [[nodiscard]] WindowPlan plan_window(std::span<std::pair<Id, double> const> entries, double start_hz, double stop_hz, WindowLimits const &limits)
-    RFBENCH_PRE(start_hz <= stop_hz && limits.low_hz <= limits.high_hz) RFBENCH_POST(plan : plan.start_hz <= plan.stop_hz);
+    RFBENCH_PRE(start_hz <= stop_hz && limits.low_hz <= limits.high_hz &&
+                (limits.step_hz == 0 || std::fmod(limits.least_span_hz, limits.step_hz) == 0)) RFBENCH_POST(plan : plan.start_hz <= plan.stop_hz);
 
 /**
  * Builds a read-write parameter; the fields not named here keep their defaults.

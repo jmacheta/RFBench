@@ -218,7 +218,8 @@ std::pair<double, double> window_around(double center, double span, double const
   RFBENCH_ASSERT(span >= 0 && low <= high);
   double half = std::min(span, high - low) / 2;
   if(center <= low || center >= high) {
-    center = std::clamp(center, low + half, high - half);
+    // no std::clamp: low + half can round above high - half
+    center = center <= low ? low + half : high - half;
   } else {
     half = std::min({half, center - low, high - center});
   }

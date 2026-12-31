@@ -283,7 +283,11 @@ private:
     return !schema_pending;
   }
 
+  // a vendor callback that calls the sink from its own thread would race
+  [[nodiscard]] bool on_runner_thread() const { return std::this_thread::get_id() == runner_id; }
+
   void emit_frame(Frame frame) {
+    RFBENCH_ASSERT(on_runner_thread());
     RFBENCH_ASSERT(watchdog.active()); // a frame comes only out of acquire
     if(!logged(shape_breach_of(frame)) || (schema_holds() && !kept(breach_of(frame, held_schema)))) {
       return;
@@ -311,6 +315,7 @@ private:
   }
 
   void emit_changed(Values values, std::uint64_t settings_sequence) {
+    RFBENCH_ASSERT(on_runner_thread());
     drop_unknown(values);
     {
       Lock const lock{mutex};
@@ -323,6 +328,7 @@ private:
   }
 
   void mark_schema_pending() {
+    RFBENCH_ASSERT(on_runner_thread());
     {
       Lock const lock{mutex};
       schema_pending = true;
@@ -577,6 +583,7 @@ private:
   }
 
   void run() {
+    runner_id = std::this_thread::get_id();
     emit_initial_state();
     for(;;) {
       Lock lock{mutex};
@@ -656,6 +663,7 @@ private:
   std::map<Id, std::uint64_t> stream_sequences RFBENCH_GUARDED_BY(mutex);
   Schema held_schema; // the runner thread alone uses it
   std::set<std::string> breaches;
+  std::thread::id runner_id;
 
   CallWatchdog watchdog;
   std::jthread runner;

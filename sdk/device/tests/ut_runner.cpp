@@ -1002,6 +1002,22 @@ TEST(DeviceRunnerDeathTest, AFrameThatIsNotItsStreamsEndsADebugBuild) {
       },
       "breach.empty");
 }
+
+TEST(DeviceRunnerDeathTest, ASinkCalledFromAnotherThreadEndsADebugBuild) {
+  GTEST_FLAG_SET(death_test_style, "threadsafe");
+  EXPECT_DEATH(
+      {
+        Harness harness;
+        harness.dev->acquire_fn = [](Sink &sink) -> Result<void> {
+          std::jthread{[&sink] { sink.schema_changed(); }};
+          return {};
+        };
+        harness.start();
+        harness.runner->watch();
+        harness.rec->wait_for([] { return false; });
+      },
+      "on_runner_thread");
+}
 #endif
 
 } // namespace

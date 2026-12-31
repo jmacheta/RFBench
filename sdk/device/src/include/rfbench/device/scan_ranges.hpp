@@ -2,6 +2,7 @@
 #define RFBENCH_DEVICE_SCAN_RANGES_HPP
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <expected>
 #include <span>
@@ -29,7 +30,7 @@ struct ScanRange {
   bool operator==(ScanRange const &) const = default;
 };
 
-/** What a receiver takes in one range. An empty list leaves its column out. */
+/** What a receiver takes in one range. An empty list leaves its column out. The frequency range is in whole hertz. */
 struct ScanLimits {
   Range frequency;
   Range time;
@@ -72,7 +73,8 @@ inline constexpr std::size_t max_scan_points = 200000; // of all ranges together
  */
 [[nodiscard]] std::expected<std::vector<ScanRange>, std::string> scan_ranges_from(Table const &table, ScanLimits const &limits)
     RFBENCH_PRE(limits.frequency.min < limits.frequency.max && limits.time.min <= limits.time.max && !limits.rbws.empty() &&
-                limits.rbws.front() > 0 && std::ranges::is_sorted(limits.rbws));
+                limits.rbws.front() > 0 && std::ranges::is_sorted(limits.rbws) && limits.frequency.min == std::floor(limits.frequency.min) &&
+                limits.frequency.max == std::floor(limits.frequency.max));
 
 /**
  * The frequencies one range measures: its start and every whole step up to its stop.
