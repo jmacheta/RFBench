@@ -1,5 +1,4 @@
 #include <algorithm>
-#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
@@ -78,7 +77,6 @@ public:
     if(runner.joinable()) {
       runner.join(); // it has halted the watchdog
     }
-    close_returned = true;
   }
 
   // The public methods enqueue under the lock and return; nothing here calls done or an event.
@@ -220,10 +218,10 @@ private:
   };
 
   template <class Call> OperationId enqueue(Call call) {
-    RFBENCH_ASSERT(!close_returned); // its done would never run
     OperationId operation = 0;
     {
       Lock const lock{mutex};
+      RFBENCH_ASSERT(!ended); // its done would never run
       operation = next_operation_id++;
       queue.push_back(Command{.operation = operation, .cancelled = false, .call = std::move(call)});
     }
@@ -585,13 +583,17 @@ private:
       Lock lock{mutex};
       condition.wait_for(lock, wait_pass, [this]() RFBENCH_REQUIRES(mutex) { return closing || (!fatal && has_work_locked()); });
       if(closing) {
-        std::deque<Command> pending;
-        pending.swap(queue);
+        if(queue.empty()) {
+          ended = true;
+          break;
+        }
+        // a done may queue another command: the queue is taken until it stays empty
+        std::deque<Command> pending = std::exchange(queue, {});
         lock.unlock();
         for(auto &command : pending) {
           complete_cancelled(command, "the runner closed");
         }
-        break;
+        continue;
       }
       if(fatal) {
         continue;
@@ -642,7 +644,7 @@ private:
   std::condition_variable condition;
   std::deque<Command> queue RFBENCH_GUARDED_BY(mutex);
   bool closing RFBENCH_GUARDED_BY(mutex) = false;
-  std::atomic<bool> close_returned = false;
+  bool ended RFBENCH_GUARDED_BY(mutex) = false; // no command is answered anymore
   bool fatal RFBENCH_GUARDED_BY(mutex) = false; // closed(error) was emitted; commands wait for close()
   int watch_count RFBENCH_GUARDED_BY(mutex) = 0;
   AcquireSchedule schedule RFBENCH_GUARDED_BY(mutex);

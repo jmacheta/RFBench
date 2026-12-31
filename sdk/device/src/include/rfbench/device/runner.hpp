@@ -87,7 +87,7 @@ public:
   virtual void progress(OperationId operation, double fraction, std::string note) = 0;
 
   /**
-   * The last event: the runner's device is closed and no more events or done callbacks follow.
+   * The last event: the runner's device is closed. After an error the commands still queued wait for close(), which answers them as cancelled.
    *
    * @param reason why it closed; nullopt: closed on request
    */
@@ -162,7 +162,7 @@ public:
 
   /**
    * Asks the running call to return, cancels queued commands and ends the thread. May be called again after it returned,
-   * not concurrently and not on the runner thread. No command may be queued after it returned.
+   * not concurrently and not on the runner thread. No command may be queued once it was called, except from a done callback.
    */
   void close();
 

@@ -685,6 +685,26 @@ TEST(DeviceRunner, AWriteQueuedAtCloseCompletesAsCancelled) {
   EXPECT_EQ(harness.rec->last("done_write")->text, "cancelled");
 }
 
+TEST(DeviceRunner, ACommandQueuedByADoneThatCloseCancelledIsAnsweredToo) {
+  Harness harness;
+  std::atomic<bool> release{false};
+  std::atomic<bool> in_write{false};
+  harness.dev->write_fn = [&](Values const &, Progress &progress) -> Result<WriteReport> {
+    in_write = true;
+    while(!release && progress.stop_requested() != StopReason::close) {
+      std::this_thread::sleep_for(1ms);
+    }
+    return WriteReport{};
+  };
+  harness.start();
+  harness.runner->write({}, {});
+  ASSERT_TRUE(harness.rec->wait_for([&] { return in_write.load(); }));
+  std::atomic<bool> answered{false};
+  harness.runner->read({}, [&](Result<Values>) { harness.runner->read({}, [&](Result<Values>) { answered = true; }); });
+  harness.runner->close();
+  EXPECT_TRUE(answered);
+}
+
 TEST(DeviceRunner, AnUnwatchDuringAPauseStillRequestsIdle) {
   Harness harness;
   std::atomic<int> calls{0};
