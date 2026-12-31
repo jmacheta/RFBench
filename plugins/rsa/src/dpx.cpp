@@ -116,10 +116,10 @@ Schema RsaDevice::build_dpx_schema(Schema schema) const {
   Parameter span = sweep_span != nullptr ? *sweep_span : Parameter{};
   Parameter rbw = sweep_rbw != nullptr ? *sweep_rbw : Parameter{};
   std::erase_if(schema.parameters, [](Parameter const &existing) {
-    Id const &id = existing.id;
-    return (id.starts_with("sweep.") && id != "sweep.center") || id.starts_with("trace[") || id.starts_with("trigger.") || id == "sweep_time" ||
-           id == "rbw" || id == "window" || id == "vbw" || id == "vbw.enabled" || id == "unit.power" || id == "display.range" || id == "detector" ||
-           id == "continuous";
+    Id const &id = existing.id; // no DPX frame reports the events
+    return id.starts_with("status.event_") || (id.starts_with("sweep.") && id != "sweep.center") || id.starts_with("trace[") ||
+           id.starts_with("trigger.") || id == "sweep_time" || id == "rbw" || id == "window" || id == "vbw" || id == "vbw.enabled" ||
+           id == "unit.power" || id == "display.range" || id == "detector" || id == "continuous";
   });
   std::vector<Parameter> own;
   span.description = "the width of the DPX spectrum.";
@@ -199,7 +199,7 @@ std::optional<Value> RsaDevice::dpx_value_of(Id const &id) const {
     return Value{dpx.span_hz};
   }
   if(id == "rbw") {
-    return Value{dpx.rbw_hz};
+    return Value{dpx.actual_rbw_hz};
   }
   if(id == "sweep.points") {
     return Value{static_cast<std::int64_t>(dpx.width)};
@@ -266,7 +266,8 @@ std::string RsaDevice::check_dpx_entry(Id const &id, Value const &value, std::si
  * spectrogram, the read-back of the RBW. The settings are kept only when every call succeeded.
  */
 int RsaDevice::configure_dpx(DpxSettings settings, char const *&function) {
-  settings.span_hz = std::clamp(settings.span_hz, limits.minSpan, dpx_max_span_hz);
+  double const widest = std::min(dpx_max_span_hz, 2 * read_back.center_hz); // a window below 0 Hz is refused
+  settings.span_hz = std::clamp(settings.span_hz, limits.minSpan, widest);
   function = "SPECTRUM_SetEnable";
   if(int const status = engine.set_spectrum(api, false); status != v::noError) {
     return status;
@@ -310,7 +311,7 @@ int RsaDevice::configure_dpx(DpxSettings settings, char const *&function) {
   if(int const status = api.DPX_GetSettings(&actual); status != v::noError) {
     return status;
   }
-  settings.rbw_hz = actual.actualRBW;
+  settings.actual_rbw_hz = actual.actualRBW;
   dpx = settings;
   dpx_min_rbw_hz = min_rbw;
   dpx_max_rbw_hz = max_rbw;
@@ -318,7 +319,7 @@ int RsaDevice::configure_dpx(DpxSettings settings, char const *&function) {
 }
 
 Result<void> RsaDevice::start_dpx() {
-  if(engine.dpx && engine.running) {
+  if(engine.is_dpx() && engine.is_running()) {
     return {};
   }
   if(auto const stopped = stop_run(); !stopped.has_value()) { // enabled, but the run failed
@@ -328,10 +329,9 @@ Result<void> RsaDevice::start_dpx() {
   if(int const status = configure_dpx(dpx, function); status != v::noError) {
     return std::unexpected{status_error(api, function, status)};
   }
-  if(auto const checked = check("DPX_SetEnable", api.DPX_SetEnable(true)); !checked.has_value()) {
-    return std::unexpected{checked.error()};
+  if(auto const enabled = engine.start_dpx(api); !enabled.has_value()) {
+    return enabled;
   }
-  engine.dpx = true;
   dpx_image_time.reset();
   dpx_frame_time = {};
   return engine.run(api);
@@ -347,7 +347,8 @@ Result<DpxImage> RsaDevice::copy_dpx_buffer(bool images) {
   bool const bad = std::cmp_not_equal(buffer.numSpectrumTraces, dpx_trace_count) || buffer.spectrumTraces == nullptr ||
                    buffer.spectrumBitmap == nullptr || std::cmp_not_equal(buffer.spectrumTraceLength, points) ||
                    std::cmp_not_equal(buffer.spectrumBitmapWidth, width) || buffer.spectrumBitmapHeight < 2 ||
-                   buffer.spectrumBitmapSize != buffer.spectrumBitmapWidth * buffer.spectrumBitmapHeight;
+                   buffer.spectrumBitmapSize != buffer.spectrumBitmapWidth * buffer.spectrumBitmapHeight ||
+                   std::ranges::contains(std::span{buffer.spectrumTraces, static_cast<std::size_t>(dpx_trace_count)}, nullptr);
   DpxImage image;
   if(!bad) {
     for(int trace = 0; trace < dpx_trace_count; ++trace) { // the library gives W, the frames dBm

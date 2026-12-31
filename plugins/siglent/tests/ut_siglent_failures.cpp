@@ -147,4 +147,81 @@ TEST_F(SiglentFailures, AFrameCarriesTheWindowOfTheInstrument) {
   EXPECT_EQ(grid.stop, 2e6);
 }
 
+TEST_F(SiglentFailures, ALateEventStatusIsNotTakenForTheNextReply) {
+  options.reply_limit = 100ms;
+  open();
+  instrument->late_once.insert("*ESR?");
+  auto const written = write("sweep.center", 1e9);
+  EXPECT_EQ(written.outcome, Outcome::rejected);
+  EXPECT_EQ(std::get<double>(written.value), 1e9) << "the center read behind the write";
+}
+
+TEST_F(SiglentFailures, AUnitOrWindowChangedAtThePanelDuringASweepLabelsNoFrameWithTheOldOne) {
+  options.status_interval = 1h;
+  open();
+  instrument->sweep = 200ms;
+  ASSERT_TRUE(device->run("single_sweep", {}, sink).has_value());
+  sink.done = [](TestSink const &seen) { return !seen.note.empty(); };
+  ASSERT_TRUE(device->acquire(sink).has_value());
+  for(auto const &[query, reply] : {std::pair{"UNIT:POW", "DBUV"}, std::pair{"FREQ:STOP", "2000000000"}}) {
+    SCOPED_TRACE(query);
+    instrument->analyzer[query] = reply;
+    ASSERT_TRUE(acquire_one().has_value());
+    ASSERT_EQ(sink.frames.size(), 1U);
+    auto const &frame = sink.frames.front();
+    EXPECT_EQ(std::get<std::string>(*find_value(frame.provenance, "unit.power")), "dBµV");
+    EXPECT_EQ(frame.channels.front().unit, "dBµV");
+    EXPECT_EQ(std::get<double>(*find_value(frame.provenance, "sweep.stop")), std::get<Grid>(frame.x.points).stop);
+    ASSERT_TRUE(device->run("single_sweep", {}, sink).has_value());
+  }
+}
+
+TEST_F(SiglentFailures, ASingleSweepIsAbortedWhenNobodyWatchesAndStartsAgainWithTheNextWatcher) {
+  open();
+  sink.reason = StopReason::idle;
+  leave_in_a_sweep();
+  EXPECT_EQ(instrument->count_of("ABOR"), 1U);
+  instrument->sweep = 5ms;
+  sink.reason = StopReason::pause;
+  ASSERT_TRUE(acquire_one().has_value());
+  EXPECT_EQ(sink.frames.size(), 1U);
+}
+
+TEST_F(SiglentFailures, ALostEndOfANetworkSweepTimesOut) {
+  options.network_limit = 100ms;
+  instrument->mode = "VNA";
+  open();
+  instrument->silent_once.insert("*OPC?");
+  ASSERT_TRUE(device->run("single_sweep", {}, sink).has_value());
+  auto const ended = acquire_one();
+  ASSERT_FALSE(ended.has_value());
+  EXPECT_EQ(ended.error().code, Code::timeout);
+}
+
+TEST_F(SiglentFailures, ASweepAfterARefreshThatFailedHasNoUnitToCompare) {
+  options.status_interval = 1h;
+  open();
+  measure();
+  instrument->mode = "VNA";
+  ASSERT_TRUE(device->read({}, sink).has_value());
+  instrument->mode = "SA";
+  instrument->analyzer["FREQ:CENT"] = "nonsense";
+  ASSERT_FALSE(device->read({}, sink).has_value());
+  ASSERT_TRUE(device->run("single_sweep", {}, sink).has_value());
+  EXPECT_NO_THROW(std::ignore = acquire_one());
+}
+
+TEST_F(SiglentFailures, AnEdgeThatIsNoNumberEndsTheSweepInAnError) {
+  options.status_interval = 1h;
+  open();
+  instrument->sweep = 200ms;
+  ASSERT_TRUE(device->run("single_sweep", {}, sink).has_value());
+  sink.done = [](TestSink const &seen) { return !seen.note.empty(); };
+  ASSERT_TRUE(device->acquire(sink).has_value());
+  instrument->analyzer["FREQ:STOP"] = "nonsense";
+  auto const ended = acquire_one();
+  ASSERT_FALSE(ended.has_value());
+  EXPECT_NE(ended.error().message.find("axis of the sweep"), std::string::npos) << ended.error().message;
+}
+
 } // namespace

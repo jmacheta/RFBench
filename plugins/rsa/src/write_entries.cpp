@@ -136,15 +136,18 @@ void share_step(WriteState &state, Step::Op kind, std::size_t entry, double numb
 }
 
 void RsaDevice::validate_entries(Values const &changes, WriteState &state) {
-  for(std::size_t const index : write_order(built_schema.parameters, changes)) {
+  // A write that changes the span may carry what the other span mode offers.
+  bool const span_written = mode == Mode::analyzer && std::ranges::any_of(changes, is_window_id, &Values::value_type::first);
+  Schema const offered = span_written ? build_schema(true) : built_schema;
+  for(std::size_t const index : write_order(offered.parameters, changes)) {
     auto const &[id, value] = changes[index];
     if(id == "mode") {
       continue; // settled before the validation (apply_mode)
     }
-    std::string problem = check_change(built_schema.parameters, id, value).value_or("");
+    std::string problem = check_change(offered.parameters, id, value).value_or("");
     bool const dpx_entry = mode == Mode::dpx && dpx_value_of(id).has_value();
     // A sweep entry of this mode takes part in the window check, and one that fails rejects them all.
-    if(!dpx_entry && is_window_id(id) && find_parameter(built_schema.parameters, id) != nullptr) {
+    if(mode == Mode::analyzer && is_window_id(id) && find_parameter(offered.parameters, id) != nullptr) {
       state.sweep_entries.push_back(index);
       if(problem.empty() && id == "sweep.span" && as_number(value).value_or(0) < 0) {
         problem = "the window must end above its start";
@@ -172,7 +175,7 @@ std::string RsaDevice::check_entry(Id const &id, Value const &value, std::size_t
   if(mode == Mode::dpx && dpx_value_of(id).has_value()) {
     return check_dpx_entry(id, value, index, state);
   }
-  if(id.starts_with("iq.")) {
+  if(id.starts_with("iq.") || id == "sweep.center") { // outside the analyzer a center is no window
     return check_stream_entry(id, value, index, state);
   }
   if(is_settings_id(id)) {
@@ -205,7 +208,7 @@ void RsaDevice::check_plugin_entry(Id const &id, Value const &value, std::size_t
   }
 }
 
-std::string RsaDevice::check_setter_entry(Setter const &setter, Value const &value, std::size_t index, WriteState &state) {
+std::string RsaDevice::check_setter_entry(Setter const &setter, Value const &value, std::size_t index, WriteState &state) const {
   double number = 0;
   if(auto const *const flag = std::get_if<bool>(&value); flag != nullptr) {
     number = *flag ? 1 : 0;
@@ -220,10 +223,11 @@ std::string RsaDevice::check_setter_entry(Setter const &setter, Value const &val
   }
   if(setter.id == "ref_level") {
     // The value is in the unit the working state holds; the API takes dBm.
-    if(unit_is_linear(state.settings.verticalUnit) && !(number > 0)) {
-      return "the reference level must be above 0 in " + name_of(units, state.settings.verticalUnit);
+    auto const unit = level_unit(state.settings.verticalUnit);
+    if(unit_is_linear(unit) && !(number > 0)) {
+      return "the reference level must be above 0 in " + name_of(units, unit);
     }
-    number = std::clamp(to_dbm(number, state.settings.verticalUnit), min_ref_level_dbm, max_ref_level_dbm);
+    number = std::clamp(to_dbm(number, unit), min_ref_level_dbm, max_ref_level_dbm);
   } else if(setter.id == "attenuation.auto") {
     state.auto_attenuation = number != 0;
   } else if(setter.id == "attenuation" && state.auto_attenuation) { // a value written while auto is on turns it off
@@ -237,7 +241,7 @@ std::string RsaDevice::check_setter_entry(Setter const &setter, Value const &val
 /** The center joins the shared center call; the sample rate and the bandwidth share one call, the later entry winning. */
 std::string RsaDevice::check_stream_entry(Id const &id, Value const &value, std::size_t index, WriteState &state) const {
   double const number = as_number(value).value_or(0);
-  if(id == "iq.center") {
+  if(id == "iq.center" || id == "sweep.center") {
     state.center_hz = std::clamp(number, min_center_hz, max_center_hz);
     return "";
   }
@@ -263,7 +267,9 @@ std::string RsaDevice::check_settings_entry(Id const &id, Value const &value, st
     std::int64_t const clamped = std::clamp<std::int64_t>(std::get<std::int64_t>(value), limits.minTraceLength, limits.maxTraceLength);
     state.settings.traceLength = static_cast<int>(clamped + (1 - (clamped % 2)));
   } else if(id == "rbw") {
-    state.settings.rbw = std::clamp(as_number(value).value_or(0), limits.minRBW, limits.maxRBW);
+    double const low = zero_span ? read_back.iq_min_bandwidth_hz : limits.minRBW;
+    double const high = zero_span ? read_back.iq_max_bandwidth_hz : limits.maxRBW;
+    state.settings.rbw = std::clamp(as_number(value).value_or(0), low, high);
   } else if(id == "vbw") {
     state.settings.vbw = std::clamp(as_number(value).value_or(0), limits.minVBW, limits.maxVBW);
   } else if(id == "vbw.enabled") {

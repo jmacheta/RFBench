@@ -75,6 +75,7 @@ public:
   std::set<std::string> refuses;     // commands
   std::set<std::string> fails_once;  // lines that set the error bit, once
   std::set<std::string> silent_once; // lines that get lost, once
+  std::set<std::string> late_once;   // lines whose reply comes only behind the next line, once
   std::chrono::milliseconds identity_takes{0};
   std::string mode = "SA";
   std::string greeting;
@@ -101,6 +102,7 @@ public:
   /** Takes one line; its reply waits until the sweep before it has ended. */
   void take(std::string const &line) {
     sent.push_back(line);
+    output += std::exchange(held_back, {});
     if(line == "ABOR" && ends.has_value()) {
       ends = Clock::now() + abort_takes;
     }
@@ -116,6 +118,7 @@ public:
 private:
   std::vector<std::string> waiting; // behind an *OPC?
   std::string output;
+  std::string held_back;
   std::optional<Clock::time_point> ends;
   Clock::time_point identity_ready{}; // the next *IDN? is answered from then on
   int errors = 0;
@@ -142,7 +145,7 @@ private:
         continue;
       }
       if(auto const reply = one(line); reply.has_value()) {
-        output += *reply + "\n";
+        (late_once.erase(line) > 0 ? held_back : output) += *reply + "\n";
       }
     }
   }

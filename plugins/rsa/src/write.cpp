@@ -45,11 +45,13 @@ bool same_as_requested(Id const &id, Value const &requested, Value const &actual
              (linear_level && id == "ref_level" ? 0.0 : absolute_tolerance);
 }
 
-/** A zero span keeps the spectrum setting valid at the narrowest span the RBW allows. */
-int send_settings(Api const &api, WriteState const &state, double min_span, bool sweep_given) {
+/** A zero span keeps the spectrum setting valid at the narrowest span the RBW and the center allow. */
+int send_settings(Api const &api, WriteState const &state, v::Spectrum_Limits const &limits, bool sweep_given) {
   v::Spectrum_Settings settings = state.settings;
+  settings.rbw = std::clamp(settings.rbw, limits.minRBW, limits.maxRBW); // a zero span may hold a wider IQ bandwidth
   if(state.zero_span) {
-    settings.span = std::max(min_span, settings.rbw);
+    settings.span = std::max(limits.minSpan, std::min(settings.rbw, 2 * state.center_hz));
+    settings.rbw = std::min(settings.rbw, settings.span);
   } else if(sweep_given) {
     settings.span = state.span_hz;
   }
@@ -104,6 +106,7 @@ int RsaDevice::configure_iq(WriteState const &state, char const *&function) {
   if(int const status = api.IQBLK_SetIQRecordLength(length); status != v::noError) {
     return status;
   }
+  read_back.iq_bandwidth_hz = bandwidth;
   read_back.iq_rate_hz = rate;
   read_back.iq_length = length;
   return v::noError;
@@ -111,12 +114,23 @@ int RsaDevice::configure_iq(WriteState const &state, char const *&function) {
 
 int RsaDevice::send_step(Step const &step, WriteState &state, char const *&function) {
   switch(step.op) {
-  case Step::Op::center:
+  case Step::Op::center: {
     function = "CONFIG_SetCenterFreq";
-    return api.CONFIG_SetCenterFreq(state.center_hz);
+    int const status = api.CONFIG_SetCenterFreq(state.center_hz);
+    if(status == v::noError) {
+      read_back.center_hz = state.center_hz; // the DPX span is fitted to it
+    }
+    return status;
+  }
   case Step::Op::settings:
     function = "SPECTRUM_SetSettings";
-    return send_settings(api, state, limits.minSpan, !state.sweep_entries.empty() && state.sweep_problem.empty());
+    {
+      int const status = send_settings(api, state, limits, !state.sweep_entries.empty() && state.sweep_problem.empty());
+      if(status == v::noError) {
+        rbw_asked_hz = state.zero_span ? state.settings.rbw : std::clamp(state.settings.rbw, limits.minRBW, limits.maxRBW);
+      }
+      return status;
+    }
   case Step::Op::setter:
     function = step.setter->function;
     return step.setter->send(api, step.number);
@@ -167,6 +181,9 @@ int RsaDevice::send_step(Step const &step, WriteState &state, char const *&funct
 // write with its Error.
 Result<void> RsaDevice::send_steps(Values const &changes, WriteState &state) {
   for(Step const &step : state.steps) {
+    if(step.entries.empty()) {
+      continue; // its entries were rejected with the window
+    }
     char const *function = "";
     int const status = send_step(step, state, function);
     if(status == v::noError) {
@@ -185,6 +202,16 @@ Result<void> RsaDevice::send_steps(Values const &changes, WriteState &state) {
         return restored;
       }
     }
+    if(step.op == Step::Op::center && !state.sweep_entries.empty()) {
+      drop_window(message, state);
+    }
+    if(step.op == Step::Op::iq_config && !zero_span) { // the dummy span of zero span is taken back
+      state.zero_span = false;
+      state.span_hz = state.initial_span_hz;
+      if(int const sent = send_settings(api, state, limits, true); ends_write(classify(sent))) {
+        return std::unexpected{status_error(api, "SPECTRUM_SetSettings", sent)};
+      }
+    }
     if(step.op == Step::Op::output_on) {
       state.generator_failed = true;
     }
@@ -192,7 +219,22 @@ Result<void> RsaDevice::send_steps(Values const &changes, WriteState &state) {
   return {};
 }
 
-// A window is taken whole or not at all: after a refused SetSettings the center sent before it goes back.
+// A window is taken whole or not at all: after a refused center nothing of it is sent.
+void RsaDevice::drop_window(std::string const &message, WriteState &state) const {
+  for(std::size_t const index : state.sweep_entries) {
+    state.rejected[index] = message;
+  }
+  state.center_hz = state.initial_center_hz;
+  state.span_hz = state.initial_span_hz;
+  state.zero_span = zero_span;
+  for(Step &step : state.steps) {
+    if(step.op != Step::Op::center) {
+      std::erase_if(step.entries, [&](std::size_t index) { return std::ranges::contains(state.sweep_entries, index); });
+    }
+  }
+}
+
+// After a refused SetSettings the center sent before it goes back.
 Result<void> RsaDevice::restore_center(Values const &changes, std::string const &message, WriteState &state) {
   auto const center = std::ranges::find(state.steps, Step::Op::center, &Step::op);
   if(state.sweep_entries.empty() || center == state.steps.end() || center->entries.empty()) {
@@ -234,7 +276,7 @@ WriteReport RsaDevice::build_report(Values const &changes, WriteState const &sta
     if(rejection.has_value()) {
       result.outcome = Outcome::rejected;
       result.message = rejection.value();
-    } else if(coerced_window || !same_as_requested(id, requested, result.value, unit_is_linear(read_back.settings.verticalUnit))) {
+    } else if(coerced_window || !same_as_requested(id, requested, result.value, unit_is_linear(level_unit(read_back.settings.verticalUnit)))) {
       // The entries of a coerced window report the window the library holds, whatever the read-back equality would say.
       result.outcome = Outcome::coerced;
     } else {
@@ -293,6 +335,36 @@ void RsaDevice::add_iq_config_step(Values const &changes, WriteState &state) {
   }
 }
 
+// The DPX is configured after the center, also by a center alone that leaves its span no room.
+void RsaDevice::fit_dpx_step(WriteState &state) {
+  auto const center = std::ranges::find(state.steps, Step::Op::center, &Step::op);
+  if(center == state.steps.end()) {
+    return;
+  }
+  auto const configure = std::ranges::find(state.steps, Step::Op::dpx, &Step::op);
+  if(configure != state.steps.end()) {
+    std::rotate(configure, configure + 1, state.steps.end());
+  } else if(state.dpx.span_hz > 2 * state.center_hz) {
+    state.steps.push_back({.op = Step::Op::dpx, .entries = center->entries});
+  }
+}
+
+// The center may have moved in another mode: a held span that starts below 0 Hz would be refused with every later setting.
+Result<void> RsaDevice::fit_window() {
+  v::Spectrum_Settings settings = read_back.settings;
+  double const widest = std::max(limits.minSpan, 2 * read_back.center_hz);
+  if(zero_span || settings.actualStopFreq - settings.actualStartFreq <= widest + window_change_hz) {
+    return {};
+  }
+  settings.span = widest;
+  settings.rbw = std::min(rbw_asked_hz, widest);
+  if(auto const sent = check("SPECTRUM_SetSettings", api.SPECTRUM_SetSettings(settings), "mode"); !sent.has_value()) {
+    return sent;
+  }
+  rbw_asked_hz = settings.rbw;
+  return refresh(settings_group);
+}
+
 /**
  * Before the validation, so the other entries are checked against the new mode's schema. The DPX is configured on the way in; the mode
  * stays when the library refuses.
@@ -327,11 +399,12 @@ Result<bool> RsaDevice::apply_mode(Values const &changes, WriteState &state) {
     }
     mode = wanted;
     mode_changed = true;
-    if(mode == Mode::iq) { // only a spectrum reports these
-      read_back.ref_osc_unlock = false;
-      read_back.low_supply = false;
-    }
     built_schema = build_schema();
+    if(mode == Mode::analyzer) {
+      if(auto const fitted = fit_window(); !fitted.has_value()) {
+        return std::unexpected{fitted.error()};
+      }
+    }
     if(auto const refreshed = refresh(stream_group); !refreshed.has_value()) {
       return std::unexpected{refreshed.error()};
     }
@@ -339,11 +412,22 @@ Result<bool> RsaDevice::apply_mode(Values const &changes, WriteState &state) {
   return mode_changed;
 }
 
+// A write that fails on the way may have changed the device: the next frame is not of the settings before.
 Result<WriteReport> RsaDevice::write(Values const &changes, [[maybe_unused]] Progress &progress) {
+  auto report = write_changes(changes);
+  if(!report.has_value()) {
+    ++settings_sequence;
+    held_frame.reset();
+  }
+  return report;
+}
+
+Result<WriteReport> RsaDevice::write_changes(Values const &changes) {
   Values const before = snapshot();
   auto const traces_before = enabled_traces();
   auto const unit_before = read_back.settings.verticalUnit;
   std::optional<double> const level_before = generator_level_copy;
+  bool const zero_span_before = zero_span;
   WriteState state;
   state.rejected.assign(changes.size(), std::nullopt);
   auto const mode_switched = apply_mode(changes, state);
@@ -358,7 +442,7 @@ Result<WriteReport> RsaDevice::write(Values const &changes, [[maybe_unused]] Pro
   state.center_hz = read_back.center_hz;
   state.span_hz = settings.actualStopFreq - settings.actualStartFreq;
   state.settings = settings;
-  state.settings.rbw = settings.actualRBW;
+  state.settings.rbw = rbw_asked_hz;
   state.trace_enabled = read_back.trace_enabled;
   state.trace_detector = read_back.trace_detector;
   state.auto_attenuation = read_back.auto_attenuation;
@@ -392,6 +476,9 @@ Result<WriteReport> RsaDevice::write(Values const &changes, [[maybe_unused]] Pro
   if(center_at != state.steps.end() && settings_at < center_at) {
     std::rotate(settings_at, settings_at + 1, center_at + 1);
   }
+  if(mode == Mode::dpx) {
+    fit_dpx_step(state);
+  }
   bool const needs_call = std::ranges::any_of(state.steps, [](Step const &step) { return step.op < Step::Op::continuous; });
 
   if(needs_call) {
@@ -401,8 +488,6 @@ Result<WriteReport> RsaDevice::write(Values const &changes, [[maybe_unused]] Pro
   }
 
   if(auto const sent = send_steps(changes, state); !sent.has_value()) {
-    ++settings_sequence; // the device may have taken a part: the next frame is not of the settings before
-    held_frame.reset();
     return std::unexpected{sent.error()};
   }
   if(state.generator_failed) {
@@ -427,13 +512,16 @@ Result<WriteReport> RsaDevice::write(Values const &changes, [[maybe_unused]] Pro
     }
   }
   // The stream's channels and the unit strings follow the enabled traces and the unit.
-  bool const schema_changed = mode_changed || enabled_traces() != traces_before || read_back.settings.verticalUnit != unit_before ||
-                              (mode == Mode::dpx && dpx_shape() != dpx_shape_before);
+  bool const schema_changed = mode_changed || zero_span != zero_span_before || enabled_traces() != traces_before ||
+                              read_back.settings.verticalUnit != unit_before || (mode == Mode::dpx && dpx_shape() != dpx_shape_before);
   if(schema_changed) {
     built_schema = build_schema();
   }
   WriteReport report = build_report(changes, state, before);
   report.schema_changed = schema_changed;
+  for(auto const &[id, value] : report.changed) {
+    told.insert_or_assign(id, value);
+  }
   return report;
 }
 

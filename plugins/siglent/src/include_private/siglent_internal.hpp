@@ -91,6 +91,8 @@ private:
   device::Result<std::optional<std::string>> try_ask(std::string_view query);
   device::Result<std::string> ask(std::string_view query);
   device::Result<void> send(std::string_view command);
+  /** After a timeout the late reply of `*ESR?` must not answer the next question. */
+  transport::Result<void> unsettle_on_timeout(transport::Result<void> checked);
 
   // state.cpp
   [[nodiscard]] bool measures_network() const { return mode == network_mode; }
@@ -109,6 +111,7 @@ private:
   [[nodiscard]] device::Parameter parameter_for(Setting const &setting) const;
 
   // write.cpp
+  [[nodiscard]] int rank_of(device::Parameter const *parameter, device::Id const &id, device::Value const &value) const;
   std::optional<std::string> apply(device::Id const &id, device::Value const &value);
   device::Result<void> switch_mode(std::string_view target, device::Progress &progress);
   device::Result<void> lengthy(std::string_view command, device::Progress &progress, std::string_view note);
@@ -116,6 +119,7 @@ private:
   // acquire.cpp
   device::Result<void> start_sweep();
   device::Result<void> note_parameters();
+  device::Result<void> note_trace(std::size_t number);
   device::Result<void> show_parameters();
   device::Result<void> step_sweep(device::Sink &sink); // while a sweep is pending
   device::Result<void> look_for_changes(device::Sink &sink);
@@ -123,7 +127,9 @@ private:
   void abort_sweep();
   void release();
   [[nodiscard]] double expected_seconds() const;
-  device::Result<device::Frame> swept_frame(Pending const &sweep);
+  /** Nothing when the panel changed the unit or the window: the frame would not be what its provenance says. */
+  device::Result<std::optional<device::Frame>> swept_frame(Pending const &sweep);
+  device::Result<bool> unit_changed();
   device::Result<device::Channel> read_channel(std::string const &channel, std::size_t number);
 
   transport::Stream *stream; // owned by scpi
@@ -151,6 +157,7 @@ private:
   bool taken = false;                // the instrument was switched to single sweeps
   std::vector<std::string> put_back; // the traces of the network analyzer as they were
   std::size_t shown_parameters = 1;  // traces of the network analyzer
+  std::size_t noted_parameters = 0;  // of them, those in put_back
   std::optional<Pending> pending;
   std::uint64_t sequence = 1;
   SteadyTime last_look;

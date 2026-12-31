@@ -111,7 +111,7 @@ Result<std::optional<std::string>> SiglentDevice::try_ask(std::string_view query
   }
   auto late = settle(options.reply_limit);
   if(late.has_value() && !late->has_value()) { // the refusal must not fail the next command
-    if(auto const checked = scpi.check_errors(); !checked.has_value() && checked.error().status != transport::Status::device) {
+    if(auto const checked = unsettle_on_timeout(scpi.check_errors()); !checked.has_value() && checked.error().status != transport::Status::device) {
       return std::unexpected(to_device_error(checked.error()));
     }
   }
@@ -132,8 +132,15 @@ Result<void> SiglentDevice::send(std::string_view command) {
       return std::unexpected(settled.error());
     }
   }
-  auto const sent = scpi.command(command);
+  auto const sent = unsettle_on_timeout(scpi.command(command));
   return sent.has_value() ? Result<void>{} : std::unexpected(to_device_error(sent.error()));
+}
+
+transport::Result<void> SiglentDevice::unsettle_on_timeout(transport::Result<void> checked) {
+  if(!checked.has_value() && checked.error().status == transport::Status::timeout) {
+    unsettled = true;
+  }
+  return checked;
 }
 
 } // namespace rfbench::plugins::siglent

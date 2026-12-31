@@ -140,9 +140,10 @@ void RsaDevice::add_reference_parameters(std::vector<Parameter> &list) const {
 // The spectrum parameters and stream give way to those of the IQ stream; the others stay.
 Schema RsaDevice::build_iq_schema(Schema schema) const {
   std::erase_if(schema.parameters, [](Parameter const &parameter) {
-    Id const &id = parameter.id;
-    return id.starts_with("sweep.") || id.starts_with("trace[") || id == "sweep_time" || id == "rbw" || id == "window" || id == "vbw" ||
-           id == "vbw.enabled" || id == "unit.power" || id == "display.range" || id == "detector" || id == "continuous";
+    Id const &id = parameter.id; // the stream reports neither the events nor the reference and supply flags
+    return id.starts_with("status.event_") || id == "status.ref_osc_unlock" || id == "status.low_supply" || id.starts_with("sweep.") ||
+           id.starts_with("trace[") || id == "sweep_time" || id == "rbw" || id == "window" || id == "vbw" || id == "vbw.enabled" ||
+           id == "unit.power" || id == "display.range" || id == "detector" || id == "continuous";
   });
   std::vector<Parameter> stream_parameters;
   auto center =
@@ -174,7 +175,7 @@ Schema RsaDevice::build_iq_schema(Schema schema) const {
   return schema;
 }
 
-Schema RsaDevice::build_schema() const {
+Schema RsaDevice::build_schema(bool every_sweep_setting) const {
   Schema schema;
   schema.device_label =
       "Tektronix " + std::string{text_of(info.nomenclature)} + " " + serial + " (firmware " + std::string{text_of(info.fwVersion)} + ")";
@@ -218,7 +219,8 @@ Schema RsaDevice::build_schema() const {
   list.push_back(std::move(points));
   auto rbw = make("rbw", "RBW", "the resolution bandwidth of the window set below; the library rounds it.", Type::real, Access::read_write, "Hz",
                   true, "spectrum.rbw");
-  rbw.ranges = {Range{.min = limits.minRBW, .max = limits.maxRBW, .step = 0}};
+  rbw.ranges = {zero_span ? Range{.min = read_back.iq_min_bandwidth_hz, .max = read_back.iq_max_bandwidth_hz, .step = 0}
+                          : Range{.min = limits.minRBW, .max = limits.maxRBW, .step = 0}};
   rbw.log_scale = true;
   list.push_back(std::move(rbw));
   auto window = make("window", "Window", "the FFT window; the RBW is that of this window.", Type::choice, Access::read_write, "", true, "");
@@ -237,10 +239,10 @@ Schema RsaDevice::build_schema() const {
                    Access::read_write, "", true, "spectrum.level_unit");
   add_choices(unit, units);
   list.push_back(std::move(unit));
-  auto const level_unit = read_back.settings.verticalUnit;
+  auto const reference_unit = level_unit(read_back.settings.verticalUnit);
   auto reference = make("ref_level", "Reference level", "the top of the input range; alone it barely moves the noise floor.", Type::real,
-                        Access::read_write, name_of(units, level_unit), true, "spectrum.ref_level");
-  reference.ranges = {Range{.min = from_dbm(min_ref_level_dbm, level_unit), .max = from_dbm(max_ref_level_dbm, level_unit), .step = 0}};
+                        Access::read_write, name_of(units, reference_unit), true, "spectrum.ref_level");
+  reference.ranges = {Range{.min = from_dbm(min_ref_level_dbm, reference_unit), .max = from_dbm(max_ref_level_dbm, reference_unit), .step = 0}};
   list.push_back(std::move(reference));
   auto display_range = make("display.range", "Display range", "the level span from the reference level down.", Type::real, Access::read_write, "dB",
                             false, "spectrum.display_range");
@@ -321,6 +323,11 @@ Schema RsaDevice::build_schema() const {
   list.push_back(make("status.alignment_needed", "Alignment needed", "the library asks for an alignment (always true after the preset).",
                       Type::boolean, Access::read, "", false, ""));
   add_reference_parameters(list);
+  // A zero span is one IQ block: no window or VBW. The sweep time stays: a measurement run asks for it before it is in zero span.
+  if(zero_span && !every_sweep_setting) {
+    std::erase_if(list,
+                  [](Parameter const &parameter) { return parameter.id == "window" || parameter.id == "vbw" || parameter.id == "vbw.enabled"; });
+  }
   // The web UI places the untagged parameters in its chips by these groups; the rest is setup.
   for(Parameter &parameter : list) {
     if(parameter.tag.empty() && parameter.group.empty()) {

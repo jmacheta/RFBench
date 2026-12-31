@@ -120,16 +120,15 @@ Result<void> RsaDevice::initialize() {
   if(auto const refreshed = refresh(all_groups & ~power_group); !refreshed.has_value()) {
     return std::unexpected{refreshed.error()};
   }
+  rbw_asked_hz = read_back.settings.actualRBW;
   // The RSA507A answers POWER_GetStatus with 3502.
   if(int const status = api.POWER_GetStatus(&read_back.power); status == v::noError) {
     power_installed = true;
   } else if(ends_write(classify(status))) {
     return std::unexpected{status_error(api, "POWER_GetStatus", status)};
   }
-  for(char const *id : acquisition_flag_ids) {
-    acquisition_flags_reported.emplace_back(id, Value{false});
-  }
   built_schema = build_schema();
+  seed_told();
   last_poll = clock.now();
   return {};
 }

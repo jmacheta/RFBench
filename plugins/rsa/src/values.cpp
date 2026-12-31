@@ -33,13 +33,13 @@ RsaDevice::Reading const *RsaDevice::reading_of(std::string_view id) {
       // zero span: whole samples at the IQ rate
       {.id = "sweep_time", .groups = 0, .held = [](Dev const &dev) { return Value{dev.zero_span && dev.read_back.iq_rate_hz > 0 ? dev.read_back.iq_length / dev.read_back.iq_rate_hz : dev.sweep_time_s}; }},
       {.id = "sweep.points", .groups = settings_group, .held = [](Dev const &dev) { return Value{static_cast<std::int64_t>(dev.read_back.settings.traceLength)}; }},
-      {.id = "rbw", .groups = settings_group, .held = [](Dev const &dev) { return Value{dev.read_back.settings.actualRBW}; }},
+      {.id = "rbw", .groups = settings_group, .held = [](Dev const &dev) { return Value{dev.rbw_in_use()}; }},
       // not actualVBW: it reads 0 with the VBW on
       {.id = "vbw", .groups = settings_group, .held = [](Dev const &dev) { return Value{dev.read_back.settings.vbw}; }},
       {.id = "vbw.enabled", .groups = settings_group, .held = [](Dev const &dev) { return Value{dev.read_back.settings.enableVBW}; }},
       {.id = "unit.power", .groups = settings_group, .held = [](Dev const &dev) { return Value{name_of(units, dev.read_back.settings.verticalUnit)}; }},
       {.id = "window", .groups = settings_group, .held = [](Dev const &dev) { return Value{name_of(windows, dev.read_back.settings.window)}; }},
-      {.id = "ref_level", .groups = reference_group, .held = [](Dev const &dev) { return Value{from_dbm(dev.read_back.reference_dbm, dev.read_back.settings.verticalUnit)}; }},
+      {.id = "ref_level", .groups = reference_group, .held = [](Dev const &dev) { return Value{from_dbm(dev.read_back.reference_dbm, dev.level_unit(dev.read_back.settings.verticalUnit))}; }},
       {.id = "display.range", .groups = 0, .held = [](Dev const &dev) { return Value{dev.display_range_db}; }},
       {.id = "attenuation.auto", .groups = attenuation_auto_group, .held = [](Dev const &dev) { return Value{dev.read_back.auto_attenuation}; }},
       {.id = "attenuation", .groups = attenuation_group, .held = [](Dev const &dev) { return Value{dev.read_back.attenuation_db}; }},

@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <cstring>
 #include <limits>
+#include <map>
 #include <optional>
 #include <ranges>
 #include <span>
@@ -111,6 +112,7 @@ constexpr GroupFlags all_groups = write_groups | status_groups | gnss_group | fa
 struct StreamOrigin {
   std::uint64_t ticks = 0;
   std::uint64_t sequence = 0;
+  std::uint64_t next_ticks = 0; // where the block after the last one starts
 };
 
 // The last read-back of everything the library reports.
@@ -149,6 +151,7 @@ struct ReadBack {
   // The bandwidth range is read at open, the others are what the last zero-span write set.
   double iq_min_bandwidth_hz = 0;
   double iq_max_bandwidth_hz = 0;
+  double iq_bandwidth_hz = 0;
   double iq_rate_hz = 0;
   int iq_length = 0;
   // The bandwidth range is read at open.
@@ -254,12 +257,18 @@ private:
   [[nodiscard]] static Reading const *reading_of(std::string_view id);
   [[nodiscard]] static GroupFlags groups_of(std::string_view id);
   [[nodiscard]] device::Value value_of(device::Id const &id) const;
+  [[nodiscard]] double rbw_in_use() const { return zero_span ? read_back.iq_bandwidth_hz : read_back.settings.actualRBW; }
+  /** The unit of `ref_level`: `held` in the analyzer, else dBm as the frames of the other modes. */
+  [[nodiscard]] v::SpectrumVerticalUnits level_unit(v::SpectrumVerticalUnits held) const {
+    return mode == Mode::analyzer ? held : v::SpectrumVerticalUnit_dBm;
+  }
 
   // schema.cpp
   void add_reference_parameters(std::vector<device::Parameter> &list) const;
   [[nodiscard]] device::Values snapshot() const;
   [[nodiscard]] device::Values provenance_now() const;
-  [[nodiscard]] device::Schema build_schema() const;
+  /** `every_sweep_setting` keeps those of the other span mode: a write that changes the span is checked against it. */
+  [[nodiscard]] device::Schema build_schema(bool every_sweep_setting = false) const;
   [[nodiscard]] device::Schema build_iq_schema(device::Schema schema) const;
 
   // dpx.cpp
@@ -278,7 +287,7 @@ private:
   [[nodiscard]] std::string check_entry(device::Id const &id, device::Value const &value, std::size_t index, WriteState &state);
   [[nodiscard]] std::string check_stream_entry(device::Id const &id, device::Value const &value, std::size_t index, WriteState &state) const;
   [[nodiscard]] std::string check_settings_entry(device::Id const &id, device::Value const &value, std::size_t index, WriteState &state) const;
-  [[nodiscard]] static std::string check_setter_entry(Setter const &setter, device::Value const &value, std::size_t index, WriteState &state);
+  [[nodiscard]] std::string check_setter_entry(Setter const &setter, device::Value const &value, std::size_t index, WriteState &state) const;
   [[nodiscard]] static std::string check_trace_entry(device::Id const &id, device::Value const &value, std::size_t index, WriteState &state);
   [[nodiscard]] static std::string check_generator_entry(device::Id const &id, device::Value const &value, std::size_t index, WriteState &state);
   static void check_plugin_entry(device::Id const &id, device::Value const &value, std::size_t index, WriteState &state);
@@ -288,6 +297,7 @@ private:
   static void add_iq_config_step(device::Values const &changes, WriteState &state);
   int send_step(Step const &step, WriteState &state, char const *&function);
   device::Result<void> send_steps(device::Values const &changes, WriteState &state);
+  void drop_window(std::string const &message, WriteState &state) const;
   device::Result<void> restore_center(device::Values const &changes, std::string const &message, WriteState &state);
   void fail_generator_entries(WriteState &state, device::Values const &changes, std::optional<double> const &level_before);
   device::WriteReport build_report(device::Values const &changes, WriteState const &state, device::Values const &before);
@@ -302,6 +312,9 @@ private:
   device::Result<void> acquire_stream(device::Sink &sink);
   device::Result<device::Values> preset();
   device::Result<void> stop_run();
+  static void fit_dpx_step(WriteState &state);
+  device::Result<void> fit_window();
+  device::Result<device::WriteReport> write_changes(device::Values const &changes);
   device::Result<bool> apply_mode(device::Values const &changes, WriteState &state);
   device::Result<void> arm_acquisition();
   device::Result<std::vector<device::Channel>> read_spectrum_channels(Pending const &acquisition, std::uint16_t &status);
@@ -315,6 +328,9 @@ private:
   void take_status(std::uint32_t status);
   void flag_frame(device::Frame &frame, std::uint32_t status) const;
   void report_acquisition_flags(device::Sink &sink);
+  /** Those of `ids` in the schema that differ from what was last told. */
+  void report_changes(device::Sink &sink, std::span<device::Id const> ids);
+  void seed_told();
   device::Result<device::Values> align(device::Progress &progress);
   device::Result<device::Values> store_reference();
 
@@ -330,9 +346,9 @@ private:
   double max_center_hz = 0;
   bool generator_installed = false;
   bool gnss_installed = false;
-  bool power_installed = false; // POWER_GetStatus answered at open
-  std::string nmea_pending;     // the bytes of GNSS_GetNavMessageData after the last complete line
-  device::Values acquisition_flags_reported;
+  bool power_installed = false;             // POWER_GetStatus answered at open
+  std::string nmea_pending;                 // the bytes of GNSS_GetNavMessageData after the last complete line
+  std::map<device::Id, device::Value> told; // what the host was last told of the values the plugin reads by itself
 
   ReadBack read_back;
   std::optional<double> generator_level_copy; // the level the library cannot report while the output is off
@@ -348,6 +364,7 @@ private:
   bool stream_restarted = false;              // the next block follows a start of the stream
   bool zero_span = false;                     // the span is 0: the acquisitions are IQ blocks
   double sweep_time_s = default_sweep_time_s; // the window of a zero-span sweep; the library has no sweep time
+  double rbw_asked_hz = 0;                    // sent again with each settings write: the one read back would creep
   bool armed = false;
   Engine engine;
   bool busy_set = false; // the busy state currently reported to the Progress

@@ -21,18 +21,22 @@ Result<Values> SiglentDevice::read(std::span<Id const> ids, Progress &progress) 
   return pick(values(), ids);
 }
 
+/** A setting another one needs goes before it; the mode may change in the same write. */
+int SiglentDevice::rank_of(Parameter const *parameter, Id const &id, Value const &value) const {
+  int rank = write_rank(parameter, id, value);
+  if(rank >= value_rank && rank < output_on_rank) {
+    for(auto const &[name, table] : tables) {
+      rank = std::max(rank, value_rank + when_depth(table, id));
+    }
+  }
+  return rank;
+}
+
 Result<WriteReport> SiglentDevice::write(Values const &changes, Progress &progress) {
   ProgressScope const running{current, progress};
   auto const parameters = schema().parameters;
-  auto const order = write_order(parameters, changes, [this](Parameter const *parameter, Id const &id, Value const &value) {
-    int rank = write_rank(parameter, id, value);
-    if(rank >= value_rank && rank < output_on_rank) { // a setting another one needs goes before it; the mode may change in this write
-      for(auto const &[name, table] : tables) {
-        rank = std::max(rank, value_rank + when_depth(table, id));
-      }
-    }
-    return rank;
-  });
+  auto const order = write_order(parameters, changes,
+                                 [this](Parameter const *parameter, Id const &id, Value const &value) { return rank_of(parameter, id, value); });
   WriteReport report;
   report.results.resize(changes.size());
   bool sent = false;
@@ -117,7 +121,7 @@ Result<void> SiglentDevice::lengthy(std::string_view command, Progress &progress
   progress.busy_until(std::chrono::steady_clock::now() + options.settle_limit, note);
   auto const sent = scpi.write(command);
   auto const settled = sent.has_value() ? settle(options.settle_limit) : std::unexpected(to_device_error(sent.error()));
-  auto const checked = settled.has_value() ? scpi.check_errors() : transport::Result<void>{};
+  auto const checked = settled.has_value() ? unsettle_on_timeout(scpi.check_errors()) : transport::Result<void>{};
   progress.not_busy();
   if(!settled.has_value()) {
     return std::unexpected(settled.error());
@@ -156,6 +160,9 @@ Result<Values> SiglentDevice::run(Id const &action, [[maybe_unused]] Values cons
     armed = false;
     taken = false;
     put_back.clear();
+    if(done.has_value()) { // the schema is read before the next look
+      done = read_mode().and_then([this] { return refresh(); });
+    }
   }
   look_due = true;
   return done.transform([] { return Values{}; });

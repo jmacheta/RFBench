@@ -99,6 +99,7 @@ public:
   int dpx_ready_after = 0;         // DPX_WaitForDataReady calls that return "not ready" before each frame
   int dpx_bitmap_width_off = 0;    // added to the width of the frame buffer, to script a buffer that does not fit
   std::uint32_t dpx_status = 0;    // DPX_FrameBuffer.acqDataStatus
+  bool dpx_null_trace = false;     // the second trace of the frame buffer is missing
   int stream_block = 4096;         // IQSTREAM_GetIQDataBufferSize: the samples of a block
   std::uint32_t stream_status = 0; // IQSTRMIQINFO.acqStatus of every block
 
@@ -225,6 +226,7 @@ public:
     dpx_ready_after = 0;
     dpx_bitmap_width_off = 0;
     dpx_status = 0;
+    dpx_null_trace = false;
     dpx = {};
     preset();
     set_default();
@@ -285,7 +287,14 @@ public:
       queue.pop_front();
       return status;
     }
-    return v::noError;
+    return running && sets_while_stopped_only(function) ? v::errorFailed : v::noError;
+  }
+
+  // The library changes settings only while stopped. The output configuration of the IQ stream is set on the running device.
+  static bool sets_while_stopped_only(std::string const &function) {
+    bool const group = function.starts_with("CONFIG_Set") || function.starts_with("TRIG_Set") || function.starts_with("SPECTRUM_Set") ||
+                       (function.starts_with("IQ") && function.find("_Set") != std::string::npos);
+    return group && function != "IQSTREAM_SetOutputConfiguration";
   }
 
   static std::string num(double value) {

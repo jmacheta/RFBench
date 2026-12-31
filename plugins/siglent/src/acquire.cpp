@@ -17,9 +17,8 @@ using namespace rfbench::device;
 namespace {
 
 constexpr auto longest_sleep = std::chrono::milliseconds(20);
-constexpr double almost = 0.99;            // progress before the end is known
-constexpr double overrun = 3.0;            // so often its expected time a sweep may take
-constexpr std::size_t used_parameters = 2; // S11 and S21
+constexpr double almost = 0.99; // progress before the end is known
+constexpr double overrun = 3.0; // so often its expected time a sweep may take
 constexpr double unknown = std::numeric_limits<double>::quiet_NaN();
 
 } // namespace
@@ -28,7 +27,7 @@ Result<void> SiglentDevice::acquire(Sink &sink) {
   ProgressScope const running{current, sink};
   for(;;) {
     if(auto const stop = sink.stop_requested(); stop != StopReason::none) {
-      if(stop == StopReason::idle && !(pending.has_value() && pending->single)) {
+      if(stop == StopReason::idle) {
         release();
       }
       return ended_by(stop);
@@ -83,26 +82,27 @@ double SiglentDevice::expected_seconds() const {
   return measures_network() || waits ? unknown : held_number(held, "sweep_time", unknown) * std::max(1.0, held_number(held, "sweep.count", 1));
 }
 
-/** For the end, when they are put back. */
+/** For the end, when the trace is put back: its parameter and its format, ahead of what is noted already. */
+Result<void> SiglentDevice::note_trace(std::size_t number) {
+  auto const parameter = ask(std::format("CALC:PAR{}:DEF?", number));
+  auto const format = parameter.has_value() ? send(std::format("CALC:PAR{}:SEL", number)).and_then([this] { return ask("CALC:FORM?"); }) : parameter;
+  if(!format.has_value()) {
+    return std::unexpected(format.error());
+  }
+  put_back.insert(put_back.begin(),
+                  {std::format("CALC:PAR{}:DEF {}", number, *parameter), std::format("CALC:PAR{}:SEL", number), "CALC:FORM " + *format});
+  return {};
+}
+
+/** The number of traces goes back last; the traces that are shown are noted. */
 Result<void> SiglentDevice::note_parameters() {
   auto const reply = try_ask("CALC:PAR:COUN?");
   if(!reply.has_value()) {
     return std::unexpected(reply.error());
   }
   shown_parameters = static_cast<std::size_t>(std::clamp(parse_number(reply->value_or("")).value_or(1), 1.0, static_cast<double>(max_traces)));
-  std::vector<std::string> noted{std::format("CALC:PAR:COUN {}", shown_parameters)};
-  for(auto const number : iota(std::size_t{1}, std::min(shown_parameters, used_parameters) + 1)) {
-    auto const parameter = ask(std::format("CALC:PAR{}:DEF?", number));
-    auto const format =
-        parameter.has_value() ? send(std::format("CALC:PAR{}:SEL", number)).and_then([this] { return ask("CALC:FORM?"); }) : parameter;
-    if(!format.has_value()) {
-      return std::unexpected(format.error());
-    }
-    noted.push_back(std::format("CALC:PAR{}:DEF {}", number, *parameter));
-    noted.push_back(std::format("CALC:PAR{}:SEL", number));
-    noted.push_back("CALC:FORM " + *format);
-  }
-  put_back = std::move(noted);
+  put_back = {std::format("CALC:PAR:COUN {}", shown_parameters)};
+  noted_parameters = 0;
   return {};
 }
 
@@ -119,6 +119,13 @@ Result<void> SiglentDevice::show_parameters() {
       return sent;
     }
     shown_parameters = wanted.size();
+  }
+  // a trace the screen did not show can be asked only now, with the count raised
+  while(noted_parameters < wanted.size()) {
+    if(auto noted = note_trace(noted_parameters + 1); !noted.has_value()) {
+      return noted;
+    }
+    ++noted_parameters;
   }
   for(auto const &[index, channel] : enumerate(wanted)) {
     for(auto const &command : {std::format("CALC:PAR{}:DEF {}", index + 1, channel == "s11" ? "S11" : "S21"),
@@ -166,7 +173,7 @@ Result<void> SiglentDevice::step_sweep(Sink &sink) {
   auto const ended = scpi.read_reply(options.poll_interval);
   if(ended.has_value()) {
     pending.reset();
-    if(auto const checked = scpi.check_errors(); !checked.has_value()) {
+    if(auto const checked = unsettle_on_timeout(scpi.check_errors()); !checked.has_value()) {
       armed = armed || sweep.single;
       return std::unexpected(to_device_error(checked.error()));
     }
@@ -175,7 +182,12 @@ Result<void> SiglentDevice::step_sweep(Sink &sink) {
       armed = armed || sweep.single;
       return std::unexpected(frame.error());
     }
-    sink.frame(*std::move(frame));
+    if(!frame->has_value()) {
+      armed = armed || sweep.single;
+      look_due = true;
+      return {};
+    }
+    sink.frame(**std::move(frame));
     return {};
   }
   if(ended.error().status == transport::Status::aborted) {
@@ -187,8 +199,9 @@ Result<void> SiglentDevice::step_sweep(Sink &sink) {
   double const elapsed_s = std::chrono::duration<double>(std::chrono::steady_clock::now() - sweep.start).count();
   bool const waits = !measures_network() && held_text(held, "trigger.source") != "free_run";
   // a lost reply of *OPC? would leave it sweeping for ever
-  if(!waits && std::isfinite(sweep.expected_s) &&
-     elapsed_s > (sweep.expected_s * overrun) + std::chrono::duration<double>(options.reply_limit).count()) {
+  double const limit_s = measures_network() ? std::chrono::duration<double>(options.network_limit).count()
+                                            : (sweep.expected_s * overrun) + std::chrono::duration<double>(options.reply_limit).count();
+  if(!waits && elapsed_s > limit_s) { // false for an unknown sweep time
     abort_sweep();
     return fail(Code::timeout, "the sweep did not end");
   }
@@ -218,7 +231,18 @@ void SiglentDevice::release() {
   std::ignore = scpi.write("*CLS"); // none of these was checked
 }
 
-Result<Frame> SiglentDevice::swept_frame(Pending const &sweep) {
+Result<bool> SiglentDevice::unit_changed() {
+  auto const &table = tables.at(mode);
+  auto const setting = std::ranges::find(table, std::string_view{"unit.power"}, &Setting::id);
+  if(setting == table.end() || !available(*setting) || !held.contains(setting->id)) {
+    return false;
+  }
+  return ask(setting->command + "?").and_then([&](std::string const &reply) { return value_of(*setting, reply); }).transform([&](Value const &now) {
+    return !same_value(held.at(setting->id), now);
+  });
+}
+
+Result<std::optional<Frame>> SiglentDevice::swept_frame(Pending const &sweep) {
   Frame frame;
   frame.stream = measures_network() ? "s_parameters" : "spectrum";
   frame.settings_sequence = sweep.sequence;
@@ -227,6 +251,34 @@ Result<Frame> SiglentDevice::swept_frame(Pending const &sweep) {
   auto const parameters = schema().parameters;
   std::ranges::copy_if(values(), std::back_inserter(frame.provenance),
                        [&parameters](auto const &entry) { return find_parameter(parameters, entry.first)->shapes_data; });
+  bool const zero_span = !measures_network() && held_number(held, "sweep.span", unknown) == 0; // x is time
+  double start = 0;
+  double stop = held_number(held, "sweep_time", unknown);
+  auto const relabelled = unit_changed();
+  if(!relabelled.has_value()) {
+    return std::unexpected(relabelled.error());
+  }
+  bool changed = *relabelled;
+  if(!zero_span) { // asked with each frame: the panel may have moved the window since the last look
+    auto const edge = [this](std::string_view query) {
+      return ask(query).transform([](std::string const &reply) { return parse_number(reply).value_or(unknown); });
+    };
+    auto const first = edge("FREQ:STAR?");
+    auto const last = first.has_value() ? edge("FREQ:STOP?") : first;
+    if(!last.has_value()) {
+      return std::unexpected(last.error());
+    }
+    start = *first;
+    stop = *last;
+    changed = changed || !took(Value{held_number(held, "sweep.start", start)}, Value{start}) ||
+              !took(Value{held_number(held, "sweep.stop", stop)}, Value{stop});
+  }
+  if(!std::isfinite(start) || !std::isfinite(stop)) {
+    return fail(Code::device_error, "the axis of the sweep is not known");
+  }
+  if(changed) {
+    return std::optional<Frame>{};
+  }
   for(auto const &[index, name] : enumerate(channels())) {
     auto channel = read_channel(name, static_cast<std::size_t>(index) + 1);
     if(!channel.has_value()) {
@@ -240,26 +292,8 @@ Result<Frame> SiglentDevice::swept_frame(Pending const &sweep) {
   if(points < 2 || std::ranges::any_of(frame.channels, [&](Channel const &channel) { return points_of(channel) != points; })) {
     return fail(Code::device_error, std::format("the traces do not have the same {} points", points));
   }
-  bool const zero_span = !measures_network() && held_number(held, "sweep.span", unknown) == 0; // x is time
-  double start = 0;
-  double stop = held_number(held, "sweep_time", unknown);
-  if(!zero_span) { // asked with each frame: the panel may have moved the window since the last look
-    auto const edge = [this](std::string_view query) {
-      return ask(query).transform([](std::string const &reply) { return parse_number(reply).value_or(unknown); });
-    };
-    auto const first = edge("FREQ:STAR?");
-    auto const last = first.has_value() ? edge("FREQ:STOP?") : first;
-    if(!last.has_value()) {
-      return std::unexpected(last.error());
-    }
-    start = *first;
-    stop = *last;
-  }
-  if(!std::isfinite(start) || !std::isfinite(stop)) {
-    return fail(Code::device_error, "the axis of the sweep is not known");
-  }
   frame.x = Axis{.points = Grid{.start = start, .stop = stop, .count = static_cast<std::uint32_t>(points)}, .unit = zero_span ? "s" : "Hz"};
-  return frame;
+  return std::optional{std::move(frame)};
 }
 
 Result<Channel> SiglentDevice::read_channel(std::string const &channel, std::size_t number) {
