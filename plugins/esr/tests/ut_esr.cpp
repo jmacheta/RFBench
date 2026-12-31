@@ -480,6 +480,13 @@ TEST_F(Esr, LeavesAnInstrumentThatStoodStillStopped) {
   EXPECT_EQ(instrument->receiver["INIT2:CONT"], "0");
 }
 
+TEST_F(Esr, TheSchemaAfterAPresetIsOfTheModeItLeadsTo) {
+  instrument->mode = "SAN";
+  open();
+  ASSERT_TRUE(device->run("preset", {}, sink).has_value());
+  EXPECT_NE(find_parameter(device->schema().parameters, "receiver.frequency"), nullptr);
+}
+
 TEST_F(Esr, APresetIsToldWithTheModeItLeadsTo) {
   instrument->mode = "SAN";
   open();

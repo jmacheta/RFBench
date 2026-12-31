@@ -247,7 +247,11 @@ Result<void> EsrDevice::switch_mode(std::string_view target, Progress &progress)
   auto const sent = scpi.write(target == receiver_mode ? "INST REC" : "INST SAN");
   auto done = sent.has_value() ? wait_ready(options.mode_switch_limit) : std::unexpected(to_device_error(sent.error()));
   progress.not_busy();
-  return done.and_then([this] { return read_mode(); }).and_then([this] { return refresh(); });
+  if(!done.has_value()) {
+    std::ignore = reread(); // the mode may have changed all the same
+    return done;
+  }
+  return reread();
 }
 
 Result<Values> EsrDevice::run(Id const &action, [[maybe_unused]] Values const &arguments, Progress &progress) {
@@ -282,7 +286,8 @@ Result<Values> EsrDevice::preset(Progress &progress) {
   peaks.clear();
   finals.clear();
   look_due = true;
-  return done.transform([] { return Values{}; });
+  // the host reads the schema before the values: it has to be of the mode the preset ends in
+  return done.and_then([this] { return reread(); }).transform([] { return Values{}; });
 }
 
 Result<Values> EsrDevice::measure_peaks(Progress &progress) {
