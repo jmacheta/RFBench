@@ -58,24 +58,11 @@ Result<std::vector<double>> parse_esr_list(std::string_view reply) {
 
 /** A refused query gets no reply, only an error in the queue, which is read after `refusal_wait`. */
 Result<std::string> EsrDevice::ask(std::string_view query) {
-  stream->discard_input();
-  auto reply = scpi.write(query).and_then([this] { return scpi.read_reply(options.refusal_wait); });
-  if(reply.has_value()) {
-    return *std::move(reply);
-  }
-  if(reply.error().status != transport::Status::timeout) {
-    return std::unexpected(to_device_error(reply.error()));
-  }
-  reply = scpi.write("SYST:ERR?").and_then([this] { return scpi.read_reply(options.reply_limit); });
+  auto reply = scpi.query(query, options.refusal_wait);
   if(!reply.has_value()) {
     return std::unexpected(to_device_error(reply.error()));
   }
-  if(!reply->contains(",\"")) { // a slow reply; that to SYST:ERR? follows it
-    std::ignore = scpi.read_reply(options.reply_limit);
-    return *std::move(reply);
-  }
-  std::ignore = scpi.check_errors(); // empties the queue
-  return fail(Code::device_error, std::format("no reply to '{}': {}", query, *reply));
+  return *std::move(reply);
 }
 
 Result<void> EsrDevice::send(std::string_view command) {

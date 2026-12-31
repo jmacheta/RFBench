@@ -618,6 +618,30 @@ TEST(Scpi, ReadsTheWholeErrorQueueAndReportsTheFirst) {
   EXPECT_TRUE(scpi->check_errors().has_value());
 }
 
+TEST(Scpi, ALateReplyIsNoErrorAndTheNextQueryGetsItsOwn) {
+  bool const aborted = false;
+  // the first reply to TRACE? comes after SYST:ERR? was sent
+  auto scpi = scpi_replay("scpi_late.jsonl",
+                          R"({"dir":"tx","data":"TRACE?\n"}
+{"dir":"tx","data":"SYST:ERR?\n"}
+{"dir":"rx","data":"-80.1,-79.2\n"}
+{"dir":"rx","data":"0,\"No error\"\n"}
+{"dir":"tx","data":"FREQ?\n"}
+{"dir":"rx","data":"1000\n"}
+{"dir":"tx","data":"SYST:ERR?\n"}
+{"dir":"rx","data":"-80.3,-79.4\n"}
+{"dir":"rx","data":"-222,\"Data out of range\"\n"}
+{"dir":"tx","data":"SYST:ERR?\n"}
+{"dir":"rx","data":"0,\"No error\"\n"}
+)",
+                          aborted, {.timeout = 50ms});
+  EXPECT_EQ(scpi->query("TRACE?").value_or("none"), "-80.1,-79.2");
+  EXPECT_EQ(scpi->query("FREQ?").value_or("none"), "1000");
+  auto const checked = scpi->check_errors();
+  ASSERT_FALSE(checked.has_value());
+  EXPECT_EQ(checked.error().message, R"(the instrument reports -222,"Data out of range")") << "the late line is skipped";
+}
+
 #ifndef _WIN32
 TEST(UsbDevices, ListsTheDevicesWithTheirIdsAndSkipsInterfaces) {
   auto const root = temporary("usb_devices");
