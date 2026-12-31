@@ -206,6 +206,7 @@ Result<void> LibreVnaDevice::start_cycle(device::Sink &sink) {
   if(mode == Mode::vna) {
     cycle.sums.assign(cycle.channels.size(), std::vector<std::complex<double>>(size));
   }
+  overload_seen = false;
   pending = std::move(cycle); // before the settings packet: its own datapoints join it
   flags.sweeping = true;      // the device may take a packet whose Ack is lost
   if(auto const done = command(sweep_packet(0)); !done.has_value()) {
@@ -391,7 +392,7 @@ Frame LibreVnaDevice::build_frame(Cycle const &cycle, WallTime finished, bool pa
   frame.provenance = cycle.provenance;
   // The plugin corrects no errors; the analyzer applies its stored table only with the receiver correction bit.
   frame.uncalibrated = mode == Mode::vna || !cycle.settings.arc;
-  frame.overload = flags.adc_overload;
+  frame.overload = overload_seen;
   frame.complete = !partial && !cycle.lost;
   if(partial) {
     frame.swept = static_cast<std::uint32_t>(swept);

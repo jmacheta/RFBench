@@ -222,6 +222,20 @@ TEST(LibreVna, ALibreVnaStatusChangeReachesTheSink) {
   EXPECT_TRUE(std::get<bool>(read_one(session, "status.adc_overload")));
 }
 
+// The bit covers the time since the status before it only.
+TEST(LibreVna, AnOverloadAnywhereInTheSweepMarksItsFrame) {
+  Session session;
+  ASSERT_TRUE(session.open()) << session.error.message;
+  write_ok(session, {{"sweep.points", std::int64_t{11}}, {"if_bandwidth", 10e3}}, "the sweep");
+  session.fake->overload_at = 3;
+  session.sink.request_after_frames(2, StopReason::pause);
+  ASSERT_TRUE(session.device->acquire(session.sink).has_value());
+  auto const frames = session.sink.received_frames();
+  ASSERT_EQ(frames.size(), 2U);
+  EXPECT_TRUE(frames.front().overload);
+  EXPECT_FALSE(frames.back().overload);
+}
+
 TEST(LibreVna, AFlagThatFlipsDuringAReadIsStillAnnounced) {
   Session session;
   ASSERT_TRUE(session.open()) << session.error.message;

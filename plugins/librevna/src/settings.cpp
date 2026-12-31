@@ -531,6 +531,7 @@ void LibreVnaDevice::apply_status(DeviceStatus const &status) {
   flags.pll_unlocked = (!status.source_locked && status.temp_source != 0) || (!status.lo_locked && status.temp_lo != 0);
   flags.level_error = status.unlevel;
   flags.adc_overload = status.adc_overload;
+  overload_seen = overload_seen || status.adc_overload;
 }
 
 } // namespace rfbench::plugins::librevna

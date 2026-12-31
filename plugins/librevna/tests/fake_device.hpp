@@ -101,6 +101,7 @@ public:
 
   std::optional<std::uint16_t> skip_point_at; // never sent; a middle point
   bool silent = false;
+  std::optional<std::int64_t> overload_at; // after this many points, one status with the overload and one without
   int status_every_reads = 0; // a status the device sends by itself, between the reads that bring nothing
   std::int64_t budget = -1; // generate at most this many points, then go silent
   std::chrono::milliseconds point_delay{0};
@@ -532,6 +533,12 @@ private:
     }
     if(announce_after.has_value() && generated == *announce_after) {
       responses.push_back(Packet{.type = PacketType::DeviceStatus, .payload = build_device_status()});
+    }
+    if(overload_at.has_value() && generated == *overload_at) {
+      for(bool const overload : {true, false}) {
+        adc_overload = overload;
+        responses.push_back(Packet{.type = PacketType::DeviceStatus, .payload = build_device_status()});
+      }
     }
     if(points_until_status >= 0 && --points_until_status == 0) {
       responses.push_back(Packet{.type = PacketType::DeviceStatus, .payload = build_device_status()});
