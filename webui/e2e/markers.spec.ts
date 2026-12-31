@@ -518,5 +518,6 @@ test("another stream without a frame shows nothing of the stream before", async 
   await page.getByLabel("Stream of the traces, markers and measurements").selectOption("rx.time");
   await markers(page).getByRole("button", { name: "Add marker" }).click();
   await expect(sect(page, "M1")).toBeVisible();
+  await expect(page.getByLabel("Stream of the traces, markers and measurements")).toHaveValue("rx.time");
   await expect(sect(page, "M1").locator(".at")).toHaveCount(0);
 });

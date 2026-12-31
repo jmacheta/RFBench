@@ -73,9 +73,11 @@
   );
   const stream = $derived(streams.some((candidate) => candidate.id === measure.chosen) ? measure.chosen : (streams[0]?.id ?? ""));
   const hasStandards = $derived(measurementsFor(measure.methods, dataKind(session.schema, streams.find((candidate) => candidate.id === stream), "")).some((method) => method.group === "standards"));
+  const focusedListed = $derived(streams.some((candidate) => candidate.id === focusedStream)); // a settings change must not pick again
   $effect(() => {
-    if (streams.some((candidate) => candidate.id === focusedStream)) {
-      untrack(() => measure.pickStream(focusedStream));
+    if (focusedListed) {
+      const id = focusedStream;
+      untrack(() => measure.pickStream(id));
     }
   });
   // Layer 2's level offset: a power level on screen, and no offset of the device's own.
