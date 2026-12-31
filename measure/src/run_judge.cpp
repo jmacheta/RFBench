@@ -109,23 +109,23 @@ std::optional<double> level_of(RunLimit const &limit, std::optional<double> refe
 }
 
 void Hold::add(std::vector<double> const &levels, std::string_view trace_mode) {
-  if(levels.size() != held.size()) {
-    count = 0;
-  }
-  ++count;
-  if(count == 1 || (trace_mode != "max_hold" && trace_mode != "average")) {
+  if(levels.size() != held.size() || (trace_mode != "max_hold" && trace_mode != "average")) {
     held = levels;
+    counts.assign(levels.size(), 0);
+    std::ranges::transform(levels, counts.begin(), [](double level) { return std::isnan(level) ? 0U : 1U; });
     return;
   }
   for(std::size_t point = 0; point < held.size(); ++point) {
+    double const level = levels[point];
     if(trace_mode == "max_hold") {
-      held[point] = std::fmax(held[point], levels[point]);
-    } else if(std::isnan(held[point])) {
-      held[point] = levels[point];
-    } else if(!std::isnan(levels[point])) {
-      double const mean =
-          to_power(held[point], Scale::db) + ((to_power(levels[point], Scale::db) - to_power(held[point], Scale::db)) / static_cast<double>(count));
-      held[point] = from_power(mean, Scale::db);
+      held[point] = std::fmax(held[point], level);
+    } else if(!std::isnan(level)) {
+      if(++counts[point] == 1) {
+        held[point] = level;
+      } else {
+        double const sum = to_power(held[point], Scale::db);
+        held[point] = from_power(sum + ((to_power(level, Scale::db) - sum) / static_cast<double>(counts[point])), Scale::db);
+      }
     }
   }
 }

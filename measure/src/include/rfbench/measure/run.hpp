@@ -231,7 +231,7 @@ public:
 
 private:
   std::vector<double> held;
-  std::size_t count = 0;
+  std::vector<std::size_t> counts; // values each point has had
 };
 
 /** What a trace is judged with. */

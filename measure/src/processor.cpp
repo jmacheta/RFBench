@@ -81,13 +81,13 @@ std::uint64_t sweeps_between(device::Frame const &frame, std::uint64_t last_sequ
 
 /** `into` turns a value into what the average adds up, `back` the average into a value, `level` into what a hold compares. */
 template <typename Held, typename Sample, typename Into, typename Back, typename Level>
-void accumulate(TraceSpec const &spec, std::uint64_t count, std::vector<Held> &held, std::vector<Sample> &values, std::size_t fresh, Into into,
-                Back back, Level level) {
+void accumulate(TraceSpec const &spec, std::uint64_t count, std::vector<Held> &held, std::vector<std::uint64_t> &counts, std::vector<Sample> &values,
+                std::size_t fresh, Into into, Back back, Level level) {
   bool const first = count == 1 || held.size() != values.size();
   if(first) {
     held.assign(values.size(), Held{});
+    counts.assign(values.size(), 0);
   }
-  double const weight = 1.0 / static_cast<double>(std::min<std::uint64_t>(count, spec.count));
   for(auto [point, value] : enumerate(values)) {
     Held &acc = held[static_cast<std::size_t>(point)];
     if(!first && static_cast<std::size_t>(point) >= fresh) {
@@ -101,8 +101,10 @@ void accumulate(TraceSpec const &spec, std::uint64_t count, std::vector<Held> &h
     case TraceMode::average:
       if(take) {
         acc = into(next);
+        counts[static_cast<std::size_t>(point)] = std::isnan(level(next)) ? 0 : 1;
       } else if(!std::isnan(level(next))) {
-        acc += (into(next) - acc) * weight;
+        auto const had = std::min<std::uint64_t>(++counts[static_cast<std::size_t>(point)], spec.count);
+        acc += (into(next) - acc) * (1.0 / static_cast<double>(had));
       }
       value = static_cast<Sample>(back(acc));
       break;
@@ -504,6 +506,7 @@ bool Processor::advance(TraceState &state, device::Frame const &frame, device::C
     state.sweeps = 0;
     state.held.clear();
     state.held_complex.clear();
+    state.held_counts.clear();
     state.held_x = frame.x;
     state.held_source = source.id;
     state.held_unit = source.unit;
@@ -597,12 +600,12 @@ void Processor::run_trace(TraceSpec const &spec, TraceState &state, device::Fram
   case TraceMode::min_hold: {
     std::size_t const fresh = advance(state, frame, channel, provenance) ? frame.swept.value_or(std::numeric_limits<std::uint32_t>::max()) : 0;
     if(auto *const points = std::get_if<std::vector<std::complex<float>>>(&channel.data); points != nullptr) {
-      accumulate(spec, state.count, state.held_complex, *points, fresh, std::identity{}, std::identity{},
+      accumulate(spec, state.count, state.held_complex, state.held_counts, *points, fresh, std::identity{}, std::identity{},
                  [](auto const &value) { return std::norm(value); });
     } else if(auto *const values = std::get_if<std::vector<float>>(&channel.data); values != nullptr) {
       Scale const scale = scale_of(channel.unit);
       accumulate(
-          spec, state.count, state.held, *values, fresh, [scale](double value) { return to_power(value, scale); },
+          spec, state.count, state.held, state.held_counts, *values, fresh, [scale](double value) { return to_power(value, scale); },
           [scale](double power) { return from_power(power, scale); }, std::identity{});
     }
     entry.count = state.count;

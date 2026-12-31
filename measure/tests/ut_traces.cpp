@@ -966,6 +966,18 @@ TEST(Measure, APointWithoutAValueStaysInNoAverageAndNoHold) {
   held.add({-30, std::numeric_limits<double>::quiet_NaN()}, "average");
   EXPECT_NEAR(held.levels()[0], -30.0, 1e-9);
   EXPECT_NEAR(held.levels()[1], -20.0, 1e-9);
+
+  // A missing value takes no share of the weight: the mean of -30 and -20 dBm in power.
+  float const mean = -22.596F;
+  Processor averaged{mode(TraceMode::average, 10)};
+  static_cast<void>(averaged.process(frame({gap}, "dBm", 1), schema(), 1));
+  static_cast<void>(averaged.process(frame({-30}, "dBm", 2), schema(), 1));
+  EXPECT_NEAR(values_of(averaged.process(frame({-20}, "dBm", 3), schema(), 1).value())[0], mean, 1e-3);
+  rfbench::measure::Hold sums;
+  for(double const level : {std::numeric_limits<double>::quiet_NaN(), -30.0, -20.0}) {
+    sums.add({level}, "average");
+  }
+  EXPECT_NEAR(sums.levels()[0], mean, 1e-3);
 }
 
 } // namespace
