@@ -293,6 +293,9 @@ describe("the edges of parsing and showing", () => {
     expect(formatSI(10000, "Hz")).toEqual({ mantissa: "10", unit: "kHz" });
     expect(formatSI(1, "s")).toEqual({ mantissa: "1", unit: "s" });
     expect(formatSI(-5, "Hz")).toEqual({ mantissa: "−5", unit: "Hz" });
+    expect(formatSI(-500e3, "Hz")).toEqual({ mantissa: "−500", unit: "kHz" });
+    expect(formatSI(-200, "Hz")).toEqual({ mantissa: "−200", unit: "Hz" });
+    expect(formatSI(-100e-9, "s")).toEqual({ mantissa: "−100", unit: "ns" });
   });
   it("splits other units into mantissa and prefixed unit", () => {
     expect(formatParts(0.3, "V")).toEqual({ mantissa: "300", unit: "mV" });

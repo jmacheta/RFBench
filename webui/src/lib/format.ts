@@ -248,7 +248,7 @@ export function formatSI(exact: number, unit: string, digits = fieldDigits(exact
     }
     const parts = { mantissa: numberText(significant(mantissa, 15)), unit: name };
     // Five digits or more read worse than the fraction of the next unit: 502.326 MHz, not 502326 kHz.
-    if (mantissa >= 1 && mantissa < 1e4 && (bestGe1 === null || parts.mantissa.length <= bestGe1.mantissa.length)) {
+    if (Math.abs(mantissa) >= 1 && Math.abs(mantissa) < 1e4 && (bestGe1 === null || parts.mantissa.length <= bestGe1.mantissa.length)) {
       bestGe1 = parts; // `<=` sends a tie to the larger unit
     }
     if (best === null || parts.mantissa.length <= best.mantissa.length) {
