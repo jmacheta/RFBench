@@ -64,36 +64,34 @@ TEST_F(Server, AWritersNewValuesArriveBeforeItsResponse) {
   EXPECT_TRUE(values_first);
 }
 
-TEST_F(Server, AWatchersReadIsAnsweredFromTheCache) {
-  ClientId const writer = hello();
+// The module's switches are the plugin's: a second manager that opens it sets them to none behind the first one's back.
+TEST_F(Server, AReadIsAnsweredFromTheCacheUntilARefreshWhichTheWatchersHear) {
   ClientId const watcher = hello();
-  std::string const device = open_device(writer, "sim:analyzer?speed=1000");
+  client = hello();
+  std::string const device = open_device(client, "sim:ecal");
   ASSERT_FALSE(device.empty());
   watch(watcher, device);
-  ASSERT_TRUE(wait_event(*manager, watcher, "device.schema").has_value());
+  std::string const port = "port[1].standard";
+  write(device, {{port, "load"}});
+  call("devices.list", nlohmann::json::object(), watcher); // past what the write told it
 
-  // The write moves the noise floor with the RBW.
-  manager->request(writer,
-                   request(6, "device.write", {{"device", device}, {"changes", nlohmann::json::array({nlohmann::json::array({"rbw", 100000.0})})}}));
-  auto const answer = wait_answer(*manager, writer, 6);
-  ASSERT_TRUE(answer.has_value());
-  ASSERT_TRUE(answer->contains("result")) << answer->dump();
-  ASSERT_TRUE((*answer)["result"]["changed"].contains("noise_floor")) << answer->dump();
-  auto const reported = (*answer)["result"]["changed"]["noise_floor"].get<double>();
-  ASSERT_TRUE(wait_values_of(*manager, watcher, "noise_floor").has_value()) << "the watchers did not hear the derived value";
+  DeviceManager other{{RFBENCH_UT_SERVER_PLUGINS}, {}};
+  ClientId const stranger = other.connect();
+  other.request(stranger, request(1, "hello", {{"protocol", 2}}));
+  other.request(stranger, request(2, "device.open", {{"address", "sim:ecal"}}));
+  auto const opened = wait_answer(other, stranger, 2);
+  ASSERT_TRUE(opened.has_value() && opened->contains("result"));
 
-  manager->request(watcher, request(7, "device.read", {{"device", device}, {"ids", nlohmann::json::array({"noise_floor"})}}));
-  auto const cached = wait_answer(*manager, watcher, 7);
-  ASSERT_TRUE(cached.has_value());
-  ASSERT_TRUE(cached->contains("result")) << cached->dump();
-  auto const from_cache = (*cached)["result"]["values"]["noise_floor"].get<double>();
-  EXPECT_EQ(from_cache, reported);
-
-  manager->request(writer, request(8, "device.read", {{"device", device}, {"ids", nlohmann::json::array({"noise_floor"})}, {"refresh", true}}));
-  auto const fresh = wait_answer(*manager, writer, 8);
-  ASSERT_TRUE(fresh.has_value());
-  ASSERT_TRUE(fresh->contains("result")) << fresh->dump();
-  EXPECT_EQ((*fresh)["result"]["values"]["noise_floor"].get<double>(), reported);
+  auto const read = [&](bool refresh) {
+    auto const result = ok("device.read", {{"device", device}, {"ids", nlohmann::json::array({port})}, {"refresh", refresh}});
+    return result.value("values", nlohmann::json::object()).value(port, std::string{});
+  };
+  EXPECT_EQ(read(false), "load");
+  EXPECT_EQ(read(true), "none");
+  auto const told = until("device.values", [&](nlohmann::json const &params) { return params["values"].contains(port); }, watcher);
+  ASSERT_FALSE(told.is_null()) << "the watcher did not hear the refresh";
+  EXPECT_EQ(told["values"][port], "none");
+  EXPECT_EQ(read(false), "none");
 }
 
 TEST_F(Server, TwoClientsWriteAtOnceTheLastWriteWinsAndBothSeeIt) {
@@ -146,34 +144,6 @@ TEST_F(Server, AWriteWhereEveryEntryIsRefusedAnswersWithTheCurrentSettingsSequen
   ASSERT_TRUE(refused->contains("result")) << refused->dump();
   EXPECT_EQ((*refused)["result"]["results"][0]["outcome"], "rejected");
   EXPECT_EQ((*refused)["result"]["settings_sequence"], (*applied)["result"]["settings_sequence"]);
-}
-
-TEST_F(Server, ARefreshUpdatesTheCacheAndOtherWatchers) {
-  ClientId const writer = hello();
-  ClientId const watcher = hello();
-  std::string const device = open_device(writer, "sim:analyzer?speed=1000");
-  ASSERT_FALSE(device.empty());
-  watch(watcher, device);
-  ASSERT_TRUE(wait_event(*manager, watcher, "device.schema").has_value());
-
-  manager->request(writer,
-                   request(6, "device.write", {{"device", device}, {"changes", nlohmann::json::array({nlohmann::json::array({"rbw", 100000.0})})}}));
-  ASSERT_TRUE(wait_answer(*manager, writer, 6).has_value());
-
-  manager->request(writer, request(7, "device.read", {{"device", device}, {"ids", nlohmann::json::array({"noise_floor"})}, {"refresh", true}}));
-  auto const fresh = wait_answer(*manager, writer, 7);
-  ASSERT_TRUE(fresh.has_value());
-  ASSERT_TRUE(fresh->contains("result")) << fresh->dump();
-  auto const from_device = (*fresh)["result"]["values"]["noise_floor"].get<double>();
-
-  auto const updated = wait_values_of(*manager, watcher, "noise_floor");
-  ASSERT_TRUE(updated.has_value());
-  EXPECT_EQ((*updated)["values"]["noise_floor"].get<double>(), from_device);
-
-  manager->request(watcher, request(8, "device.read", {{"device", device}, {"ids", nlohmann::json::array({"noise_floor"})}}));
-  auto const cached = wait_answer(*manager, watcher, 8);
-  ASSERT_TRUE(cached.has_value());
-  EXPECT_EQ((*cached)["result"]["values"]["noise_floor"].get<double>(), from_device);
 }
 
 TEST_F(Server, ARunReportsProgressAndDoneToItsClientOnly) {
