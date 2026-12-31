@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <deque>
 #include <limits>
+#include <numbers>
 #include <optional>
 #include <random>
 #include <ranges>
