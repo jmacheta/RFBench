@@ -289,6 +289,7 @@ Result<bool> LibreVnaDevice::wait_for_cycle(device::Sink &sink) {
       }
       handle_packet(received->value());
       announce(sink);
+      continue;
     }
     if(now - cycle.last_packet >= options.stall_limit) {
       std::ignore = set_idle(); // best effort
