@@ -314,18 +314,26 @@ std::vector<std::complex<float>> half_of(std::vector<std::complex<float>> sample
 } // namespace
 
 Result<void> SimDevice::acquire_iq(Sink &sink) {
-  constexpr auto max_lag = std::chrono::milliseconds{100};
-  auto due = std::chrono::steady_clock::now();
-  Values const held = provenance(); // a write ends the acquire
+  constexpr auto buffered = std::chrono::milliseconds{100}; // of the stream: later than that is lost
+  Values const held = provenance();                         // a write ends the acquire
   for(;;) {
     if(StopReason const stop = sink.stop_requested(); stop != StopReason::none) {
-      return ended_by(stop); // pause and idle stop the block loop without losing the stream position
+      return ended_by(stop); // what a short pause holds back is still delivered
     }
     double const block_s = static_cast<double>(iq_block_samples) / iq_sample_rate_hz;
-    bool const gap = iq_overflow_every > 0 && ((iq_blocks + 1) % static_cast<std::uint64_t>(iq_overflow_every)) == 0;
+    bool gap = iq_overflow_every > 0 && ((iq_blocks + 1) % static_cast<std::uint64_t>(iq_overflow_every)) == 0;
     ++iq_blocks;
     if(gap) {
       iq_time_s += block_s; // the overflow loses one block of time before this block
+    }
+    // The stream runs on while nobody takes it, as a device's does.
+    auto const started = std::chrono::steady_clock::now();
+    auto const due = iq_due.value_or(started);
+    iq_due = due;
+    if(started - due > buffered) {
+      iq_time_s += std::chrono::duration<double>(started - due).count();
+      iq_due = started;
+      gap = true;
     }
     Frame frame{};
     frame.stream = "rx";
@@ -359,8 +367,8 @@ Result<void> SimDevice::acquire_iq(Sink &sink) {
       return std::unexpected(Error{.code = Code::disconnected, .message = "sim: the simulated device went away", .id = ""});
     }
     auto const now = std::chrono::steady_clock::now();
-    due = std::max(due + seconds_duration(block_s), now - max_lag);
-    if(due > now && !sleep_real(due - now, sink)) {
+    *iq_due += seconds_duration(block_s);
+    if(*iq_due > now && !sleep_real(*iq_due - now, sink)) {
       return ended_by(sink.stop_requested()); // blocks come at the real sample rate; pause or idle ends acquire
     }
   }

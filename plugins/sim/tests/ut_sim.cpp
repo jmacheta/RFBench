@@ -1693,4 +1693,33 @@ TEST_F(Sim, AGeneratorOutputDoesNotComeBackWithItsMode) {
   EXPECT_FALSE(std::get<bool>(read->at(0).second));
 }
 
+TEST(SimIq, ThePauseBetweenTwoAcquiresIsLostFromTheStream) {
+  class OneBlock final : public Sink {
+  public:
+    std::optional<Frame> block;
+    void report(double /*fraction*/, std::string_view /*note*/) override {}
+    void busy_until(SteadyTime /*end*/, std::string_view /*note*/) override {}
+    void not_busy() override {}
+    [[nodiscard]] StopReason stop_requested() const override { return block.has_value() ? StopReason::pause : StopReason::none; }
+    void frame(Frame frame) override { block = std::move(frame); }
+    void changed(Values /*values*/, std::uint64_t /*sequence*/) override {}
+    void schema_changed() override {}
+  };
+  ManualClock const clock;
+  SilentProgress progress;
+  auto const device = make_sim_analyzer(clock, {});
+  ASSERT_TRUE(device->write({{Id{"mode"}, Value{std::string{"iq"}}}}, progress).has_value());
+  auto const next = [&] {
+    OneBlock sink;
+    EXPECT_TRUE(device->acquire(sink).has_value());
+    return sink.block.value_or(Frame{});
+  };
+  Frame const first = next();
+  EXPECT_FALSE(first.gap);
+  std::this_thread::sleep_for(300ms);
+  Frame const late = next();
+  EXPECT_TRUE(late.gap);
+  EXPECT_GE(std::get<Grid>(late.x.points).start - std::get<Grid>(first.x.points).stop, 0.25);
+}
+
 } // namespace

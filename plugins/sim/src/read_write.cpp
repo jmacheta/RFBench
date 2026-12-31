@@ -145,6 +145,7 @@ Result<WriteReport> SimDevice::write(Values const &changes, Progress &progress) 
     held_sequence = 0;
     iq_blocks = 0;
     iq_time_s = 0; // the iq stream restarts and x starts again at 0
+    iq_due.reset();
   }
   drives_cable = drives_cable || mode == Mode::generator;
   if(drives_cable) {
