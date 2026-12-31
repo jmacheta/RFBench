@@ -62,11 +62,12 @@ void Probe::frame(device::Frame frame) {
 
 void Probe::changed(device::Values values, std::uint64_t settings_sequence) { changes.emplace_back(std::move(values), settings_sequence); }
 
-void Probe::schema_changed() {}
+void Probe::schema_changed() { ++schema_changes; }
 
 void Probe::begin(First expected_first, std::chrono::milliseconds first_limit, device::StopReason at_first) {
   frames.clear();
   reports = 0;
+  schema_changes = 0;
   changes.clear();
   fired = device::StopReason::none;
   armed = at_first;

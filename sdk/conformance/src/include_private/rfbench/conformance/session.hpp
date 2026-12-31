@@ -45,6 +45,7 @@ public:
 
   std::vector<device::Frame> frames;
   std::size_t reports = 0;
+  std::size_t schema_changes = 0;
   std::vector<std::pair<device::Values, std::uint64_t>> changes;
 
 private:

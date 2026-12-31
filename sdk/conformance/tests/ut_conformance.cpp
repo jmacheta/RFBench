@@ -71,6 +71,9 @@ public:
     action.cancellable = true;
     out.actions = {action};
     out.streams = {{.id = "s", .label = "S", .kind = device::StreamKind::trace, .channels = {"c"}, .group = "g", .source = {}}};
+    if((is("a write changes the schema silently") && this->mode == "b") || (is("acquire changes the schema silently") && acquired)) {
+      out.parameters[0].ranges.front().max = 11;
+    }
     break_schema(out);
     return out;
   }
@@ -142,6 +145,7 @@ public:
   }
 
   device::Result<void> acquire(device::Sink &sink) override {
+    acquired = true;
     if(is("acquire fails")) {
       return std::unexpected(device::Error{.code = device::Code::io_error, .message = "no sweep", .id = ""});
     }
@@ -293,6 +297,7 @@ private:
   double level = 1;
   std::string mode = "a";
   std::uint64_t sequence = 1;
+  bool acquired = false;
 };
 
 Fixture fixture(std::string const &fault) {
@@ -402,6 +407,8 @@ TEST(Conformance, EveryCheckFailsOnADeviceThatBreaksItsRule) {
       {Check::write, "applied to another value", "is applied, but holds another value than asked"},
       {Check::write, "coerced to what was asked", "is coerced, but holds what was asked"},
       {Check::random_writes, "applied to another value", "is applied, but holds another value than asked"},
+      {Check::random_writes, "a write changes the schema silently", "the report does not say so"},
+      {Check::random_writes, "acquire changes the schema silently", "in acquire without schema_changed"},
       {Check::errors, "any action runs", "an unknown action runs"},
       {Check::acquire, "acquire fails", "acquire failed: no sweep"},
       {Check::acquire, "no frame", "no frame within the first-frame limit"},

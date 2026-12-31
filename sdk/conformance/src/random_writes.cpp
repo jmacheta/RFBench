@@ -122,6 +122,8 @@ public:
         << "the write has not one result per change";
     if(report->schema_changed) {
       schema = session.schema();
+    } else {
+      EXPECT_TRUE(session.schema() == schema) << "the schema changed, the report does not say so";
     }
     bool shapes_changed = false;
     for(auto const &[id, value] : report->changed) {
@@ -158,6 +160,9 @@ public:
     EXPECT_TRUE(result.has_value() || result.error().code == device::Code::cancelled) << "acquire failed: " << result.error().message;
     for(auto const &[values, sequence] : session.probe.changes) {
       take(values);
+    }
+    if(session.probe.schema_changes == 0) {
+      EXPECT_TRUE(session.schema() == schema) << "the schema changed in acquire without schema_changed";
     }
     schema = session.schema();
     for(auto const &frame : session.probe.frames) {
