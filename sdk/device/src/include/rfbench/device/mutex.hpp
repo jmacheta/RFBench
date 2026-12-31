@@ -31,6 +31,10 @@ public:
 
   void lock() RFBENCH_THREAD_SAFETY(acquire_capability()) { std::unique_lock<std::mutex>::lock(); }
   void unlock() RFBENCH_THREAD_SAFETY(release_capability()) { std::unique_lock<std::mutex>::unlock(); }
+  // the thread safety analysis knows none of them
+  bool try_lock() = delete;
+  std::mutex *release() = delete;
+  void swap(std::unique_lock<std::mutex> &) = delete;
 };
 
 } // namespace rfbench::device
