@@ -166,7 +166,7 @@ Result<void> SiglentDevice::step_sweep(Sink &sink) {
   auto const ended = scpi.read_reply(options.poll_interval);
   if(ended.has_value()) {
     pending.reset();
-    if(auto const checked = scpi.check_errors(); !checked.has_value()) {
+    if(auto const checked = unsettle_on_timeout(scpi.check_errors()); !checked.has_value()) {
       armed = armed || sweep.single;
       return std::unexpected(to_device_error(checked.error()));
     }

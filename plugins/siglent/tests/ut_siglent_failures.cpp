@@ -147,4 +147,13 @@ TEST_F(SiglentFailures, AFrameCarriesTheWindowOfTheInstrument) {
   EXPECT_EQ(grid.stop, 2e6);
 }
 
+TEST_F(SiglentFailures, ALateEventStatusIsNotTakenForTheNextReply) {
+  options.reply_limit = 100ms;
+  open();
+  instrument->late_once.insert("*ESR?");
+  auto const written = write("sweep.center", 1e9);
+  EXPECT_EQ(written.outcome, Outcome::rejected);
+  EXPECT_EQ(std::get<double>(written.value), 1e9) << "the center read behind the write";
+}
+
 } // namespace

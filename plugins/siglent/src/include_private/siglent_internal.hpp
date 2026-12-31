@@ -91,6 +91,8 @@ private:
   device::Result<std::optional<std::string>> try_ask(std::string_view query);
   device::Result<std::string> ask(std::string_view query);
   device::Result<void> send(std::string_view command);
+  /** After a timeout the late reply of `*ESR?` must not answer the next question. */
+  transport::Result<void> unsettle_on_timeout(transport::Result<void> checked);
 
   // state.cpp
   [[nodiscard]] bool measures_network() const { return mode == network_mode; }

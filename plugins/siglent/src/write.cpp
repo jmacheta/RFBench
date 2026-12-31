@@ -117,7 +117,7 @@ Result<void> SiglentDevice::lengthy(std::string_view command, Progress &progress
   progress.busy_until(std::chrono::steady_clock::now() + options.settle_limit, note);
   auto const sent = scpi.write(command);
   auto const settled = sent.has_value() ? settle(options.settle_limit) : std::unexpected(to_device_error(sent.error()));
-  auto const checked = settled.has_value() ? scpi.check_errors() : transport::Result<void>{};
+  auto const checked = settled.has_value() ? unsettle_on_timeout(scpi.check_errors()) : transport::Result<void>{};
   progress.not_busy();
   if(!settled.has_value()) {
     return std::unexpected(settled.error());
