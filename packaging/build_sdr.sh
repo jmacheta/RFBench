@@ -29,7 +29,11 @@ fi
 fetch() {
   git init -q "$work/$2"
   git -C "$work/$2" config core.autocrlf false
-  git -C "$work/$2" fetch -q --depth 1 "https://github.com/$1" "$3"
+  for pause in 10 30 0; do
+    git -C "$work/$2" fetch -q --depth 1 "https://github.com/$1" "$3" && break
+    [ "$pause" = 0 ] && return 1
+    sleep "$pause"
+  done
   git -C "$work/$2" checkout -q FETCH_HEAD
 }
 
@@ -54,7 +58,7 @@ if [ "$windows" ]; then
   export CC=cl CXX=cl
   export CXXFLAGS="-EHsc -FIchrono" # LimeSuite counts on other headers to bring <chrono>
   export PKG_CONFIG_LIBDIR="$prefix/lib/pkgconfig" # not the libusb of another system
-  build libusb/libusb-cmake v1.0.29-0 libusb libusb/COPYING -DLIBUSB_BUILD_SHARED_LIBS=ON
+  build libusb/libusb-cmake 92e156b075c0a33873d760a4b8ee37f06fdcb66d libusb libusb/COPYING -DLIBUSB_BUILD_SHARED_LIBS=ON
   usb=(-DLIBUSB_LIBRARIES="$prefix/lib/usb-1.0.lib" -DLIBUSB_INCLUDE_DIR="$prefix/include/libusb-1.0"
     -DLIBUSB_1_LIBRARY="$prefix/lib/usb-1.0.lib" -DLIBUSB_1_INCLUDE_DIR="$prefix/include/libusb-1.0")
 fi

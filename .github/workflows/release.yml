@@ -28,15 +28,21 @@ jobs:
         id: version
         run: echo "tag=v$(tr -d '[:space:]' < VERSION.txt)" >> "$GITHUB_OUTPUT"
 
-      - name: 🚫 Ensure tag does not already exist
+      - name: 🚫 Ensure the branch is main and the tag does not already exist
         env:
-          GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.version.outputs.tag }}
         run: |
-          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" >/dev/null 2>&1; then
+          if [ "$GITHUB_REF" != refs/heads/main ]; then
+            echo "::error::Releases are made from main."
+            exit 1
+          fi
+          status=0
+          git ls-remote --exit-code --tags "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "refs/tags/$TAG" || status=$?
+          if [ "$status" = 0 ]; then
             echo "::error::Tag $TAG already exists. Bump VERSION.txt before releasing."
             exit 1
           fi
+          [ "$status" = 2 ] # no such tag; anything else is a failed question
 
   ci:
     name: 🧪 CI
@@ -72,11 +78,15 @@ jobs:
       - name: ⬇️ Download the source of GCC's runtime
         working-directory: release-assets
         run: |
-          version=$(tar -xzOf rfbench-*-linux-x86_64.tar.gz --wildcards '*/licenses/SOURCES.txt' | sed -n 's/^libstdc++.* gcc-16 //p')
           mkdir gcc
-          for file in "gcc-16_${version%-*}.orig.tar.gz" "gcc-16_$version.debian.tar.xz" "gcc-16_$version.dsc"; do
-            curl -fsSL --retry 3 -o "gcc/$file" \
-              "https://launchpad.net/~ubuntu-toolchain-r/+archive/ubuntu/test/+sourcefiles/gcc-16/$version/$file"
+          # each architecture is built on its own and may have another version
+          for archive in rfbench-*-linux-x86_64.tar.gz rfbench-*-linux-arm64.tar.gz; do
+            version=$(tar -xzOf "$archive" --wildcards '*/licenses/SOURCES.txt' | sed -n 's/^libstdc++.* gcc-16 //p')
+            [ -n "$version" ] || { echo "::error::$archive does not name its GCC source"; exit 1; }
+            for file in "gcc-16_${version%-*}.orig.tar.gz" "gcc-16_$version.debian.tar.xz" "gcc-16_$version.dsc"; do
+              [ -e "gcc/$file" ] || curl -fsSL --retry 5 --retry-all-errors -o "gcc/$file" \
+                "https://launchpad.net/~ubuntu-toolchain-r/+archive/ubuntu/test/+sourcefiles/gcc-16/$version/$file"
+            done
           done
           tar -cf rfbench-linux-gcc-runtime-source.tar gcc && rm -r gcc
 

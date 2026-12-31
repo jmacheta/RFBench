@@ -10,14 +10,18 @@ if (MSVC)
   add_compile_definitions(NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS _CRT_NONSTDC_NO_WARNINGS)
 endif ()
 
-CPMAddPackage(NAME nlohmann_json URL https://github.com/nlohmann/json/releases/download/v3.12.0/json.tar.xz VERSION 3.12.0 SYSTEM YES)
+CPMAddPackage(
+  NAME nlohmann_json URL https://github.com/nlohmann/json/releases/download/v3.12.0/json.tar.xz
+  URL_HASH SHA256=42f6e95cad6ec532fd372391373363b62a14af6d771056dbfc86160e6dfff7aa VERSION 3.12.0 SYSTEM YES
+)
 
 # v1.16 asks for CMake 3.3, which CMake 4 refuses
 set(CMAKE_POLICY_VERSION_MINIMUM 3.5)
 CPMAddPackage(
   NAME civetweb
   GITHUB_REPOSITORY civetweb/civetweb
-  GIT_TAG v1.16
+  GIT_TAG d7ba35bbb649209c66e582d5a0244ba988a15159
+  VERSION 1.16
   SYSTEM YES
   OPTIONS "CIVETWEB_ENABLE_WEBSOCKETS ON"
           "CIVETWEB_ENABLE_SSL OFF"
@@ -48,5 +52,8 @@ target_include_directories(pocketfft SYSTEM INTERFACE ${pocketfft_SOURCE_DIR})
 target_compile_definitions(pocketfft INTERFACE POCKETFFT_NO_MULTITHREADING)
 
 if (RFBENCH_TESTS)
-  CPMAddPackage(NAME googletest GITHUB_REPOSITORY google/googletest VERSION 1.17.0 SYSTEM YES OPTIONS "gtest_force_shared_crt ON" "INSTALL_GTEST OFF")
+  CPMAddPackage(
+    NAME googletest GITHUB_REPOSITORY google/googletest GIT_TAG 52eb8108c5bdec04579160ae17225d66034bd723 VERSION 1.17.0 SYSTEM YES
+    OPTIONS "gtest_force_shared_crt ON" "INSTALL_GTEST OFF"
+  )
 endif ()

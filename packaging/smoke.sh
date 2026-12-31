@@ -39,6 +39,9 @@ libusb* libusb
 */*SoapySDR* libad9361
 */*SoapySDR* SoapyPlutoSDR
 END
+if [ -d lib/SoapySDR ] && ! ls plugins/rfbench_plugin_soapy* >/dev/null 2>&1; then
+  echo "the SDR modules are there, the plugin is not" && exit 1
+fi
 $rfb devices >"$log" 2>&1
 cat "$log"
 grep -q sim:analyzer "$log"
