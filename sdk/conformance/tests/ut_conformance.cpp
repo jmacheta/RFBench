@@ -278,6 +278,9 @@ private:
       changed.emplace_back(id, Value{mode});
       return {.id = id, .outcome = Outcome::applied, .value = Value{mode}, .message = ""};
     }
+    if(id == "rbw" && is("a read-only write is taken")) {
+      return {.id = id, .outcome = Outcome::coerced, .value = Value{100.0}, .message = ""};
+    }
     return refused(id == "mode" ? Value{mode} : Value{});
   }
 
@@ -412,6 +415,7 @@ TEST(Conformance, EveryCheckFailsOnADeviceThatBreaksItsRule) {
       {Check::random_writes, "applied to another value", "is applied, but holds another value than asked"},
       {Check::random_writes, "a write changes the schema silently", "the report does not say so"},
       {Check::random_writes, "acquire changes the schema silently", "in acquire without schema_changed"},
+      {Check::random_writes, "a read-only write is taken", "is read-only, and its write is not rejected"},
       {Check::errors, "any action runs", "an unknown action runs"},
       {Check::acquire, "acquire fails", "acquire failed: no sweep"},
       {Check::acquire, "no frame", "no frame within the first-frame limit"},

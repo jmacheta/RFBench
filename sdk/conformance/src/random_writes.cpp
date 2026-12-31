@@ -113,6 +113,13 @@ public:
 
   void write(Values const &changes) {
     std::uint64_t const before = session.latest_sequence;
+    std::vector<device::Id> read_only; // by the schema the write was made against
+    for(auto const &entry : changes) {
+      auto const *const parameter = device::find_parameter(schema.parameters, entry.first);
+      if(parameter != nullptr && parameter->access == Access::read) {
+        read_only.push_back(entry.first);
+      }
+    }
     auto report = session.write(changes);
     if(!report.has_value()) {
       ADD_FAILURE() << "the write failed: " << report.error().message;
@@ -120,6 +127,13 @@ public:
     }
     EXPECT_TRUE(std::ranges::equal(report->results, changes, {}, &device::WriteResult::id, &Values::value_type::first))
         << "the write has not one result per change";
+    for(std::size_t index = 0; index < report->results.size(); ++index) {
+      auto const &result = report->results[index];
+      // an earlier entry that changed the schema may have made it writable
+      if(std::ranges::contains(read_only, result.id) && !(report->schema_changed && index > 0)) {
+        EXPECT_EQ(result.outcome, Outcome::rejected) << result.id << " is read-only, and its write is not rejected";
+      }
+    }
     if(report->schema_changed) {
       schema = session.schema();
     } else {
