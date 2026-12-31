@@ -120,10 +120,12 @@ export function formatQuantity(value: number, unit: string, digits = fieldDigits
   return numberText(plainQuantity(value, unit, digits));
 }
 
+/** Every other unit is shown as it is: 0.5 °, not 500 m°. */
+export const prefixed_unit = /^(Hz|s|m|V|W|A|B|Ω|H|F|S|FS|S\/s|B\/s|Hz\/s)$/;
+
 function plainQuantity(value: number, unit: string, digits: number): string {
   const suffix = unit === "" ? "" : ` ${unit}`;
-  const plain = unit.toLowerCase().includes("db") || (unit === "" && Number.isInteger(value));
-  if (!Number.isFinite(value) || value === 0 || plain) {
+  if (!Number.isFinite(value) || value === 0 || !prefixed_unit.test(unit)) {
     return significant(value, digits) + suffix;
   }
   // The prefix follows the rounded value, so 999.9999999 Hz shows as 1 kHz.
@@ -136,8 +138,7 @@ function plainQuantity(value: number, unit: string, digits: number): string {
       break;
     }
     const mantissa = significant(value / prefix.factor, digits);
-    const label = prefix.symbol + unit;
-    return label === "" ? mantissa : `${mantissa} ${label}`;
+    return `${mantissa} ${prefix.symbol}${unit}`;
   }
   return significant(value, digits) + suffix;
 }
