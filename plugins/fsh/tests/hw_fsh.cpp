@@ -326,6 +326,9 @@ protected:
         for(auto const &line : restore_lines) {
           EXPECT_TRUE(socket->write(line + "\n").has_value());
         }
+        EXPECT_TRUE(socket->write("SYST:ERR?\n").has_value());
+        auto const error = socket->read_until("\n", 3s);
+        EXPECT_TRUE(error.has_value() && error->starts_with("0,")) << (error.has_value() ? *error : error.error().message);
       }
     }
     auto reopened = connect(false, {});
@@ -1835,6 +1838,7 @@ TEST_F(FshHardware, AFshWritesAndReadsBackTheNetworkAnalyzerSettings) {
   EXPECT_DOUBLE_EQ(std::get<double>(*find(*restored, "if_bandwidth")), bandwidth0);
   EXPECT_EQ(show(*find(*restored, "s_parameters.select")), select0);
   EXPECT_DOUBLE_EQ(std::get<double>(*find(*restored, "generator.level")), level0);
+  restore_lines.clear(); // these are of the network analyzer; TearDown would send them to the spectrum analyzer
   write_ok({{Id{"mode"}, Value{std::string{"analyzer"}}}}, "mode analyzer");
 }
 
