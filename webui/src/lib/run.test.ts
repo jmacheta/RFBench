@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { RunState } from "./run.svelte";
 import frameFixture from "./fixtures/run_frame.json";
 import profileFixture from "./fixtures/run_profile.json";
 import profilesFixture from "./fixtures/run_profiles.json";
@@ -247,5 +248,18 @@ describe("the profiles of the standards", () => {
     expect(JSON.stringify([planned.steps.map((step) => step.name), planned.limits, stepRows(profile.steps, form.steps), limitRows(profile.limits, form.limits)])).not.toMatch(/NaN|undefined|\[object/);
     expect(rowSteps(stepRows(profile.steps, form.steps), form.steps)).toEqual(profile.steps);
     expect(rowLimits(limitRows(profile.limits, form.limits), form.limits)).toEqual(profile.limits);
+  });
+});
+
+describe("the estimate of the next start", () => {
+  it("goes with another profile and stays when only a step is switched", () => {
+    const runs = new RunState({} as never, "dev", {} as never, () => undefined);
+    const plan = { profile: customProfile({ start: 1e6, stop: 2e6 } as never), inputs: {}, off: [] };
+    runs.setPlan(plan);
+    runs.estimate = { steps: [] } as never;
+    runs.setPlan({ ...plan, off: ["a"] });
+    expect(runs.estimate).not.toBeNull();
+    runs.setPlan({ ...plan, profile: { ...plan.profile } });
+    expect(runs.estimate).toBeNull();
   });
 });

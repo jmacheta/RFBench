@@ -85,6 +85,10 @@ export class RunState {
   }
 
   setPlan(plan: RunPlan | null): void {
+    if (plan?.profile !== this.plan?.profile) {
+      ++this.estimates; // an answer on its way is the old profile's
+      this.estimate = null;
+    }
     this.plan = plan;
     const address = this.address();
     if (address === undefined) {
