@@ -111,6 +111,7 @@ private:
   [[nodiscard]] device::Parameter parameter_for(Setting const &setting) const;
 
   // write.cpp
+  [[nodiscard]] int rank_of(device::Parameter const *parameter, device::Id const &id, device::Value const &value) const;
   std::optional<std::string> apply(device::Id const &id, device::Value const &value);
   device::Result<void> switch_mode(std::string_view target, device::Progress &progress);
   device::Result<void> lengthy(std::string_view command, device::Progress &progress, std::string_view note);

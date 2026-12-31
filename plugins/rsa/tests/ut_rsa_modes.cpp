@@ -2,6 +2,8 @@
 
 #include "rsa_fixture.hpp"
 
+#include <format>
+
 namespace rsa_test {
 namespace {
 
@@ -10,17 +12,17 @@ Values mode_write(std::string const &mode) { return {{Id{"mode"}, Value{mode}}};
 TEST_F(Rsa, ACenterMovedInAnyModeLeavesAWindowTheAnalyzerCanWrite) {
   open();
   for(std::string const from : {"analyzer", "iq", "dpx"}) {
-    for(std::string const to : {"analyzer", "iq", "dpx"}) {
-      if(from == to) {
+    for(std::string const next : {"analyzer", "iq", "dpx"}) {
+      if(from == next) {
         continue;
       }
-      SCOPED_TRACE(from + " -> " + to);
+      SCOPED_TRACE(std::format("{} -> {}", from, next));
       written(mode_write("analyzer"));
       written({{Id{"sweep.span"}, Value{7.5e9}}, {Id{"sweep.center"}, Value{3.75e9}}});
       written(mode_write(from));
       char const *const center = from == "iq" ? "iq.center" : "sweep.center";
       EXPECT_EQ(result_for(written({{Id{center}, Value{100e6}}}), center).outcome, Outcome::applied);
-      written(mode_write(to));
+      written(mode_write(next));
       written(mode_write("analyzer"));
       auto const report = written({{Id{"rbw"}, Value{100e3}}});
       EXPECT_EQ(result_for(report, "rbw").outcome, Outcome::applied) << result_for(report, "rbw").message;

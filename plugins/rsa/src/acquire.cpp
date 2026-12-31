@@ -416,9 +416,9 @@ Result<void> RsaDevice::stop_run() {
 }
 
 Result<void> RsaDevice::start_stream() {
-  bool const on = engine.is_streaming();
+  bool const was_on = engine.is_streaming();
   auto started = engine.start_stream(api);
-  if(started.has_value() && !on) {
+  if(started.has_value() && !was_on) {
     stream_restarted = true;
   }
   return started;

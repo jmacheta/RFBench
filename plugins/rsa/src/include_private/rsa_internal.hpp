@@ -257,6 +257,7 @@ private:
   [[nodiscard]] static Reading const *reading_of(std::string_view id);
   [[nodiscard]] static GroupFlags groups_of(std::string_view id);
   [[nodiscard]] device::Value value_of(device::Id const &id) const;
+  [[nodiscard]] double rbw_in_use() const { return zero_span ? read_back.iq_bandwidth_hz : read_back.settings.actualRBW; }
   /** The unit of `ref_level`: `held` in the analyzer, else dBm as the frames of the other modes. */
   [[nodiscard]] v::SpectrumVerticalUnits level_unit(v::SpectrumVerticalUnits held) const {
     return mode == Mode::analyzer ? held : v::SpectrumVerticalUnit_dBm;

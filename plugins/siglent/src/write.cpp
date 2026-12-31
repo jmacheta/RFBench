@@ -21,18 +21,22 @@ Result<Values> SiglentDevice::read(std::span<Id const> ids, Progress &progress) 
   return pick(values(), ids);
 }
 
+/** A setting another one needs goes before it; the mode may change in the same write. */
+int SiglentDevice::rank_of(Parameter const *parameter, Id const &id, Value const &value) const {
+  int rank = write_rank(parameter, id, value);
+  if(rank >= value_rank && rank < output_on_rank) {
+    for(auto const &[name, table] : tables) {
+      rank = std::max(rank, value_rank + when_depth(table, id));
+    }
+  }
+  return rank;
+}
+
 Result<WriteReport> SiglentDevice::write(Values const &changes, Progress &progress) {
   ProgressScope const running{current, progress};
   auto const parameters = schema().parameters;
-  auto const order = write_order(parameters, changes, [this](Parameter const *parameter, Id const &id, Value const &value) {
-    int rank = write_rank(parameter, id, value);
-    if(rank >= value_rank && rank < output_on_rank) { // a setting another one needs goes before it; the mode may change in this write
-      for(auto const &[name, table] : tables) {
-        rank = std::max(rank, value_rank + when_depth(table, id));
-      }
-    }
-    return rank;
-  });
+  auto const order = write_order(parameters, changes,
+                                 [this](Parameter const *parameter, Id const &id, Value const &value) { return rank_of(parameter, id, value); });
   WriteReport report;
   report.results.resize(changes.size());
   bool sent = false;
