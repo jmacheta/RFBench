@@ -128,7 +128,6 @@ TEST(LibreVna, ALibreVnaSingleSweepDeliversOneFrame) {
   ASSERT_TRUE(session.device->acquire(session.sink).has_value());
   EXPECT_EQ(session.sink.received_frames().size(), 1U);
   // No standby bit, no InitiateSweep: the bench rejected the firmware's standby flow.
-  EXPECT_FALSE(session.fake->standby);
   EXPECT_TRUE(sent_of_type(session, PacketType::InitiateSweep).empty());
   EXPECT_EQ(sent_of_type(session, PacketType::SetIdle).size(), 1U);
   EXPECT_FALSE(std::get<bool>(read_one(session, "sweeping")));

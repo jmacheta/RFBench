@@ -55,7 +55,6 @@ public:
     case PacketType::SpectrumAnalyzerSettings:
     case PacketType::Generator:
     case PacketType::Reference:
-    case PacketType::InitiateSweep:
       return true;
     default:
       return false;
@@ -135,7 +134,6 @@ public:
   std::uint16_t stages = 0; // each port's stage (FW Protocol.hpp:175)
   std::int16_t cdbm = 0;
   std::int16_t cdbm_stop = 0;  // the firmware walks the excitation across the points (FW VNA.cpp:226)
-  bool standby = false;        // the device configures and waits for InitiateSweep
   bool suppress_peaks = false; // FW Protocol.hpp:161
   bool fixed_power = false;    // the attenuator and source power stay across the sweep
   bool log_sweep = false;      // FW VNA.cpp:59
@@ -163,7 +161,6 @@ public:
   bool reference_external = false;
   std::int64_t reference_sends = 0;
 
-  std::int64_t initiate_sends = 0;
   float sa_level2 = 0.0F; // linear, where 1.0 = 0 dBm
 
   // The firmware's defaults: one point at 1 GHz, no corrections (FW Cal.cpp:61). A row: 10 Hz steps, two port corrections in
@@ -274,17 +271,6 @@ public:
       queue_ack();
       break;
     }
-    case PacketType::InitiateSweep: {
-      ++initiate_sends;
-      queue_ack();
-      // One pass, then the device waits again (FW VNA.cpp:429); an InitiateSweep while it runs does nothing (VNA.cpp:336).
-      if(standby && kind == Kind::vna && !sweeping) {
-        sweeping = true;
-        one_pass = true;
-        gen_next = 0;
-      }
-      break;
-    }
     case PacketType::SweepSettings: {
       if(packet.payload.size() < 31) {
         return std::unexpected{Error{.code = Code::device_error, .message = "fake: a short SweepSettings payload", .id = ""}};
@@ -295,7 +281,6 @@ public:
       points = fake_detail::at<std::uint16_t>(packet.payload, 16);
       cdbm = fake_detail::at<std::int16_t>(packet.payload, 22);
       auto const config = fake_detail::at<std::uint8_t>(packet.payload, 24);
-      standby = (config & 0x01U) != 0;
       suppress_peaks = (config & 0x04U) != 0;
       fixed_power = (config & 0x08U) != 0;
       log_sweep = (config & 0x10U) != 0;
@@ -306,8 +291,7 @@ public:
       zero_span = f_start == f_stop && cdbm == cdbm_stop;
       gen_next = 0;
       gen_pass = 0;
-      one_pass = false;
-      sweeping = !standby; // FW VNA.cpp:326
+      sweeping = true;
       queue_ack();
       break;
     }
@@ -334,7 +318,6 @@ public:
       zero_span = f_start == f_stop;
       gen_next = 0;
       gen_pass = 0;
-      one_pass = false;
       sweeping = true;
       queue_ack();
       break;
@@ -426,7 +409,6 @@ private:
   std::vector<std::string> unlisted;
   std::vector<std::string> never_sent;
   bool sweeping = false;
-  bool one_pass = false; // one pass of a standby sweep (FW VNA.cpp:429)
   bool started = false;
   std::int64_t generated = 0;
   std::int64_t quiet_reads = 0;
@@ -537,10 +519,6 @@ private:
     if(gen_next >= points) {
       gen_next = 0;
       ++gen_pass; // the device repeats its sweep until SetIdle
-      if(one_pass) {
-        sweeping = false; // FW VNA.cpp:429
-        one_pass = false;
-      }
     }
     if(announce_after.has_value() && generated == *announce_after) {
       responses.push_back(Packet{.type = PacketType::DeviceStatus, .payload = build_device_status()});

@@ -207,7 +207,6 @@ std::span<Setting const> setting_table() {
   return table;
 }
 
-/** The destructor has no caller to ask. */
 } // namespace
 
 Shell::Shell(std::unique_ptr<transport::Stream> stream, NanoVnaOptions const &options)

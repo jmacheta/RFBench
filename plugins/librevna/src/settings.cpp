@@ -526,7 +526,6 @@ Packet LibreVnaDevice::generator_packet() const {
   settings.frequency = static_cast<std::uint64_t>(std::llround(held.frequency_hz));
   settings.cdbm_level = static_cast<std::int16_t>(std::llround(held.level_dbm * 100));
   settings.active_port = held.output ? static_cast<std::uint8_t>(held.port) : 0; // 0 is off
-  settings.apply_amplitude_correction = true;                                    // the device adds its source correction
   return Packet{.type = PacketType::Generator, .payload = build_generator(settings)};
 }
 

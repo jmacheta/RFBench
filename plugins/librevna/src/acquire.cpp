@@ -399,7 +399,6 @@ Frame LibreVnaDevice::build_frame(Cycle const &cycle, WallTime finished, bool pa
   } else if(!cycle.lost) {
     whole_axis = frame.x;
   }
-  frame.gap = false;
   return frame;
 }
 

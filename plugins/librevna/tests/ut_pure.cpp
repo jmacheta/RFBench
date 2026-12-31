@@ -79,7 +79,7 @@ TEST(LibreVna, APacketRoundTripsThroughEncodeAndDecode) {
       {made_packet(PacketType::Ack, {}), made_packet(PacketType::SetIdle, {}), made_packet(PacketType::RequestDeviceInfo, {}),
        made_packet(PacketType::RequestDeviceStatus, {}),
        made_packet(PacketType::Generator, build_generator(GeneratorSettings{
-                                              .frequency = 433920000, .cdbm_level = -3000, .active_port = 2, .apply_amplitude_correction = true})),
+                                              .frequency = 433920000, .cdbm_level = -3000, .active_port = 2})),
        made_packet(PacketType::SweepSettings, build_sweep_settings(SweepSettings{.f_start = 400000000,
                                                                                  .f_stop = 500000000,
                                                                                  .points = 101,
@@ -201,7 +201,6 @@ TEST(LibreVna, EveryPacketThePluginCanBuildPassesTheGuard) {
   sweep.if_bandwidth = 50000;
   sweep.cdbm_excitation_start = -4000;
   sweep.cdbm_excitation_stop = -4000;
-  sweep.standby = true;
   sweep.log_sweep = true;
   sweep.suppress_peaks = false;
   sweep.fixed_power = false;
@@ -244,15 +243,14 @@ TEST(LibreVna, TheSettingsPacketsCarryTheirBits) {
                             .if_bandwidth = 10000,
                             .cdbm_excitation_start = -3000,
                             .cdbm_excitation_stop = -2000,
-                            .standby = true,
                             .suppress_peaks = true,
                             .fixed_power = false,
                             .log_sweep = true,
                             .dwell_time_us = 500};
   auto const wire = build_sweep_settings(sweep);
   ASSERT_EQ(wire.size(), 31U);
-  // Offset 24: standby 0x01, suppress peaks 0x04, fixed power off, log 0x10 (FW Protocol.hpp:161).
-  EXPECT_EQ(wire.at(24), 0x15U);
+  // Offset 24: suppress peaks 0x04, fixed power off, log 0x10 (FW Protocol.hpp:161).
+  EXPECT_EQ(wire.at(24), 0x14U);
   EXPECT_EQ(static_cast<std::uint16_t>(static_cast<unsigned>(wire.at(29)) | (static_cast<unsigned>(wire.at(30)) << 8U)), 500U);
   SpectrumAnalyzerSettings const analyzer{.f_start = 950000000,
                                           .f_stop = 1050000000,

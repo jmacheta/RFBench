@@ -326,7 +326,7 @@ std::vector<std::uint8_t> build_sweep_settings(SweepSettings const &settings) {
   put<std::uint32_t>(out, settings.if_bandwidth);
   put<std::int16_t>(out, settings.cdbm_excitation_start);
   // FW Protocol.hpp:161; the sync master and mode stay 0: the plugin sends no compound-device commands.
-  put<std::uint8_t>(out, static_cast<std::uint8_t>((settings.standby ? 0x01U : 0U) | (settings.suppress_peaks ? 0x04U : 0U) |
+  put<std::uint8_t>(out, static_cast<std::uint8_t>((settings.suppress_peaks ? 0x04U : 0U) |
                                                    (settings.fixed_power ? 0x08U : 0U) | (settings.log_sweep ? 0x10U : 0U)));
   put<std::uint16_t>(out, settings.stages_word);
   put<std::int16_t>(out, settings.cdbm_excitation_stop);
@@ -391,8 +391,7 @@ std::vector<std::uint8_t> build_generator(GeneratorSettings const &settings) {
   put<std::uint64_t>(out, settings.frequency);
   put<std::int16_t>(out, settings.cdbm_level);
   // FW Protocol.hpp:195: the active port, 0 for off, and the amplitude correction.
-  put<std::uint8_t>(out, static_cast<std::uint8_t>((static_cast<unsigned>(settings.active_port) & active_port_mask) |
-                                                   (settings.apply_amplitude_correction ? 0x08U : 0U)));
+  put<std::uint8_t>(out, static_cast<std::uint8_t>((static_cast<unsigned>(settings.active_port) & active_port_mask) | 0x08U));
   RFBENCH_ASSERT(out.size() == generator_len);
   return out;
 }
