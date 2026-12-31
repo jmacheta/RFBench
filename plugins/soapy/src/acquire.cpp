@@ -558,6 +558,10 @@ Result<void> SoapyDevice::start_stream() {
       return std::unexpected(activated.error());
     }
     stream_active = true;
+    // Nobody received meanwhile, and SoapyLMS7 starts its clock anew: the run does too, its holds with it.
+    stream_sequence = 0;
+    stale_before_ns = 0;
+    stale_samples = 0;
     host_origin.reset();
   }
   if(!(sample_rate > 0)) { // every axis divides by it

@@ -737,6 +737,7 @@ public:
     fake().log("activate_stream", -1);
     ++fake().activate_count;
     fake().rx_active = true;
+    fake().stream_time_ns = 0; // SoapyLMS7 restarts the clock
     return {};
   }
   device::Result<void> deactivate_stream(void *stream) override {

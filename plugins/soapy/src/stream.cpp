@@ -134,6 +134,9 @@ std::array<void *, 2> SoapyDevice::read_buffers(std::size_t offset) {
 }
 
 void SoapyDevice::mark_stale() {
+  if(!stream_active) {
+    return; // nothing is queued, and the next run starts anew
+  }
   // Without a new settings sequence the run goes on, over a hole.
   gap_pending = true;
   iq_time_s += sample_rate > 0 ? static_cast<double>(block_fill) / sample_rate : 0;
@@ -151,9 +154,6 @@ void SoapyDevice::mark_stale() {
 
 // What arrived while the device was tuned. An error shows again at the next read.
 void SoapyDevice::drain_queue() {
-  if(!stream_active) {
-    return;
-  }
   for(std::size_t drained = 0; drained < profile.queue;) {
     std::array const buffs = read_buffers();
     StreamRead const read = sdr->read_stream(stream, buffs.data(), block_size(), 0);

@@ -1438,6 +1438,40 @@ TEST_F(Soapy, ASoapyTheDetectorCombinesTheBinsIntoThePoints) {
   EXPECT_LT(rms[group], -3.0F);
 }
 
+TEST_F(Soapy, ASoapyAWriteWhileIdleDoesNotSilenceTheNextRun) {
+  open("lime");
+  acquire_until_idle(1);
+  fake::fake().stream_time_ns = 600'000'000'000; // ten minutes of receiving
+  (void)written({{Id{"gain.tia"}, Value{3.0}}});
+  std::size_t const before = probe.iq_frames();
+  probe.stop_after_reads(static_cast<std::size_t>(fake::fake().read_count) + 100, StopReason::pause);
+  ASSERT_TRUE(dev().acquire(probe).has_value());
+  EXPECT_GT(probe.iq_frames(), before);
+}
+
+TEST_F(Soapy, ASoapyARunAfterIdleStartsAnew) {
+  open();
+  (void)written({{Id{"trace[1].mode"}, Value{std::string{"max_hold"}}}});
+  acquire_until_idle(2);
+  auto const size = static_cast<std::size_t>(std::get<std::int64_t>(*find(values(), "trace.fft_size")));
+  float const loud = std::ranges::max(probe.last_trace_points());
+  fake::fake().max_read = size / 2;
+  fake::fake().tone_period = size;
+  probe.clear();
+  probe.stop_after_reads(static_cast<std::size_t>(fake::fake().read_count) + 1, StopReason::idle); // half a block stays
+  ASSERT_TRUE(dev().acquire(probe).has_value());
+  probe.clear();
+  fake::fake().tone_amplitude = 0.25;
+  acquire_until(2);
+  auto const frames = probe.frames();
+  ASSERT_EQ(frames.front().stream, "iq");
+  EXPECT_DOUBLE_EQ(std::get<Grid>(frames.front().x.points).start, 0.0);
+  EXPECT_TRUE(std::ranges::all_of(std::get<std::vector<std::complex<float>>>(frames.front().channels.at(0).data), [](std::complex<float> sample) {
+    return std::abs(std::abs(sample) - 0.25F) < 0.01F;
+  })) << "the block holds samples of before the idle time";
+  EXPECT_LT(std::ranges::max(probe.last_trace_points()), loud - 6) << "the max hold claims the time nobody received";
+}
+
 TEST_F(Soapy, ASoapyMaxHoldKeepsAToneThatIsGoneInLaterFrames) {
   fake::fake().tone_bin = 414;
   fake::fake().tone_amplitude = 1.0;
