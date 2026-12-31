@@ -2449,6 +2449,7 @@ TEST(TinySa, ATinySaWritesSendTheirCommandsInOrder) {
       {{{Id{"attenuation.auto"}, Value{false}}}, "attenuate 30; attenuate"},
       {{{Id{"sweep_time"}, Value{0.25}}}, "sweeptime 0.25; sweeptime"},
       {{{Id{"ref_level"}, Value{-30.0}}, {Id{"display.range"}, Value{60.0}}}, "trace reflevel -30; trace scale 6; trace"},
+      {{{Id{"ref_level"}, Value{1e300}}}, "trace reflevel 100; trace"}, // the shell's line is short
       {{{Id{"preamp"}, Value{true}}}, "lna on"},
       {{{Id{"spur_removal"}, word("off")}}, "spur off"},
       {{{Id{"ext_gain"}, Value{3.0}}}, "ext_gain 3; ext_gain"},
@@ -2460,6 +2461,7 @@ TEST(TinySa, ATinySaWritesSendTheirCommandsInOrder) {
       {{{Id{"direct"}, Value{true}}, {Id{"direct.start"}, Value{9e8}}, {Id{"direct.stop"}, Value{1e9}}},
        "direct on; direct start 900000000; direct stop 1000000000"},
       {{{Id{"trigger.mode"}, word("normal")}, {Id{"trigger.level"}, Value{-40.0}}}, "trigger -40; trigger normal"},
+      {{{Id{"trigger.level"}, Value{-1e300}}}, "trigger -200"},
       {{{Id{"trace[1].mode"}, word("maxh")}}, "calc 1 maxh; calc 1"},
       {{{Id{"calibration.output"}, word("10")}}, "caloutput 10"},
       {{{Id{"measurement"}, word("channel_power")}}, "measure channel_power 98000000 200000; rbw; attenuate; sweeptime; trace"},

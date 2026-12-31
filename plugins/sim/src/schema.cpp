@@ -201,9 +201,7 @@ Schema SimDevice::schema_for(Mode mode) const {
                                                         std::tuple{"generator.level", "Level", "dBm", "generator.level"}}) {
       Parameter parameter = grouped(id, label, Type::real, parameter_unit, "generator");
       parameter.description = "The generated signal.";
-      if(parameter_unit == std::string_view{"Hz"}) {
-        parameter.ranges = {{0, max_frequency_hz, 0}};
-      }
+      parameter.ranges = {parameter_unit == std::string_view{"Hz"} ? Range{0, max_frequency_hz, 0} : Range{min_level_dbm, max_level_dbm, 0}};
       parameter.tag = tag;
       parameter.shapes_data = true; // the generated signal shapes what a measurement sees
       add(parameter);
@@ -307,6 +305,7 @@ Schema SimDevice::schema_for(Mode mode) const {
     add(frequency);
     Parameter level = grouped("tone.level", "Tone level", Type::real, "dBm", "tone");
     level.description = "Level of the simulated tone.";
+    level.ranges = {{min_level_dbm, max_tone_dbm, 0}};
     add(level);
   }
   if(mode == Mode::analyzer) {

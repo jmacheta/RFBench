@@ -114,7 +114,13 @@
       "id": "generator.level",
       "label": "Level",
       "log_scale": false,
-      "ranges": [],
+      "ranges": [
+        {
+          "max": 10.0,
+          "min": -100.0,
+          "step": 0.0
+        }
+      ],
       "shapes_data": true,
       "tag": "generator.level",
       "type": "real",

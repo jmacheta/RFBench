@@ -20,6 +20,8 @@ constexpr int max_gain_step = 7;
 // What a preset sets.
 constexpr double start_generator_hz = 10e6;
 constexpr double start_ref_level_dbm = -10;
+constexpr double min_level_dbm = -200; // wider than the screen shows: only the line sent stays short
+constexpr double max_level_dbm = 100;
 constexpr double start_range_db = 100;
 
 // The words the firmware takes; the calibration output's are frequencies in MHz.
@@ -213,7 +215,8 @@ void TinySaDevice::add_analyzer_settings(Schema &schema) const {
              off_on_auto(),
              "setup")); // as in the CONFIG menu
 
-  add(real("ref_level", "Reference level", "the top of the display's level axis.", "dBm", "spectrum.ref_level", false));
+  add(ranged(real("ref_level", "Reference level", "the top of the display's level axis.", "dBm", "spectrum.ref_level", false), min_level_dbm,
+             max_level_dbm));
   add(ranged(real("display.range", "Display range", "the level span from the reference level down.", "dB", "spectrum.display_range", false),
              min_display_range_db, max_display_range_db));
 
@@ -318,9 +321,10 @@ Schema TinySaDevice::build_schema() const {
              {Choice{.id = "auto", .label = "Auto", .tag_value = "auto"}, Choice{.id = "normal", .label = "Normal", .tag_value = "normal"},
               Choice{.id = "single", .label = "Single", .tag_value = "single"}},
              "", "spectrum.trigger"));
-  add(real("trigger.level", "Trigger level",
-           "the zero-span trigger fires when the level crosses this threshold; a level that stays on one side never fires it.", "dBm",
-           "spectrum.trigger", true));
+  add(ranged(real("trigger.level", "Trigger level",
+                  "the zero-span trigger fires when the level crosses this threshold; a level that stays on one side never fires it.", "dBm",
+                  "spectrum.trigger", true),
+             min_level_dbm, max_level_dbm));
   schema.parameters.back().applies_when = AppliesWhen{.id = "trigger.mode", .values = {"normal", "single"}};
 
   Action single;

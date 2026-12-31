@@ -163,7 +163,13 @@
       "id": "tone.level",
       "label": "Tone level",
       "log_scale": false,
-      "ranges": [],
+      "ranges": [
+        {
+          "max": 50.0,
+          "min": -100.0,
+          "step": 0.0
+        }
+      ],
       "shapes_data": false,
       "tag": "",
       "type": "real",

@@ -1629,6 +1629,28 @@ TEST(SimSchema, ASettingIsOfferedOnlyWhereItDoesSomething) {
   EXPECT_EQ(offered({.cable = true}, "iq"), "");
 }
 
+TEST(SimModulation, TheNoiseIsAtMinus60dBFS) {
+  double power = 0;
+  auto const samples = iq_block({{Id{"tone.level"}, Value{-100.0}}});
+  for(auto const &sample : samples) {
+    power += std::norm(sample);
+  }
+  EXPECT_NEAR(10 * std::log10(power / static_cast<double>(samples.size())), -60, 0.5);
+}
+
+TEST(SimSchema, TheLevelsHaveARange) {
+  SteadyClock const clock;
+  SilentProgress progress;
+  auto const device = make_sim_analyzer(clock, {});
+  for(auto const &[mode, id, limit] : {std::tuple{"analyzer", "tone.level", 50.0}, std::tuple{"generator", "generator.level", 10.0}}) {
+    ASSERT_TRUE(device->write({{Id{"mode"}, Value{std::string{mode}}}}, progress).has_value());
+    auto const report = device->write({{Id{id}, Value{1e300}}}, progress);
+    ASSERT_TRUE(report.has_value());
+    EXPECT_EQ(report->results.at(0).outcome, Outcome::coerced) << id;
+    EXPECT_DOUBLE_EQ(std::get<double>(report->results.at(0).value), limit) << id;
+  }
+}
+
 TEST(SimModulation, AmHasTheDepthAndTheRate) {
   auto const samples =
       iq_block({{Id{"tone.modulation"}, Value{std::string{"am"}}}, {Id{"tone.am.depth"}, Value{25.0}}, {Id{"tone.am.rate"}, Value{2000.0}}});

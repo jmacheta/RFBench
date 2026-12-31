@@ -111,6 +111,15 @@ TEST_F(SimReceiver, TheDetectorsWeighPulsesAndAgreeOnACarrier) {
   EXPECT_NEAR(levels(carrier, 0)[0], levels(carrier, 2)[0], 0.5);
 }
 
+TEST_F(SimReceiver, ANewMeasuringTimeDoesNotWaitForTheOldOne) {
+  write({{"receiver.time", 100.0}});
+  (void)next("level");
+  write({{"receiver.time", 0.1}});
+  auto const written = clock.now();
+  (void)next("level");
+  EXPECT_LT(clock.now() - written, 1s);
+}
+
 TEST_F(SimReceiver, ASwitchedOffDetectorLeavesTheStream) {
   auto const report = device->write({{"level[2].detector", std::string{"off"}}}, sink);
   ASSERT_TRUE(report.has_value());
@@ -164,11 +173,14 @@ TEST_F(SimReceiver, ThePeaksOfAScanAreMeasuredWithTheFinalDetectors) {
 TEST_F(SimReceiver, AFinalMeasurementEndsOnCancelAndKeepsTheOldResults) {
   EXPECT_FALSE(device->run("final_measurement", {}, sink).has_value()); // no peaks
   write({{"scan.peaks", Table{.columns = {"frequency"}, .rows = {{1e6}, {2e6}, {3e6}}}}});
+  ASSERT_TRUE(device->run("final_measurement", {}, sink).has_value());
+  auto const kept = table("scan.final").rows;
+  ASSERT_EQ(kept.size(), 3U);
   sink.cancel_at = 1;
   auto const result = device->run("final_measurement", {}, sink);
   ASSERT_FALSE(result.has_value());
   EXPECT_EQ(result.error().code, Code::cancelled);
-  EXPECT_TRUE(table("scan.final").rows.empty());
+  EXPECT_EQ(table("scan.final").rows, kept);
 }
 
 TEST_F(SimReceiver, TheListsFollowTheUnit) {

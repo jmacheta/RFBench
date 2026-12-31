@@ -347,7 +347,7 @@ Result<void> SimDevice::acquire_iq(Sink &sink) {
         options.cable ? hear_cable(frame) : std::pair{settings.tone_hz, std::pow(10.0, settings.tone_dbm / 20.0)}; // 0 dBm is full scale
     double const delta_hz = signal_hz - iq_center_hz;
     bool const tone_on = std::abs(delta_hz) <= iq_sample_rate_hz / 2 && amplitude > 0;
-    std::normal_distribution<double> noise(0.0, 0.001); // -60 dBFS
+    std::normal_distribution<double> noise(0.0, 0.001 / std::numbers::sqrt2); // -60 dBFS on I and Q together
     std::vector<std::complex<float>> samples{};
     samples.reserve(iq_block_samples);
     for(auto sample_index : iota(std::uint32_t{0}, iq_block_samples)) {

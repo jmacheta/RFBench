@@ -176,6 +176,7 @@ public:
     for(auto const index : write_order(schema().parameters, changes)) {
       report.results[index] = apply(changes[index].first, changes[index].second);
     }
+    next_reading = {}; // not after the old measuring time
     Values const now = snapshot();
     settle_results(changes, now, report.results);
     auto const parameters = schema().parameters;
