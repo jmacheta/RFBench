@@ -241,7 +241,7 @@ struct Channel {
 struct Frame {
   Id stream;
   std::uint64_t sequence = 0;                       // set by the DeviceRunner: 1, 2, ... per stream since open
-  std::uint64_t settings_sequence = 0;              // the settings sequence current when the sweep started
+  std::uint64_t settings_sequence = 0;              // the settings sequence current when the sweep started; 0: not known
   std::chrono::system_clock::time_point time_start; // start of the sweep or block, host clock
   std::chrono::system_clock::time_point time;       // end of the sweep or block, host clock
   std::optional<std::uint64_t> device_sweep_count;  // the device's own sweep counter when it has one
@@ -293,7 +293,8 @@ public:
 class Sink : public Progress {
 public:
   /**
-   * Delivers one frame of measured data; the runner fills in Frame::sequence.
+   * Delivers one frame of measured data; the runner fills in Frame::sequence. A frame that does not fit the schema or its
+   * own axes is logged once and dropped.
    *
    * @param frame the frame, with its channels, axes, provenance and settings sequence
    */
@@ -303,7 +304,7 @@ public:
    * Reports values the device changed by itself (front panel, per-sweep readings, polled status).
    *
    * @param values the new values
-   * @param settings_sequence the plugin's counter after the change; a shapes_data change increments it
+   * @param settings_sequence the plugin's counter after the change; a shapes_data change increments it; 0: not known
    */
   virtual void changed(Values values, std::uint64_t settings_sequence) = 0;
 
@@ -324,7 +325,7 @@ struct WriteResult {
 struct WriteReport {
   std::vector<WriteResult> results;    // one per requested change, in request order
   Values changed;                      // every value that changed, side effects included (span -> sweep time)
-  std::uint64_t settings_sequence = 0; // the plugin's counter after the write
+  std::uint64_t settings_sequence = 0; // the plugin's counter after the write; 0: not known
   bool schema_changed = false;         // the write changed any field of the schema
 };
 

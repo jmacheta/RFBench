@@ -107,7 +107,7 @@ public:
       if(!result.has_value()) {
         return std::unexpected(result.error());
       }
-      return decode_report(*result, session->mirror.schema.parameters);
+      return decode_report(*result, changes, session->mirror.schema.parameters);
     }();
     if(report.has_value()) {
       // the schema event of a write arrives before its answer
@@ -194,7 +194,7 @@ private:
 
   // A pause cancels the sweep at the server, so that the command behind it gets its turn: the next acquire starts it again.
   device::Result<void> sweep_armed(device::Sink &sink) {
-    auto const action = std::move(*armed);
+    auto const action = std::move(armed).value_or(device::Id{});
     armed.reset();
     auto const swept = run_watched(action, {}, sink);
     auto const stop = sink.stop_requested();

@@ -116,10 +116,10 @@ struct Inbox {
       return {}; // only counts as a sign of life
     }
     if(opcode == MG_WEBSOCKET_OPCODE_TEXT) {
-      if(payload.size() > Link::max_text_bytes || device::nested_too_deep(payload)) {
+      if(payload.size() > Link::max_text_bytes) {
         return "the server sent a message beyond the limits";
       }
-      auto parsed = nlohmann::json::parse(payload, nullptr, false);
+      auto parsed = device::parsed_json(payload);
       if(!parsed.is_object()) {
         return "the server sent a malformed message";
       }

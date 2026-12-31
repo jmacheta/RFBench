@@ -338,18 +338,18 @@ Schema TinySaDevice::build_schema() const {
   spectrum.channels = {Id{"trace[1]"}};
   schema.streams.push_back(std::move(spectrum));
 
-  mark_advanced(schema.parameters, std::array{
-                                       Advanced{.id = "ext_gain"},
-                                       Advanced{.id = "lna2"},
-                                       Advanced{.id = "agc"},
-                                       Advanced{.id = "avoid"},
-                                       Advanced{.id = "spur_removal"},
-                                       Advanced{.id = "ultra"},
-                                       Advanced{.id = "repeat"},
-                                       Advanced{.id = "direct"},
-                                       Advanced{.id = "direct.start"},
-                                       Advanced{.id = "direct.stop"},
-                                   });
+  mark_advanced(schema.parameters, std::to_array<std::string_view>({
+                                       "ext_gain",
+                                       "lna2",
+                                       "agc",
+                                       "avoid",
+                                       "spur_removal",
+                                       "ultra",
+                                       "repeat",
+                                       "direct",
+                                       "direct.start",
+                                       "direct.stop",
+                                   }));
   std::string const automatic = "auto";
   set_defaults(schema.parameters, {{"measurement", Value{std::string{"off"}}},
                                    {"calibration.output", Value{std::string{"off"}}},

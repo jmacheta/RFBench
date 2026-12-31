@@ -57,7 +57,11 @@ Values SiglentDevice::values() const {
   return all;
 }
 
-device::scpi::Told::News SiglentDevice::take_news() { return told.take(values(), schema(), sequence); }
+device::scpi::Told::News SiglentDevice::take_news() {
+  auto news = told.take(values(), schema());
+  sequence += news.shapes_data ? 1 : 0;
+  return news;
+}
 
 Result<void> SiglentDevice::read_mode() {
   auto const reply = ask("INST?");

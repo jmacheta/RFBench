@@ -179,16 +179,16 @@ Schema LibreVnaDevice::build_schema(Mode target) const {
                          Group{.id = "sweep", .label = "Sweep", .parent = ""}, Group{.id = "generator", .label = "Generator", .parent = ""},
                          Group{.id = "status", .label = "Status", .parent = ""}, Group{.id = "reference", .label = "Reference", .parent = ""},
                          Group{.id = "calibration", .label = "Calibration", .parent = ""}});
-  mark_advanced(schema.parameters, std::array{
-                                       Advanced{.id = "dft_window"},
-                                       Advanced{.id = "dft_mode"},
-                                       Advanced{.id = "signal_id"},
-                                       Advanced{.id = "apply_receiver_correction"},
-                                       Advanced{.id = "apply_source_correction"},
-                                       Advanced{.id = "acquisition.limit"},
-                                       Advanced{.id = "sweep.suppress_peaks"},
-                                       Advanced{.id = "dwell_time"},
-                                   });
+  mark_advanced(schema.parameters, std::to_array<std::string_view>({
+                                       "dft_window",
+                                       "dft_mode",
+                                       "signal_id",
+                                       "apply_receiver_correction",
+                                       "apply_source_correction",
+                                       "acquisition.limit",
+                                       "sweep.suppress_peaks",
+                                       "dwell_time",
+                                   }));
   ModeSettings const start = start_settings(target);
   Values defaults{{"sweep.start", Value{start.start_hz}},
                   {"sweep.stop", Value{start.stop_hz}},

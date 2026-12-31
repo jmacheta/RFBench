@@ -1,5 +1,4 @@
 #include <algorithm>
-#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
@@ -16,6 +15,7 @@
 
 #include "acquire_schedule.hpp"
 #include "call_watchdog.hpp"
+#include "frame_check.hpp"
 #include "rfbench/device/helpers.hpp"
 #include "rfbench/device/mutex.hpp"
 #include "rfbench/device/runner.hpp"
@@ -38,32 +38,6 @@ template <class T, class F> Result<T> guard_call(Id id, F &&call) {
   } catch(...) {
     return std::unexpected(Error{.code = Code::device_error, .message = "the device threw an exception", .id = std::move(id)});
   }
-}
-
-// What a frame breaks of the device model, or "".
-std::string breach_of(Frame const &frame, Schema const &schema) {
-  auto const stream = std::ranges::find(schema.streams, frame.stream, &Stream::id);
-  if(stream == schema.streams.end()) {
-    return "a frame of the unknown stream " + frame.stream;
-  }
-  if(!std::ranges::equal(frame.channels, stream->channels, {}, &Channel::id)) {
-    return "a frame of " + frame.stream + " without exactly the channels of its stream";
-  }
-  std::size_t const points = frame_points(frame);
-  for(auto const &channel : frame.channels) {
-    if(std::visit([](auto const &data) { return data.size(); }, channel.data) != points) {
-      return "channel " + channel.id + " has another number of values than the axes of " + frame.stream;
-    }
-  }
-  return {};
-}
-
-// Apart from the others: `swept` also comes from another server.
-std::string swept_breach_of(Frame const &frame) {
-  if(frame.swept.has_value() && (frame.complete || *frame.swept > frame_points(frame))) {
-    return "a running sweep of " + frame.stream + " that is complete or has more points than its axis";
-  }
-  return {};
 }
 
 std::string breach_of(WriteReport const &report, Values const &changes) {
@@ -103,7 +77,6 @@ public:
     if(runner.joinable()) {
       runner.join(); // it has halted the watchdog
     }
-    close_returned = true;
   }
 
   // The public methods enqueue under the lock and return; nothing here calls done or an event.
@@ -245,10 +218,10 @@ private:
   };
 
   template <class Call> OperationId enqueue(Call call) {
-    RFBENCH_ASSERT(!close_returned); // its done would never run
     OperationId operation = 0;
     {
       Lock const lock{mutex};
+      RFBENCH_ASSERT(!ended); // its done would never run
       operation = next_operation_id++;
       queue.push_back(Command{.operation = operation, .cancelled = false, .call = std::move(call)});
     }
@@ -310,17 +283,20 @@ private:
     return !schema_pending;
   }
 
+  // a vendor callback that calls the sink from its own thread would race
+  [[nodiscard]] bool on_runner_thread() const { return std::this_thread::get_id() == runner_id; }
+
   void emit_frame(Frame frame) {
+    RFBENCH_ASSERT(on_runner_thread());
     RFBENCH_ASSERT(watchdog.active()); // a frame comes only out of acquire
-    if(!logged(swept_breach_of(frame)) || (schema_holds() && !kept(breach_of(frame, held_schema)))) {
+    if(!logged(shape_breach_of(frame)) || (schema_holds() && !kept(breach_of(frame, held_schema)))) {
       return;
     }
     std::shared_ptr<Frame const> shared;
     {
       Lock const lock{mutex};
-      if(frame.settings_sequence != 0) {
-        current_settings_sequence = frame.settings_sequence;
-      }
+      // a sweep keeps the number of its start, which may be older than the last changed()
+      current_settings_sequence = std::max(current_settings_sequence, frame.settings_sequence);
       // A running sweep already has the number its complete frame will take.
       auto &sequence = stream_sequences[frame.stream];
       frame.sequence = sequence + 1;
@@ -339,6 +315,7 @@ private:
   }
 
   void emit_changed(Values values, std::uint64_t settings_sequence) {
+    RFBENCH_ASSERT(on_runner_thread());
     drop_unknown(values);
     {
       Lock const lock{mutex};
@@ -351,6 +328,7 @@ private:
   }
 
   void mark_schema_pending() {
+    RFBENCH_ASSERT(on_runner_thread());
     {
       Lock const lock{mutex};
       schema_pending = true;
@@ -605,18 +583,23 @@ private:
   }
 
   void run() {
+    runner_id = std::this_thread::get_id();
     emit_initial_state();
     for(;;) {
       Lock lock{mutex};
       condition.wait_for(lock, wait_pass, [this]() RFBENCH_REQUIRES(mutex) { return closing || (!fatal && has_work_locked()); });
       if(closing) {
-        std::deque<Command> pending;
-        pending.swap(queue);
+        if(queue.empty()) {
+          ended = true;
+          break;
+        }
+        // a done may queue another command: the queue is taken until it stays empty
+        std::deque<Command> pending = std::exchange(queue, {});
         lock.unlock();
         for(auto &command : pending) {
           complete_cancelled(command, "the runner closed");
         }
-        break;
+        continue;
       }
       if(fatal) {
         continue;
@@ -667,7 +650,7 @@ private:
   std::condition_variable condition;
   std::deque<Command> queue RFBENCH_GUARDED_BY(mutex);
   bool closing RFBENCH_GUARDED_BY(mutex) = false;
-  std::atomic<bool> close_returned = false;
+  bool ended RFBENCH_GUARDED_BY(mutex) = false; // no command is answered anymore
   bool fatal RFBENCH_GUARDED_BY(mutex) = false; // closed(error) was emitted; commands wait for close()
   int watch_count RFBENCH_GUARDED_BY(mutex) = 0;
   AcquireSchedule schedule RFBENCH_GUARDED_BY(mutex);
@@ -680,6 +663,7 @@ private:
   std::map<Id, std::uint64_t> stream_sequences RFBENCH_GUARDED_BY(mutex);
   Schema held_schema; // the runner thread alone uses it
   std::set<std::string> breaches;
+  std::thread::id runner_id;
 
   CallWatchdog watchdog;
   std::jthread runner;

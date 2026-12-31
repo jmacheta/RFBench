@@ -207,10 +207,7 @@ Answer DeviceManager::Impl::calibration_load(ClientId const & /*client*/, std::s
   if(text.size() > max_file_bytes) {
     return refused("bad_request", too_large);
   }
-  if(device::nested_too_deep(text)) {
-    return refused("bad_request", "the file is not a calibration");
-  }
-  auto const json = nlohmann::json::parse(text, nullptr, false);
+  auto const json = device::parsed_json(text);
   auto const level = json.is_object() ? json.find("level_dbm") : json.end();
   auto const serial = json.is_object() ? json.find("vna_serial") : json.end();
   if(!json.is_object() || json.value("format", nlohmann::json()) != nlohmann::json(file_format) || json.value("version", nlohmann::json()) != 1 ||

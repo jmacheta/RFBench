@@ -161,10 +161,10 @@ std::string recording_address(std::string_view name) {
 }
 
 Result<SigmfMeta> parse_sigmf_meta(std::string_view text) {
-  if(text.size() > sigmf_max_meta_bytes || nested_too_deep(text)) {
-    return refused("the metadata is too large or nested too deeply");
+  if(text.size() > sigmf_max_meta_bytes) {
+    return refused("the metadata is too large");
   }
-  auto const json = nlohmann::json::parse(text, nullptr, false);
+  auto const json = parsed_json(text);
   auto const *const global = json.is_object() ? member(json, "global") : nullptr;
   if(global == nullptr || !global->is_object()) {
     return refused("the metadata is not SigMF JSON with a global object");

@@ -46,7 +46,7 @@ struct Entry {
 };
 
 // The recursive mutex lets a wait_for predicate read the log.
-class Recorder final : public device::RunnerEvents, public Host {
+class Recorder final : public device::RunnerEvents {
 public:
   void schema(Schema schema, Values values, std::uint64_t settings_sequence) override {
     add(Entry{.kind = "schema", .number = settings_sequence, .text = schema.device_label, .values = std::move(values), .schema = std::move(schema)});
@@ -79,11 +79,7 @@ public:
     add(Entry{.kind = "closed", .text = reason.has_value() ? std::string{device::enum_name(reason->code)} : std::string{"requested"}});
   }
 
-  void log(Level level, std::string message) override {
-    add(Entry{.kind = "log", .number = static_cast<std::uint64_t>(level), .text = std::move(message)});
-  }
-
-  [[nodiscard]] std::filesystem::path data_directory() const override { return {}; }
+  void log(Level level, std::string message) { add(Entry{.kind = "log", .number = static_cast<std::uint64_t>(level), .text = std::move(message)}); }
 
   void add(Entry entry) {
     std::scoped_lock const lock{mutex};

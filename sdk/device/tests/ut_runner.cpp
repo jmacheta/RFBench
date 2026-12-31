@@ -1,5 +1,6 @@
 #include "acquire_schedule.hpp"
 #include "fake_device.hpp"
+#include "frame_check.hpp"
 #include "rfbench/test_support/latency.hpp"
 
 namespace {
@@ -684,6 +685,26 @@ TEST(DeviceRunner, AWriteQueuedAtCloseCompletesAsCancelled) {
   EXPECT_EQ(harness.rec->last("done_write")->text, "cancelled");
 }
 
+TEST(DeviceRunner, ACommandQueuedByADoneThatCloseCancelledIsAnsweredToo) {
+  Harness harness;
+  std::atomic<bool> release{false};
+  std::atomic<bool> in_write{false};
+  harness.dev->write_fn = [&](Values const &, Progress &progress) -> Result<WriteReport> {
+    in_write = true;
+    while(!release && progress.stop_requested() != StopReason::close) {
+      std::this_thread::sleep_for(1ms);
+    }
+    return WriteReport{};
+  };
+  harness.start();
+  harness.runner->write({}, {});
+  ASSERT_TRUE(harness.rec->wait_for([&] { return in_write.load(); }));
+  std::atomic<bool> answered{false};
+  harness.runner->read({}, [&](Result<Values>) { harness.runner->read({}, [&](Result<Values>) { answered = true; }); });
+  harness.runner->close();
+  EXPECT_TRUE(answered);
+}
+
 TEST(DeviceRunner, AnUnwatchDuringAPauseStillRequestsIdle) {
   Harness harness;
   std::atomic<int> calls{0};
@@ -871,6 +892,10 @@ TEST(DeviceRunner, ASinkChangeKeepsItsSettingsSequenceForLaterReads) {
   harness.dev->acquire_fn = [&changed_once, rec = harness.rec](Sink &sink) -> Result<void> {
     if(!changed_once.exchange(true)) {
       sink.changed(Values{{Id{"x"}, Value{2.0}}}, 7);
+      Frame started_before; // a sweep that began before the change
+      started_before.stream = "a";
+      started_before.settings_sequence = 6;
+      sink.frame(std::move(started_before));
     }
     StopReason reason = StopReason::none;
     while((reason = sink.stop_requested()) == StopReason::none) {
@@ -895,6 +920,70 @@ TEST(DeviceRunner, ASinkChangeKeepsItsSettingsSequenceForLaterReads) {
   EXPECT_EQ(std::get<double>(reread.values[0].second), 1.0);
 }
 
+TEST(FrameCheck, AFrameMustFitItsAxesAndItsStream) {
+  Schema schema;
+  schema.streams.push_back(Stream{.id = "a", .channels = {"one", "two"}});
+  Frame good;
+  good.stream = "a";
+  good.x = Axis{.points = Grid{.start = 0, .stop = 1, .count = 2}, .unit = "s"};
+  good.channels = {Channel{.id = "one", .unit = "", .data = std::vector<float>(2)}, Channel{.id = "two", .unit = "", .data = std::vector<float>(2)}};
+  EXPECT_EQ(shape_breach_of(good), "");
+  EXPECT_EQ(breach_of(good, schema), "");
+
+  Frame frame = good;
+  frame.channels[1].data = std::vector<float>(1);
+  EXPECT_NE(shape_breach_of(frame), "");
+
+  frame = good;
+  frame.y = Axis{.points = std::vector<double>{1, 2, 3}, .unit = "s"};
+  EXPECT_NE(shape_breach_of(frame), "");
+  frame.channels[0].data = std::vector<float>(6);
+  frame.channels[1].data = std::vector<float>(6);
+  EXPECT_EQ(shape_breach_of(frame), "");
+
+  auto const nan = std::numeric_limits<double>::quiet_NaN();
+  frame.y->points = std::vector<double>{1, nan, 3};
+  EXPECT_NE(shape_breach_of(frame), "");
+  frame = good;
+  frame.x.points = Grid{.start = 0, .stop = nan, .count = 2};
+  EXPECT_NE(shape_breach_of(frame), "");
+
+  frame = good;
+  frame.channels[0].id = "three";
+  EXPECT_NE(breach_of(frame, schema), "");
+  frame = good;
+  std::swap(frame.channels[0], frame.channels[1]);
+  EXPECT_NE(breach_of(frame, schema), "");
+  frame = good;
+  frame.stream = "b";
+  EXPECT_NE(breach_of(frame, schema), "");
+}
+
+TEST(DeviceRunner, AFrameOfAWrongSizeIsDroppedWhileASchemaChangeIsPending) {
+  Harness harness;
+  std::atomic<bool> sent{false};
+  harness.dev->acquire_fn = [&sent](Sink &sink) -> Result<void> {
+    if(!sent.exchange(true)) {
+      sink.schema_changed();
+      Frame wrong;
+      wrong.stream = "a";
+      wrong.channels = {Channel{.id = "one", .unit = "", .data = std::vector<float>(1)}};
+      sink.frame(std::move(wrong));
+      Frame right;
+      right.stream = "b";
+      sink.frame(std::move(right));
+    }
+    while(sink.stop_requested() == StopReason::none) {
+      std::this_thread::sleep_for(1ms);
+    }
+    return {};
+  };
+  harness.start();
+  harness.runner->watch();
+  ASSERT_TRUE(harness.rec->wait_for([&] { return harness.rec->count("frame") >= 1; }));
+  EXPECT_EQ(harness.rec->count("frame"), 1U);
+}
+
 #if defined(__cpp_contracts) && !defined(NDEBUG)
 TEST(DeviceRunnerDeathTest, AFrameThatIsNotItsStreamsEndsADebugBuild) {
   GTEST_FLAG_SET(death_test_style, "threadsafe");
@@ -912,6 +1001,22 @@ TEST(DeviceRunnerDeathTest, AFrameThatIsNotItsStreamsEndsADebugBuild) {
         harness.rec->wait_for([] { return false; });
       },
       "breach.empty");
+}
+
+TEST(DeviceRunnerDeathTest, ASinkCalledFromAnotherThreadEndsADebugBuild) {
+  GTEST_FLAG_SET(death_test_style, "threadsafe");
+  EXPECT_DEATH(
+      {
+        Harness harness;
+        harness.dev->acquire_fn = [](Sink &sink) -> Result<void> {
+          std::jthread{[&sink] { sink.schema_changed(); }};
+          return {};
+        };
+        harness.start();
+        harness.runner->watch();
+        harness.rec->wait_for([] { return false; });
+      },
+      "on_runner_thread");
 }
 #endif
 

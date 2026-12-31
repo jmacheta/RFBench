@@ -28,15 +28,28 @@ std::vector<Parameter> parameters() {
 }
 
 TEST(Helpers, AWrittenCenterNeverLeavesAnEmptyWindow) {
+  // a written center, on a held window of this span
+  // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the columns of the cases below
+  auto const around = [](double center, double span, double low, double high) {
+    std::array const entries{std::pair{Id{"sweep.center"}, center}};
+    auto const plan = plan_window(entries, 0, span, WindowLimits{.low_hz = low, .high_hz = high});
+    return std::pair{plan.start_hz, plan.stop_hz};
+  };
   using Window = std::pair<double, double>;
-  EXPECT_EQ(window_around(50, 20, 0, 100), Window(40, 60));
-  EXPECT_EQ(window_around(10, 100, 0, 100), Window(0, 20)) << "a center inside the range is kept, the span narrows";
-  EXPECT_EQ(window_around(95, 20, 0, 100), Window(90, 100));
-  EXPECT_EQ(window_around(1000, 20, 0, 100), Window(80, 100)) << "a center outside keeps the span";
-  EXPECT_EQ(window_around(100, 20, 0, 100), Window(80, 100)) << "nothing fits around the end itself";
-  EXPECT_EQ(window_around(-5, 20, 0, 100), Window(0, 20));
-  EXPECT_EQ(window_around(0, 500, 0, 100), Window(0, 100));
-  EXPECT_EQ(window_around(99995, 955872.7500752482, 1e5, 6e9).first, 1e5) << "no rounding below the range";
+  EXPECT_EQ(around(50, 20, 0, 100), Window(40, 60));
+  EXPECT_EQ(around(10, 100, 0, 100), Window(0, 20)) << "a center inside the range is kept, the span narrows";
+  EXPECT_EQ(around(95, 20, 0, 100), Window(90, 100));
+  EXPECT_EQ(around(1000, 20, 0, 100), Window(80, 100)) << "a center outside keeps the span";
+  EXPECT_EQ(around(100, 20, 0, 100), Window(80, 100)) << "nothing fits around the end itself";
+  EXPECT_EQ(around(-5, 20, 0, 100), Window(0, 20));
+  EXPECT_EQ(around(0, 500, 0, 100), Window(0, 100));
+  EXPECT_EQ(around(99995, 955872.7500752482, 1e5, 6e9).first, 1e5) << "no rounding below the range";
+  double const low = 298264.0873109584;
+  double const high = 4215088655.394648;
+  auto const rounded = around(0, high - low, low, high); // here low + half is above high - half
+  EXPECT_GE(rounded.first, low);
+  EXPECT_NEAR(rounded.first, low, 1e-6);
+  EXPECT_EQ(rounded.second, high);
 }
 
 TEST(Helpers, LookupsFindByIdAndTagAndAnswerNullWhenAbsent) {
@@ -132,7 +145,7 @@ TEST(Helpers, DefaultsAreClampedAndUnknownOnesLeftOut) {
 TEST(Helpers, AnExpertMarkKeepsTheDefaultAlreadyGiven) {
   auto list = parameters();
   set_defaults(list, {{"rbw", Value{900.0}}});
-  mark_advanced(list, std::array{Advanced{.id = "rbw"}});
+  mark_advanced(list, std::to_array<std::string_view>({"rbw", "no.such"}));
   EXPECT_TRUE(list[0].advanced);
   EXPECT_TRUE(list[0].default_value.has_value());
 }

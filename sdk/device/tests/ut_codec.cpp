@@ -1,8 +1,10 @@
+#include "rfbench/device/helpers.hpp"
 #include "rfbench/device/json.hpp"
 
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <complex>
@@ -19,94 +21,6 @@ using namespace rfbench::device;
 using nlohmann::json;
 
 namespace {
-
-// NaN counts as equal to NaN.
-void expect_scalar_equal(Scalar const &expected, Scalar const &actual) {
-  ASSERT_EQ(expected.index(), actual.index());
-  if(expected.index() != actual.index()) {
-    return;
-  }
-  switch(expected.index()) {
-  case 0:
-    break;
-  case 1:
-    EXPECT_EQ(std::get<bool>(expected), std::get<bool>(actual));
-    break;
-  case 2:
-    EXPECT_EQ(std::get<std::int64_t>(expected), std::get<std::int64_t>(actual));
-    break;
-  case 3: {
-    auto const expected_double = std::get<double>(expected);
-    auto const actual_double = std::get<double>(actual);
-    if(std::isnan(expected_double)) {
-      EXPECT_TRUE(std::isnan(actual_double));
-    } else {
-      EXPECT_EQ(expected_double, actual_double);
-    }
-    break;
-  }
-  case 4:
-    EXPECT_EQ(std::get<std::string>(expected), std::get<std::string>(actual));
-    break;
-  default:
-    break;
-  }
-}
-
-// Value has no operator== because Table does not.
-void expect_value_equal(Value const &expected, Value const &actual) {
-  ASSERT_EQ(expected.index(), actual.index());
-  if(expected.index() != actual.index()) {
-    return;
-  }
-  switch(expected.index()) {
-  case 0:
-    break;
-  case 1:
-    EXPECT_EQ(std::get<bool>(expected), std::get<bool>(actual));
-    break;
-  case 2:
-    EXPECT_EQ(std::get<std::int64_t>(expected), std::get<std::int64_t>(actual));
-    break;
-  case 3: {
-    auto const expected_double = std::get<double>(expected);
-    auto const actual_double = std::get<double>(actual);
-    if(std::isnan(expected_double)) {
-      EXPECT_TRUE(std::isnan(actual_double));
-    } else {
-      EXPECT_EQ(expected_double, actual_double);
-    }
-    break;
-  }
-  case 4:
-    EXPECT_EQ(std::get<std::string>(expected), std::get<std::string>(actual));
-    break;
-  case 5:
-    EXPECT_EQ(std::get<std::vector<double>>(expected), std::get<std::vector<double>>(actual));
-    break;
-  case 6:
-    EXPECT_EQ(std::get<std::vector<std::int64_t>>(expected), std::get<std::vector<std::int64_t>>(actual));
-    break;
-  case 7:
-    EXPECT_EQ(std::get<Bytes>(expected), std::get<Bytes>(actual));
-    break;
-  case 8: {
-    auto const &expected_table = std::get<Table>(expected);
-    auto const &actual_table = std::get<Table>(actual);
-    EXPECT_EQ(expected_table.columns, actual_table.columns);
-    ASSERT_EQ(expected_table.rows.size(), actual_table.rows.size());
-    for(std::size_t row = 0; row < expected_table.rows.size(); ++row) {
-      ASSERT_EQ(expected_table.rows[row].size(), actual_table.rows[row].size());
-      for(std::size_t cell = 0; cell < expected_table.rows[row].size(); ++cell) {
-        expect_scalar_equal(expected_table.rows[row][cell], actual_table.rows[row][cell]);
-      }
-    }
-    break;
-  }
-  default:
-    break;
-  }
-}
 
 std::string float32_le(float value) {
   std::uint32_t bits = 0;
@@ -147,11 +61,8 @@ std::uint32_t message_header_length(std::string const &message) {
 }
 
 void expect_values_equal(Values const &expected, Values const &actual) {
-  ASSERT_EQ(expected.size(), actual.size());
-  for(std::size_t i = 0; i < expected.size(); ++i) {
-    EXPECT_EQ(expected[i].first, actual[i].first);
-    expect_value_equal(expected[i].second, actual[i].second);
-  }
+  EXPECT_TRUE(std::ranges::equal(
+      expected, actual, [](auto const &left, auto const &right) { return left.first == right.first && same_value(left.second, right.second); }));
 }
 
 } // namespace
@@ -195,7 +106,10 @@ TEST(Codec, EveryValueAlternativeRoundTrips) {
     auto const parsed = json::parse(encoded.dump());
     auto const decoded = value_from_json(parsed, type);
     ASSERT_TRUE(decoded.has_value()) << (decoded ? "" : decoded.error().message);
-    expect_value_equal(value, *decoded);
+    EXPECT_TRUE(same_value(value, *decoded));
+    if(std::holds_alternative<Table>(value)) {
+      EXPECT_EQ(std::get<Table>(value), std::get<Table>(*decoded)); // same_value takes 1 for 1.0 in a cell
+    }
     if(std::holds_alternative<double>(value) && std::isfinite(std::get<double>(value))) {
       EXPECT_TRUE(parsed.is_number_float()) << "a finite double must read back as a double";
     }
@@ -529,16 +443,16 @@ TEST(Codec, AFrameWithAYAxisSizesTheChannels) {
 }
 
 TEST(Codec, NumbersWithoutTypeDecodeByTheirForm) {
-  expect_value_equal(decode_untyped("1"), Value{static_cast<std::int64_t>(1)});
-  expect_value_equal(decode_untyped("-7"), Value{static_cast<std::int64_t>(-7)});
-  expect_value_equal(decode_untyped("1.0"), Value{1.0});
-  expect_value_equal(decode_untyped("1e3"), Value{1000.0});
-  expect_value_equal(decode_untyped("[]"), Value{std::vector<double>{}});
-  expect_value_equal(decode_untyped("[1, 2]"), Value{std::vector<std::int64_t>{1, 2}});
-  expect_value_equal(decode_untyped("[1, 2.5]"), Value{std::vector<double>{1.0, 2.5}});
-  expect_value_equal(decode_untyped("true"), Value{true});
-  expect_value_equal(decode_untyped(R"("nan")"), Value{std::string{"nan"}});
-  expect_value_equal(decode_untyped("null"), Value{std::monostate{}});
+  EXPECT_TRUE(same_value(decode_untyped("1"), Value{static_cast<std::int64_t>(1)}));
+  EXPECT_TRUE(same_value(decode_untyped("-7"), Value{static_cast<std::int64_t>(-7)}));
+  EXPECT_TRUE(same_value(decode_untyped("1.0"), Value{1.0}));
+  EXPECT_TRUE(same_value(decode_untyped("1e3"), Value{1000.0}));
+  EXPECT_TRUE(same_value(decode_untyped("[]"), Value{std::vector<double>{}}));
+  EXPECT_TRUE(same_value(decode_untyped("[1, 2]"), Value{std::vector<std::int64_t>{1, 2}}));
+  EXPECT_TRUE(same_value(decode_untyped("[1, 2.5]"), Value{std::vector<double>{1.0, 2.5}}));
+  EXPECT_TRUE(same_value(decode_untyped("true"), Value{true}));
+  EXPECT_TRUE(same_value(decode_untyped(R"("nan")"), Value{std::string{"nan"}}));
+  EXPECT_TRUE(same_value(decode_untyped("null"), Value{std::monostate{}}));
   auto const too_large = value_from_json(json::parse("18446744073709551615")); // above int64: refused, not wrapped
   ASSERT_FALSE(too_large.has_value());
   EXPECT_EQ(too_large.error().code, Code::invalid_argument);
@@ -592,10 +506,7 @@ TEST(Codec, ATruncatedFrameIsRejected) {
   frame.channels = {Channel{.id = "trace[1]", .unit = "dBm", .data = std::vector<float>{1.0F, 2.0F}}};
   auto const message = encode_frame(frame, "d1");
 
-  std::uint32_t header_length = 0;
-  for(std::size_t i = 0; i < 4; ++i) {
-    header_length |= static_cast<std::uint32_t>(static_cast<unsigned char>(message[i])) << (8 * i);
-  }
+  auto const header_length = message_header_length(message);
   auto const pad = (4 - (header_length % 4)) % 4;
 
   auto const too_short_for_length = decode_frame(message.substr(0, 3));
@@ -617,58 +528,6 @@ TEST(Codec, ATruncatedFrameIsRejected) {
   auto const data_grown = decode_frame(std::string(message) + "x");
   ASSERT_FALSE(data_grown.has_value());
   EXPECT_EQ(data_grown.error().code, Code::invalid_argument);
-}
-
-TEST(Codec, AFrameTimeWithAnEmptyFractionIsRejected) {
-  // The time holds "." with no digits.
-  json const header = {
-      {"device", "d1"},
-      {"stream", "s"},
-      {"sequence", 1},
-      {"settings_sequence", 1},
-      {"time_start", "1970-01-01T00:00:00.Z"},
-      {"time", "1970-01-01T00:00:00.Z"},
-      {"device_sweep_count", nullptr},
-      {"x", {{"start", 0.0}, {"stop", 1.0}, {"count", 0}, {"unit", "Hz"}}},
-      {"y", nullptr},
-      {"channels", json::array()},
-      {"provenance", json::object()},
-      {"info", json::object()},
-      {"complete", true},
-      {"gap", false},
-      {"uncalibrated", false},
-      {"overload", false},
-  };
-  auto const decoded = decode_frame(header_message(header));
-  ASSERT_FALSE(decoded.has_value());
-  EXPECT_EQ(decoded.error().code, Code::invalid_argument);
-  EXPECT_NE(decoded.error().message.find("fraction"), std::string::npos) << decoded.error().message;
-}
-
-TEST(Codec, AFrameAxisWithoutStopIsRejected) {
-  // A start but no stop.
-  json const header = {
-      {"device", "d1"},
-      {"stream", "s"},
-      {"sequence", 1},
-      {"settings_sequence", 1},
-      {"time_start", "1970-01-01T00:00:00.000000Z"},
-      {"time", "1970-01-01T00:00:00.000000Z"},
-      {"device_sweep_count", nullptr},
-      {"x", {{"start", 0.0}, {"unit", "Hz"}}},
-      {"y", nullptr},
-      {"channels", json::array()},
-      {"provenance", json::object()},
-      {"info", json::object()},
-      {"complete", true},
-      {"gap", false},
-      {"uncalibrated", false},
-      {"overload", false},
-  };
-  auto const decoded = decode_frame(header_message(header));
-  ASSERT_FALSE(decoded.has_value());
-  EXPECT_EQ(decoded.error().code, Code::invalid_argument);
-  EXPECT_NE(decoded.error().message.find("start/stop/count"), std::string::npos) << decoded.error().message;
 }
 
 TEST(Codec, AHeaderWithABrokenFieldIsRejected) {
@@ -694,7 +553,14 @@ TEST(Codec, AHeaderWithABrokenFieldIsRejected) {
   }();
   ASSERT_TRUE(decode_frame(header_message(base)).has_value()) << "the unbroken header decodes";
 
-  std::vector<std::pair<std::string, std::function<void(json &)>>> const cases = {
+  struct Broken {
+    std::string what;
+    std::function<void(json &)> mutate;
+    std::string_view says = ""; // part of the message
+  };
+  std::vector<Broken> const cases = {
+      {"a time with an empty fraction", [](json &header) { header["time"] = "1970-01-01T00:00:00.Z"; }, "fraction"},
+      {"an axis with a start and no stop", [](json &header) { header["x"].erase("stop"); }, "start/stop/count"},
       {"a missing x", [](json &header) { header.erase("x"); }},
       {"a missing channels", [](json &header) { header.erase("channels"); }},
       {"a missing provenance", [](json &header) { header.erase("provenance"); }},
@@ -725,13 +591,14 @@ TEST(Codec, AHeaderWithABrokenFieldIsRejected) {
       {"an overload that is not a boolean", [](json &header) { header["overload"] = 1; }},
       {"a sweep count that is not a number", [](json &header) { header["device_sweep_count"] = "1"; }},
   };
-  for(auto const &[what, mutate] : cases) {
+  for(auto const &[what, mutate, says] : cases) {
     SCOPED_TRACE(what);
     auto header = base;
     mutate(header);
     auto const decoded = decode_frame(header_message(header));
     ASSERT_FALSE(decoded.has_value()) << what;
     EXPECT_EQ(decoded.error().code, Code::invalid_argument) << what;
+    EXPECT_NE(decoded.error().message.find(says), std::string::npos) << decoded.error().message;
   }
 }
 
@@ -746,6 +613,31 @@ TEST(Codec, AFrameWithoutCompleteReadsAsWhole) {
   auto const decoded = decode_frame(header_message(header));
   ASSERT_TRUE(decoded.has_value()) << (decoded ? "" : decoded.error().message);
   EXPECT_TRUE(decoded->second.complete);
+}
+
+TEST(Codec, AnAxisAndARangeAreFinite) {
+  json const header{{"device", "d"},
+                    {"stream", "s"},
+                    {"x", {{"start", "nan"}, {"stop", 1}, {"count", 0}, {"unit", "Hz"}}},
+                    {"y", nullptr},
+                    {"channels", json::array()},
+                    {"provenance", json::object()},
+                    {"info", json::object()},
+                    {"device_sweep_count", nullptr},
+                    {"time_start", "2026-12-10T10:42:54Z"},
+                    {"time", "2026-12-10T10:42:55Z"}};
+  json good = header;
+  good["x"]["start"] = 0;
+  ASSERT_TRUE(decode_frame(header_message(good)).has_value()) << decode_frame(header_message(good)).error().message;
+  EXPECT_FALSE(decode_frame(header_message(header)).has_value());
+  json points = header;
+  points["x"] = {{"points", json::array({"inf"})}, {"unit", "Hz"}};
+  EXPECT_FALSE(decode_frame(header_message(points)).has_value());
+
+  for(char const *parameter : {R"({"id":"p","ranges":[{"min":0,"max":"inf"}]})", R"({"id":"p","allowed":["-inf"]})"}) {
+    json const schema{{"parameters", json::array({json::parse(parameter)})}};
+    EXPECT_FALSE(schema_from_json(schema).has_value()) << parameter;
+  }
 }
 
 TEST(Codec, ABadBase64IsRejected) {
@@ -903,25 +795,26 @@ TEST(Codec, AHeaderThatEndsTheMessageAndAnEmptyAxisAreRead) {
   EXPECT_TRUE(std::get<std::vector<float>>(empty->second.channels.at(0).data).empty());
 }
 
-TEST(Codec, ATextNestedDeeperThanAnyMessageIsDetectedBeforeItIsParsed) {
+TEST(Codec, ATextNestedDeeperThanAnyMessageIsNotParsed) {
   auto const nested = [](std::size_t depth, std::string const &inside) { return std::string(depth, '[') + inside + std::string(depth, ']'); };
-  EXPECT_FALSE(nested_too_deep(nested(32, "")));
-  EXPECT_TRUE(nested_too_deep(nested(33, "")));
-  EXPECT_TRUE(nested_too_deep(std::string(100000, '{')));
+  auto const refused = [](std::string const &text) { return parsed_json(text).is_discarded(); };
+  EXPECT_FALSE(refused(nested(32, "")));
+  EXPECT_TRUE(refused(nested(33, "")));
+  EXPECT_TRUE(refused(nested(100000, "")));
   std::string objects;
   for(int i = 0; i < 33; ++i) {
     objects += R"({"a":1,"b":)";
   }
-  EXPECT_TRUE(nested_too_deep(objects));
+  EXPECT_TRUE(refused(objects + "0" + std::string(33, '}')));
   // Depth counts, not the number of brackets: siblings close before the next one opens.
   std::string siblings = "[";
   for(int i = 0; i < 100; ++i) {
     siblings += R"({"a":[1]},)";
   }
-  EXPECT_FALSE(nested_too_deep(siblings + "0]"));
+  EXPECT_FALSE(refused(siblings + "0]"));
   // Brackets inside a string nest nothing, also after an escaped quote; a string that ends in a backslash does end.
   std::string const brackets(40, '[');
-  EXPECT_FALSE(nested_too_deep('"' + brackets + '"'));
-  EXPECT_FALSE(nested_too_deep(R"("a\")" + brackets + '"'));
-  EXPECT_TRUE(nested_too_deep(R"(["a\\",)" + brackets));
+  EXPECT_FALSE(refused('"' + brackets + '"'));
+  EXPECT_FALSE(refused(R"("a\")" + brackets + '"'));
+  EXPECT_TRUE(refused(R"(["a\\",)" + nested(32, "") + "]"));
 }

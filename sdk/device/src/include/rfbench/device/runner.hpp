@@ -31,6 +31,7 @@ struct WatchdogTiming {
 
 // What the runner reports to its owner. Called on the runner thread, except unresponsive (the watchdog thread); must not
 // block. Log messages go through Host::log, which the server implements.
+// No call of it may throw: it would end the server through the runner's thread.
 class RunnerEvents {
 public:
   virtual ~RunnerEvents() = default;
@@ -87,7 +88,7 @@ public:
   virtual void progress(OperationId operation, double fraction, std::string note) = 0;
 
   /**
-   * The last event: the runner's device is closed and no more events or done callbacks follow.
+   * The last event: the runner's device is closed. After an error the commands still queued wait for close(), which answers them as cancelled.
    *
    * @param reason why it closed; nullopt: closed on request
    */
@@ -124,7 +125,7 @@ public:
    * Queues a read; done receives the values, on the runner thread.
    *
    * @param ids the values to read; empty: every readable parameter
-   * @param done called with the result; must not block
+   * @param done called with the result; must not block or throw
    */
   void read(std::vector<Id> ids, std::move_only_function<void(Result<Values>)> done);
 
@@ -132,7 +133,7 @@ public:
    * Queues a write; on success the runner emits values (and schema first when the write changed it) before done.
    *
    * @param changes the values to set, in request order
-   * @param done called with the report; must not block
+   * @param done called with the report; must not block or throw
    */
   void write(Values changes, std::move_only_function<void(Result<WriteReport>)> done);
 
@@ -141,7 +142,7 @@ public:
    *
    * @param action the id of the action
    * @param arguments its argument values
-   * @param done called with the results; must not block
+   * @param done called with the results; must not block or throw
    *
    * @return the id for cancel() and the progress events
    */
@@ -162,7 +163,7 @@ public:
 
   /**
    * Asks the running call to return, cancels queued commands and ends the thread. May be called again after it returned,
-   * not concurrently and not on the runner thread. No command may be queued after it returned.
+   * not concurrently and not on the runner thread. No command may be queued once it was called, except from a done callback.
    */
   void close();
 

@@ -312,8 +312,8 @@ Schema SimDevice::schema_for(Mode mode) const {
   self_test.cancellable = true;
   self_test.results.push_back(grouped("result", "Result", Type::text, "", ""));
   schema.actions.push_back(self_test);
-  mark_advanced(schema.parameters, std::array{Advanced{.id = "iq.overflow_every"}, Advanced{.id = "tone.harmonics"}, Advanced{.id = "spur.frequency"},
-                                              Advanced{.id = "spur.level"}, Advanced{.id = "tone.pulse.duty"}, Advanced{.id = "tone.pulse.period"}});
+  mark_advanced(schema.parameters, std::to_array<std::string_view>({"iq.overflow_every", "tone.harmonics", "spur.frequency", "spur.level",
+                                                                    "tone.pulse.duty", "tone.pulse.period"}));
   set_defaults(schema.parameters, {{"sweep.start", Value{start_frequency_hz}},
                                    {"sweep.stop", Value{stop_frequency_hz}},
                                    {"sweep.points", Value{start_points}},

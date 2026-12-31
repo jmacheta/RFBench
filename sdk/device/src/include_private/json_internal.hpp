@@ -1,6 +1,7 @@
 #ifndef RFBENCH_DEVICE_JSON_INTERNAL_HPP
 #define RFBENCH_DEVICE_JSON_INTERNAL_HPP
 
+#include <cmath>
 #include <initializer_list>
 #include <limits>
 #include <nlohmann/json.hpp>
@@ -91,11 +92,34 @@ inline Result<double> double_from_json(nlohmann::json const &json, std::string_v
   return std::unexpected(invalid(std::string(what) + R"( expects a number or "nan", "inf" or "-inf", found )" + std::string(json.type_name())));
 }
 
+// An axis and a range: a JSON number cannot hold NaN or an infinity, so they are written as null.
+inline Result<double> finite_from_json(nlohmann::json const &json, std::string_view what) {
+  auto value = double_from_json(json, what);
+  if(value.has_value() && !std::isfinite(*value)) {
+    return std::unexpected(invalid(std::string(what) + " is finite"));
+  }
+  return value;
+}
+
 inline Result<std::string> string_element(nlohmann::json const &item, std::string_view what) {
   if(!item.is_string()) {
     return std::unexpected(invalid(std::string(what) + " is a JSON string, found " + std::string(item.type_name())));
   }
   return item.get<std::string>();
+}
+
+// Each element of a JSON array, or the first error.
+template <class T, class Decode> Result<std::vector<T>> array_elements(nlohmann::json const &json, Decode decode) {
+  std::vector<T> elements;
+  elements.reserve(json.size());
+  for(auto const &element : json) {
+    auto value = decode(element);
+    if(!value.has_value()) {
+      return std::unexpected(value.error());
+    }
+    elements.push_back(std::move(*value));
+  }
+  return elements;
 }
 
 // Reads the fields of one JSON object and keeps the first error. A missing field leaves what `into` holds.
@@ -154,7 +178,7 @@ public:
 
   void read(std::string_view name, double &into) {
     if(auto const *const found = optional(name); found != nullptr) {
-      take(double_from_json(*found, "the field \"" + std::string(name) + "\""), into);
+      take(finite_from_json(*found, "the field \"" + std::string(name) + "\""), into);
     }
   }
 
@@ -200,15 +224,7 @@ public:
       wrong_type(name, "array", *found);
       return;
     }
-    into.reserve(found->size());
-    for(auto const &item : *found) {
-      auto decoded = decode(item);
-      if(!decoded.has_value()) {
-        keep(decoded.error());
-        return;
-      }
-      into.push_back(std::move(*decoded));
-    }
+    take(array_elements<T>(*found, decode), into);
   }
 
   // the value, or the first error

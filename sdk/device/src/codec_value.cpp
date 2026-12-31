@@ -215,19 +215,6 @@ Result<Table> table_from_json(nlohmann::json const &json) {
   return table;
 }
 
-template <class T, class Decode> Result<std::vector<T>> array_elements(nlohmann::json const &json, Decode decode) {
-  std::vector<T> elements;
-  elements.reserve(json.size());
-  for(auto const &element : json) {
-    auto value = decode(element);
-    if(!value.has_value()) {
-      return std::unexpected(value.error());
-    }
-    elements.push_back(std::move(*value));
-  }
-  return elements;
-}
-
 // Empty: a vector<double>; all integers: a vector<int64>; else a vector<double>.
 Result<Value> untyped_array_from_json(nlohmann::json const &json) {
   if(json.empty()) {
@@ -253,6 +240,28 @@ Result<Value> untyped_array_from_json(nlohmann::json const &json) {
     doubles.push_back(element.get<double>());
   }
   return Value{std::move(doubles)};
+}
+
+bool nested_too_deep(std::string_view text) {
+  constexpr int max_nesting = 32;
+  int depth = 0;
+  bool in_string = false;
+  bool escaped = false;
+  for(char const character : text) {
+    if(in_string) {
+      in_string = escaped || character != '"';
+      escaped = !escaped && character == '\\';
+    } else if(character == '"') {
+      in_string = true;
+    } else if(character == '[' || character == '{') {
+      if(++depth > max_nesting) {
+        return true;
+      }
+    } else if(character == ']' || character == '}') {
+      --depth;
+    }
+  }
+  return false;
 }
 
 } // namespace
@@ -487,26 +496,8 @@ Result<Values> values_from_json(nlohmann::json const &json, std::span<Parameter 
   return values;
 }
 
-bool nested_too_deep(std::string_view text) {
-  constexpr int max_nesting = 32;
-  int depth = 0;
-  bool in_string = false;
-  bool escaped = false;
-  for(char const character : text) {
-    if(in_string) {
-      in_string = escaped || character != '"';
-      escaped = !escaped && character == '\\';
-    } else if(character == '"') {
-      in_string = true;
-    } else if(character == '[' || character == '{') {
-      if(++depth > max_nesting) {
-        return true;
-      }
-    } else if(character == ']' || character == '}') {
-      --depth;
-    }
-  }
-  return false;
+nlohmann::json parsed_json(std::string_view text) {
+  return nested_too_deep(text) ? nlohmann::json(nlohmann::json::value_t::discarded) : nlohmann::json::parse(text, nullptr, false);
 }
 
 } // namespace rfbench::device

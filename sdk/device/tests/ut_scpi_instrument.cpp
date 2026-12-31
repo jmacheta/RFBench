@@ -81,4 +81,47 @@ TEST(ScpiInstrument, AnOpenAddressIsListedWithoutAsking) {
   EXPECT_EQ(found.front().label, "An instrument");
 }
 
+TEST(ScpiInstrument, TheHostIsToldWhatChangedAndWhetherItShapesTheData) {
+  Schema schema;
+  schema.parameters = {param("rbw", "RBW", Type::real, "Hz", "", true), param("name", "Name", Type::text)};
+  Told told;
+  auto const first = told.take({{"rbw", Value{1.0}}, {"name", Value{std::string{"a"}}}}, schema);
+  EXPECT_EQ(first.values.size(), 2U);
+  EXPECT_TRUE(first.shapes_data);
+  EXPECT_TRUE(first.schema);
+  auto const name = told.take({{"rbw", Value{1.0}}, {"name", Value{std::string{"b"}}}}, schema);
+  ASSERT_EQ(name.values.size(), 1U);
+  EXPECT_EQ(name.values[0].first, "name");
+  EXPECT_FALSE(name.shapes_data);
+  EXPECT_FALSE(name.schema);
+  EXPECT_TRUE(told.take({{"rbw", Value{2.0}}, {"name", Value{std::string{"b"}}}}, schema).shapes_data);
+}
+
+TEST(ScpiInstrument, ATakenNumberMayDifferPastSevenDigits) {
+  EXPECT_TRUE(took(Value{1234567.0}, Value{1234567.4}));
+  EXPECT_FALSE(took(Value{1234567.0}, Value{1234580.0}));
+  EXPECT_TRUE(took(Value{0.0}, Value{std::int64_t{0}}));
+  EXPECT_FALSE(took(Value{0.0}, Value{1e-9}));
+}
+
+TEST(ScpiInstrument, ASettingIsInForceWhenItsWholeChainIs) {
+  std::array<Setting, 3> table{
+      {{.id = "a"}, {.id = "b", .when = When{.id = "a", .value = "true"}}, {.id = "c", .when = When{.id = "b", .value = "peak"}}}};
+  Held held{{"a", Value{true}}, {"b", Value{std::string{"peak"}}}};
+  EXPECT_TRUE(in_force(held, table, table[2]));
+  held["a"] = Value{false};
+  EXPECT_FALSE(in_force(held, table, table[2]));
+  EXPECT_FALSE(in_force(Held{}, table, table[1])) << "a value that is not held";
+  EXPECT_FALSE(in_force(held, table, Setting{.id = "d", .when = When{.id = "b", .value = "peak"}}));
+  EXPECT_FALSE(in_force(held, table, Setting{.id = "e", .when = When{.id = "unknown", .value = "true"}}));
+}
+
+TEST(ScpiInstrument, AnOutputGoesOffFirstAndOnLast) {
+  std::vector<Parameter> const parameters{param("level", "Level", Type::real)};
+  Values const outputs_on{{"generator.output", Value{true}}, {"level", Value{1.0}}, {"mode", Value{std::string{"x"}}}};
+  EXPECT_EQ(write_order(parameters, outputs_on), (std::vector<std::size_t>{2, 1, 0}));
+  Values const outputs_off{{"level", Value{1.0}}, {"generator.output", Value{false}}};
+  EXPECT_EQ(write_order(parameters, outputs_off), (std::vector<std::size_t>{1, 0}));
+}
+
 } // namespace

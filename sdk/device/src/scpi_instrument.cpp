@@ -288,31 +288,26 @@ bool in_force(Held const &held, std::span<Setting const> table, Setting const &s
 
 int when_depth(std::span<Setting const> table, std::string_view id) {
   int depth = 0;
-  auto setting = std::ranges::find(table, id, &Setting::id);
-  while(setting != table.end() && setting->when.has_value()) {
-    ++depth;
-    setting = std::ranges::find(table, setting->when->id, &Setting::id);
+  for(auto setting = std::ranges::find(table, id, &Setting::id); setting != table.end(); ++depth) {
+    auto const &when = setting->when;
+    if(!when.has_value()) {
+      break;
+    }
+    setting = std::ranges::find(table, when->id, &Setting::id);
   }
   return depth;
 }
 
-Told::News Told::take(Values now, Schema schema_now, std::uint64_t &sequence) {
+Told::News Told::take(Values now, Schema schema_now) {
   News news;
-  bool shapes = false;
-  for(auto const &[id, value] : now) {
-    Value const *const old_value = find_value(values, id);
-    if(old_value == nullptr || !same_value(value, *old_value)) {
-      Parameter const *const parameter = find_parameter(schema_now.parameters, id);
-      shapes = shapes || (parameter != nullptr && parameter->shapes_data);
-      news.values.emplace_back(id, value);
-    }
-  }
+  news.values = changed_since(values, now);
+  news.shapes_data = std::ranges::any_of(news.values, [&schema_now](auto const &entry) {
+    Parameter const *const parameter = find_parameter(schema_now.parameters, entry.first);
+    return parameter != nullptr && parameter->shapes_data;
+  });
   news.schema = schema_now != schema;
   values = std::move(now);
   schema = std::move(schema_now);
-  if(shapes) {
-    ++sequence;
-  }
   return news;
 }
 

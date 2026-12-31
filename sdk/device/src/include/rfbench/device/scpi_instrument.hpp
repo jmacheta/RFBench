@@ -135,6 +135,7 @@ public:
   /** What it does not know yet. */
   struct News {
     Values values;
+    bool shapes_data = false; // one of them shapes the data
     bool schema = false;
   };
 
@@ -143,11 +144,10 @@ public:
    *
    * @param now the values
    * @param schema_now the schema
-   * @param sequence of the settings, raised when a changed value shapes the data
    *
    * @return the changed values, and whether the schema changed
    */
-  [[nodiscard]] News take(Values now, Schema schema_now, std::uint64_t &sequence);
+  [[nodiscard]] News take(Values now, Schema schema_now);
 
 private:
   Values values;

@@ -19,7 +19,13 @@ extern "C" int LLVMFuzzerTestOneInput(std::uint8_t const *data, std::size_t size
       continue;
     }
     std::ignore = mirror.apply(message);
-    std::ignore = rfbench::plugins::remote::decode_report(message, mirror.schema.parameters);
+    rfbench::device::Values changes; // the ids the answer names, so that its values are decoded
+    if(auto const results = message.find("results"); results != message.end() && results->is_array()) {
+      for(auto const &entry : *results) {
+        changes.emplace_back(rfbench::plugins::remote::text_of(entry, "id"), rfbench::device::Value{});
+      }
+    }
+    std::ignore = rfbench::plugins::remote::decode_report(message, changes, mirror.schema.parameters);
     std::ignore = rfbench::plugins::remote::decode_error(message);
   }
   return 0;

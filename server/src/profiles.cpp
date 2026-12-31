@@ -1,8 +1,10 @@
 #include <algorithm>
 #include <fstream>
+#include <iterator>
 #include <string>
 #include <vector>
 
+#include "rfbench/device/json.hpp"
 #include "server_internal.hpp"
 
 namespace rfbench::server {
@@ -21,7 +23,7 @@ nlohmann::json load_profiles(std::filesystem::path const &dir) {
   std::vector<nlohmann::json> tests;
   for(auto const &file : files) {
     std::ifstream input{file};
-    auto const read = nlohmann::json::parse(input, nullptr, false);
+    auto const read = device::parsed_json(std::string{std::istreambuf_iterator<char>{input}, {}});
     auto const text = [](nlohmann::json const &test, char const *key) { return test.contains(key) && test.at(key).is_string(); };
     if(!read.is_array() || !std::ranges::all_of(read, [&](auto const &test) { return text(test, "standard") && text(test, "version"); })) {
       logging::server_log(device::Level::warning, "not a list of profiles: " + file.filename().string());

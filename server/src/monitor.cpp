@@ -17,6 +17,7 @@
 
 #include "measure_requests_internal.hpp"
 #include "monitor_internal.hpp"
+#include "rfbench/device/json.hpp"
 #include "rfbench/device/sigmf.hpp"
 #include "rfbench/measure/measurements.hpp"
 #include "sweep_calls_internal.hpp"
@@ -51,7 +52,7 @@ nlohmann::json listed_log(std::string const &name) {
   std::ifstream file{monitor_file(name), std::ios::binary};
   std::string line;
   std::getline(file, line);
-  auto const header = nlohmann::json::parse(line, nullptr, false);
+  auto const header = device::parsed_json(line);
   for(auto const *const key : {"device", "stream", "started"}) {
     if(header.is_object() && header.contains(key)) {
       out[key] = header[key];
