@@ -146,3 +146,37 @@ test("a table cell says why it takes nothing", async ({ page }) => {
   await cell.focus();
   await expect(own.getByRole("alert")).toHaveCount(0);
 });
+
+/** Every `measure.set` is made one the server refuses while `on` says so. */
+async function refusing(page: Page, on: () => boolean): Promise<void> {
+  await page.routeWebSocket(/\/ws$/, (socket) => {
+    const upstream = socket.connectToServer();
+    socket.onMessage((message) => upstream.send(on() && typeof message === "string" && message.includes('"measure.set"') ? message.replace(/"excursion":[0-9.]+/, '"excursion":-3') : message));
+  });
+}
+
+test("a refused setting is said once, under its section", async ({ page }) => {
+  let refuse = false;
+  await refusing(page, () => refuse);
+  await open(page, "sim:analyzer");
+  await openGroup(page, "Traces", card(page, "sim:analyzer"));
+  await openGroup(page, "Markers", card(page, "sim:analyzer"));
+  refuse = true;
+  await page.getByRole("button", { name: "Add marker" }).click();
+  await expect(page.getByRole("alert")).toHaveCount(1);
+  await expect(card(page, "sim:analyzer").locator(".section-head:has(button[aria-label='Markers']) + .refusal")).toBeVisible();
+  // Closed again, the refusal stays under the card's sections.
+  await card(page, "sim:analyzer").getByRole("button", { name: "Markers", exact: true }).click();
+  await expect(page.getByRole("alert")).toHaveCount(1);
+});
+
+test("a refused standard is said in the Standards section", async ({ page }) => {
+  let refuse = false;
+  await refusing(page, () => refuse);
+  await open(page, "sim:analyzer");
+  await openGroup(page, "Standards", card(page, "sim:analyzer"));
+  refuse = true;
+  await page.getByLabel("Standard", { exact: true }).selectOption({ index: (await page.getByLabel("Standard", { exact: true }).locator("option").count()) - 1 });
+  await expect(card(page, "sim:analyzer").locator(".section-head:has(button[aria-label='Standards']) + .refusal")).toBeVisible();
+  await expect(page.getByRole("alert")).toHaveCount(1);
+});

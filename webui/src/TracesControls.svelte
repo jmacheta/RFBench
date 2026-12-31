@@ -360,9 +360,6 @@
     </div>
     <TimeDomainControls {session} {stream} {channels} {timeTile} />
   {/if}
-  {#if measure.error !== null}
-    <p role="alert">{measure.error}</p>
-  {/if}
   {#if writeError !== ""}
     <p role="alert">{writeError}</p>
   {/if}

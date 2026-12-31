@@ -35,7 +35,4 @@
       <option value="peak">Peak</option>
     </select>
   </div>
-  {#if (measure.error ?? "") !== ""}
-    <p role="alert">{measure.error}</p>
-  {/if}
 </div>

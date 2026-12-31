@@ -94,6 +94,8 @@
       record: session.jobs.record === true || session.recording?.active === true,
     }),
   );
+  // A refusal of a measure setting is said once: under its section, else under the sections.
+  const errorShown = $derived(row.some((chip) => chip.id === measure.errorAt) && session.openKeys.includes(measure.errorAt));
   const hasMode = $derived(session.schema !== null && chips(session.schema).some((chip) => chip.id === "mode"));
   function summaryOf(chip: Chip): string[] {
     const shown = session.shown;
@@ -307,6 +309,9 @@
           </label>
         {/if}
         {@render section(chip, open)}
+        {#if measure.error !== null && errorShown && measure.errorAt === chip.id}
+          <p class="refusal" role="alert">{measure.error}</p>
+        {/if}
         {#if open}
           <div class="section-body">
             {#if chip.id === "amplitude" && hasLevel}
@@ -346,6 +351,9 @@
           </button>
         </h3>
       {/if}
+      {#if measure.error !== null && !errorShown}
+        <p class="refusal" role="alert">{measure.error}</p>
+      {/if}
     </div>
   {#if session.log.length > 0}
     <details class="device-log">
@@ -361,6 +369,11 @@
 </section>
 
 <style>
+  .refusal {
+    margin: 0;
+    font-size: var(--t-s);
+    color: var(--danger);
+  }
   .card {
     display: flex;
     flex-direction: column;
