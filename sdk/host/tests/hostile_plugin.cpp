@@ -1,8 +1,8 @@
 // The test-only module of the process host: a device that hangs, aborts or lingers where its address says so.
 // hostile:x?hang=open|write|acquire|close, ?abort=acquire|schema (the one after a write), ?linger=<file> (the session of a closed device ends 4 s
-// later, then the file is written), ?fail=open (after that session began), ?wait=cancel|pause, ?mark=1 (the open writes "opened" into the data
-// directory), ?big=run (the result is beyond the message limit), ?throw=json (run lets a json exception out); the configured address hostile:discover
-// hangs the discovery.
+// later, then the file is written), ?fail=open (after that session began), ?wait=pause, ?mark=1 (the open writes "opened" into the data
+// directory), ?big=run|frame (the result, or the first frame, is beyond the message limit), ?throw=json (run lets a json exception out); the
+// configured address hostile:discover hangs the discovery.
 
 #include <atomic>
 #include <chrono>
@@ -10,6 +10,7 @@
 #include <cstdlib>
 #include <fstream>
 #include <thread>
+#include <utility>
 
 #include <nlohmann/json.hpp>
 
@@ -106,9 +107,6 @@ public:
       return Values{{"steps", std::string(std::size_t{65} << 20U, 'x')}};
     }
     progress.report(0.5, "half");
-    while(option("wait") == "cancel" && progress.stop_requested() == StopReason::none) {
-      std::this_thread::sleep_for(std::chrono::milliseconds{5});
-    }
     if(progress.stop_requested() == StopReason::cancel) {
       return std::unexpected(Error{.code = Code::cancelled, .message = "cancelled", .id = action});
     }
@@ -127,13 +125,15 @@ public:
       return {};
     }
     sink.changed({{"level", ++level}}, ++sequence);
+    bool too_big = option("big") == "frame";
     while(sink.stop_requested() == StopReason::none) {
       Frame frame;
       frame.stream = "trace";
       frame.settings_sequence = sequence;
       frame.time_start = frame.time = std::chrono::system_clock::now();
-      frame.x = {.points = Grid{.start = 0, .stop = 1, .count = 2}, .unit = "Hz"};
-      frame.channels = {{.id = "a", .unit = "dBm", .data = std::vector<float>{1.0F, 2.0F}}};
+      std::size_t const points = std::exchange(too_big, false) ? std::size_t{17} << 20U : 2; // 4 bytes each
+      frame.x = {.points = Grid{.start = 0, .stop = 1, .count = points}, .unit = "Hz"};
+      frame.channels = {{.id = "a", .unit = "dBm", .data = std::vector<float>(points, 1.0F)}};
       sink.frame(std::move(frame));
       std::this_thread::sleep_for(std::chrono::milliseconds{5});
     }

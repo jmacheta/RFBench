@@ -12,6 +12,7 @@
 #include <string_view>
 #include <thread>
 #include <tuple>
+#include <vector>
 
 #include <gtest/gtest.h>
 #ifndef _WIN32
@@ -542,7 +543,7 @@ TEST(TcpSocket, ConnectsWritesReadsAndIsRecordedLikeAnyStream) {
   EXPECT_EQ((*replayed)->read_until("\n", 1s).value(), "*IDN?\n");
 }
 
-TEST(TcpSocket, ReportsAPortThatNobodyListensOnAndAPeerThatCloses) {
+TEST(TcpSocket, ReportsAPortThatNobodyListensOnAndAHostThatIsNotThere) {
   std::uint16_t port = 0;
   {
     UpperServer const server;
@@ -555,6 +556,79 @@ TEST(TcpSocket, ReportsAPortThatNobodyListensOnAndAPeerThatCloses) {
   }
   EXPECT_FALSE(rfbench::transport::TcpSocket::connect("127.0.0.1", port, 1s).has_value());
   EXPECT_FALSE(rfbench::transport::TcpSocket::connect("no.such.host.invalid", port, 1s).has_value());
+}
+
+#ifndef _WIN32
+// A listener that accepts only what the test asks it to.
+struct SilentServer {
+  SilentServer() : listener(::socket(AF_INET, SOCK_STREAM, 0)) {
+    sockaddr_in address{};
+    address.sin_family = AF_INET;
+    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    socklen_t size = sizeof(address);
+    // NOLINTBEGIN(cppcoreguidelines-pro-type-reinterpret-cast): the socket interface takes struct sockaddr *, and sockaddr_in is its IPv4 form
+    EXPECT_EQ(::bind(listener, reinterpret_cast<sockaddr *>(&address), sizeof(address)), 0);
+    EXPECT_EQ(::getsockname(listener, reinterpret_cast<sockaddr *>(&address), &size), 0);
+    // NOLINTEND(cppcoreguidelines-pro-type-reinterpret-cast)
+    EXPECT_EQ(::listen(listener, 0), 0);
+    port = ntohs(address.sin_port);
+  }
+  SilentServer(SilentServer const &) = delete;
+  SilentServer &operator=(SilentServer const &) = delete;
+  SilentServer(SilentServer &&) = delete;
+  SilentServer &operator=(SilentServer &&) = delete;
+  ~SilentServer() { rfbench::test_support::close_socket(listener); }
+
+  [[nodiscard]] rfbench::transport::Result<rfbench::transport::TcpSocket> connect(std::chrono::milliseconds timeout) const {
+    return rfbench::transport::TcpSocket::connect("127.0.0.1", port, timeout);
+  }
+
+  rfbench::test_support::socket_t listener;
+  std::uint16_t port = 0;
+};
+
+TEST(TcpSocket, AConnectThatIsNotAnsweredTimesOut) {
+  SilentServer const server;
+  std::vector<rfbench::transport::TcpSocket> queued; // Linux drops the SYN once the accept queue is full
+  for(int attempt = 0; attempt < 8; ++attempt) {
+    auto socket = server.connect(200ms);
+    if(!socket.has_value()) {
+      EXPECT_EQ(socket.error().status, Status::timeout) << socket.error().message;
+      return;
+    }
+    queued.push_back(*std::move(socket));
+  }
+  ADD_FAILURE() << "every connect was answered";
+}
+
+TEST(TcpSocket, AWriteToAPeerThatDoesNotReadTimesOut) {
+  SilentServer const server;
+  auto socket = server.connect(1s);
+  ASSERT_TRUE(socket.has_value()) << socket.error().message;
+  auto const written = socket->write(std::string(std::size_t{64} << 20U, 'x'));
+  ASSERT_FALSE(written.has_value());
+  EXPECT_EQ(written.error().status, Status::timeout) << written.error().message;
+}
+
+TEST(TcpSocket, APeerThatClosesInTheMiddleOfAReadDisconnects) {
+  SilentServer const server;
+  auto socket = server.connect(1s);
+  ASSERT_TRUE(socket.has_value()) << socket.error().message;
+  auto const connection = ::accept(server.listener, nullptr, nullptr);
+  EXPECT_EQ(rfbench::test_support::send_text(connection, "half"), 4);
+  rfbench::test_support::close_socket(connection);
+  auto const reply = socket->read_until("\n", 1s);
+  ASSERT_FALSE(reply.has_value());
+  EXPECT_EQ(reply.error().status, Status::disconnected) << reply.error().message;
+}
+#endif
+
+TEST(Scpi, AnAbortEndsAQueryAtOnce) {
+  bool const aborted = true;
+  auto scpi = scpi_replay("scpi_abort.jsonl", R"({"dir":"tx","data":"*IDN?\n"}
+)",
+                          aborted);
+  EXPECT_EQ(scpi->query("*IDN?").error().status, Status::aborted);
 }
 
 TEST(UdpSocket, ReceivesWhatItSendsToItselfCutAt512Bytes) {

@@ -359,7 +359,11 @@ TEST(Host, ACrashedHostClosesItsDeviceAndTheDeviceOpensAgain) {
   auto const closed = server.event("device.closed", crashing);
   ASSERT_TRUE(closed.has_value());
   EXPECT_EQ((*closed)["params"]["reason"]["code"], "disconnected") << *closed;
-  EXPECT_NE((*closed)["params"]["reason"]["message"].get<std::string>().find("hostile plugin host"), std::string::npos) << *closed;
+  auto const message = (*closed)["params"]["reason"]["message"].get<std::string>();
+  EXPECT_NE(message.find("hostile plugin host"), std::string::npos) << *closed;
+#ifndef _WIN32
+  EXPECT_NE(message.find("signal 6"), std::string::npos) << *closed;
+#endif
   EXPECT_TRUE(server.streams(other, "s_parameters")) << "the other device goes on";
   auto const again = server.open("hostile:x?abort=acquire");
   EXPECT_FALSE(again.empty());
@@ -408,6 +412,18 @@ TEST(Host, AHostThatEndsBetweenAWriteAndItsSchemaIsDisconnected) {
   auto const report = (*device)->write({{"level", 5.0}}, listener);
   ASSERT_FALSE(report.has_value());
   EXPECT_EQ(report.error().code, device::Code::disconnected) << report.error().message;
+}
+
+TEST(Host, AFrameBeyondTheMessageLimitIsLeftOutAndSaid) {
+  Listener listener;
+  auto driver = hostile();
+  auto device = driver.open("hostile:x?big=frame", listener, listener);
+  ASSERT_TRUE(device.has_value()) << device.error().message;
+  std::ignore = (*device)->schema();
+  auto const acquired = (*device)->acquire(listener);
+  ASSERT_TRUE(acquired.has_value()) << acquired.error().message;
+  EXPECT_FALSE(listener.frames.empty()) << "the frames after it arrive";
+  EXPECT_TRUE(std::ranges::any_of(listener.logs, [](std::string const &line) { return line.contains("beyond the message limit"); }));
 }
 
 TEST(Host, TwoHostsRunAtOnceAndDiscoveryListsAsInProcess) {
@@ -491,7 +507,7 @@ TEST(Host, AHungCloseEndsItsHost) {
   auto const device = server.open("hostile:x?hang=close");
   server.watch(device);
   EXPECT_TRUE(server.call("device.close", {{"device", device}}).contains("result"));
-  EXPECT_TRUE(server.event("device.closed", device, 8s).has_value()); // a hung close gets no wait for a session
+  EXPECT_TRUE(server.event("device.closed", device, test_support::latency(8s)).has_value()); // a hung close gets no wait for a session
   expect_bounded_shutdown(server);
 }
 
