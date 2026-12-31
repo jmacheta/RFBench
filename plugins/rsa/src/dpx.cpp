@@ -319,7 +319,7 @@ int RsaDevice::configure_dpx(DpxSettings settings, char const *&function) {
 }
 
 Result<void> RsaDevice::start_dpx() {
-  if(engine.dpx && engine.running) {
+  if(engine.is_dpx() && engine.is_running()) {
     return {};
   }
   if(auto const stopped = stop_run(); !stopped.has_value()) { // enabled, but the run failed
@@ -329,10 +329,9 @@ Result<void> RsaDevice::start_dpx() {
   if(int const status = configure_dpx(dpx, function); status != v::noError) {
     return std::unexpected{status_error(api, function, status)};
   }
-  if(auto const checked = check("DPX_SetEnable", api.DPX_SetEnable(true)); !checked.has_value()) {
-    return std::unexpected{checked.error()};
+  if(auto const enabled = engine.start_dpx(api); !enabled.has_value()) {
+    return enabled;
   }
-  engine.dpx = true;
   dpx_image_time.reset();
   dpx_frame_time = {};
   return engine.run(api);

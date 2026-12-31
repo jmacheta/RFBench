@@ -37,6 +37,32 @@ Result<void> Engine::run(Api const &api) {
   return done;
 }
 
+Result<void> Engine::start_stream(Api const &api) {
+  if(auto done = checked(api, "SPECTRUM_SetEnable", set_spectrum(api, false)); !done.has_value()) {
+    return done;
+  }
+  if(auto done = run(api); !done.has_value() || streaming) {
+    return done;
+  }
+  if(auto done = checked(api, "IQSTREAM_SetOutputConfiguration", api.IQSTREAM_SetOutputConfiguration(v::IQSOD_CLIENT, v::IQSODT_SINGLE));
+     !done.has_value()) {
+    return done;
+  }
+  api.IQSTREAM_ClearAcqStatus();
+  auto done = checked(api, "IQSTREAM_Start", api.IQSTREAM_Start());
+  streaming = done.has_value();
+  return done;
+}
+
+Result<void> Engine::start_dpx(Api const &api) {
+  if(auto done = checked(api, "SPECTRUM_SetEnable", set_spectrum(api, false)); !done.has_value()) {
+    return done;
+  }
+  auto done = checked(api, "DPX_SetEnable", api.DPX_SetEnable(true));
+  dpx = done.has_value();
+  return done;
+}
+
 Result<void> Engine::stop_stream(Api const &api) {
   if(!streaming) {
     return {};
@@ -46,7 +72,7 @@ Result<void> Engine::stop_stream(Api const &api) {
   return done;
 }
 
-Result<void> Engine::stop(Api const &api, bool armed) {
+Result<void> Engine::stop(Api const &api) {
   if(dpx) {
     if(auto const done = checked(api, "DPX_SetEnable", api.DPX_SetEnable(false)); !done.has_value()) {
       return done;
@@ -56,7 +82,7 @@ Result<void> Engine::stop(Api const &api, bool armed) {
   if(auto const done = stop_stream(api); !done.has_value()) {
     return done;
   }
-  if(armed || running) {
+  if(running) {
     if(auto const done = checked(api, "DEVICE_Stop", api.DEVICE_Stop()); !done.has_value()) {
       return done;
     }

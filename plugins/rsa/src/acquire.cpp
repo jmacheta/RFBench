@@ -147,7 +147,7 @@ Result<void> RsaDevice::start_measurement() {
 }
 
 Result<void> RsaDevice::arm_acquisition() {
-  RFBENCH_ASSERT(engine.running);
+  RFBENCH_ASSERT(engine.is_running());
   if(pending.has_value()) {
     return {};
   }
@@ -367,12 +367,7 @@ Result<void> RsaDevice::finish_pending(Progress &progress) {
   }
   if(read_back.trigger_mode == v::triggered) {
     // A triggered acquisition may wait for ever: read and run end it instead, and the next acquire arms a new one.
-    if(auto const checked = check("DEVICE_Stop", api.DEVICE_Stop()); !checked.has_value()) {
-      return std::unexpected{checked.error()};
-    }
-    engine.running = false;
-    pending.reset();
-    return {};
+    return stop_run();
   }
   Pending &acquisition = *pending; // no call between the check and the move-out ends the pending acquisition
   busy_set = false;
@@ -413,7 +408,7 @@ Result<void> RsaDevice::poll_status(Sink &sink) {
 
 // For a vendor call that needs the device idle: the pending acquisition ends with the run.
 Result<void> RsaDevice::stop_run() {
-  if(auto const stopped = engine.stop(api, pending.has_value()); !stopped.has_value()) {
+  if(auto const stopped = engine.stop(api); !stopped.has_value()) {
     return stopped;
   }
   pending.reset();
@@ -421,25 +416,12 @@ Result<void> RsaDevice::stop_run() {
 }
 
 Result<void> RsaDevice::start_stream() {
-  if(auto const checked = check("SPECTRUM_SetEnable", engine.set_spectrum(api, false)); !checked.has_value()) {
-    return std::unexpected{checked.error()};
-  }
-  if(auto const started = engine.run(api); !started.has_value()) {
-    return started;
-  }
-  if(!engine.streaming) {
-    if(auto const checked = check("IQSTREAM_SetOutputConfiguration", api.IQSTREAM_SetOutputConfiguration(v::IQSOD_CLIENT, v::IQSODT_SINGLE));
-       !checked.has_value()) {
-      return std::unexpected{checked.error()};
-    }
-    api.IQSTREAM_ClearAcqStatus();
-    if(auto const checked = check("IQSTREAM_Start", api.IQSTREAM_Start()); !checked.has_value()) {
-      return std::unexpected{checked.error()};
-    }
-    engine.streaming = true;
+  bool const on = engine.is_streaming();
+  auto started = engine.start_stream(api);
+  if(started.has_value() && !on) {
     stream_restarted = true;
   }
-  return {};
+  return started;
 }
 
 /** A pause leaves the stream running, so the next block carries the gap of the samples lost meanwhile. */
@@ -618,7 +600,7 @@ Result<Values> RsaDevice::preset() {
   if(auto const done = check("SPECTRUM_SetDefault", api.SPECTRUM_SetDefault()); !done.has_value()) {
     return std::unexpected{done.error()};
   }
-  engine.spectrum.reset(); // the preset or the default may have switched the spectrum measurement
+  engine.forget_spectrum(); // the preset or the default may have switched it
   zero_span = false;
   held_frame.reset();
   ++settings_sequence;
