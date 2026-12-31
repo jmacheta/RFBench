@@ -102,6 +102,7 @@ private:
   [[nodiscard]] bool in_force(Setting const &setting) const { return device::scpi::in_force(held, tables.at(mode), setting); }
   [[nodiscard]] double grid_height(Setting const &setting) const;
   [[nodiscard]] std::string unit() const;
+  [[nodiscard]] bool unit_is(std::string_view reply) const;
   [[nodiscard]] std::vector<std::size_t> shown_traces() const;
   [[nodiscard]] device::ScanLimits scan_limits() const;
   [[nodiscard]] device::Values values() const;

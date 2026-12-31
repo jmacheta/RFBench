@@ -65,6 +65,18 @@ std::vector<double> between(double start, double stop, std::size_t points) RFBEN
          std::ranges::to<std::vector>();
 }
 
+constexpr std::string_view flag_queries = "STAT:QUES?;:STAT:QUES:POW?";
+
+/** The replies to `flag_queries`, at the head of `registers`. */
+void flag(Frame &frame, std::span<std::string_view const> registers) {
+  auto const bits = [&registers](std::size_t which) {
+    constexpr double all_bits = 0xFFFF;
+    return static_cast<unsigned>(std::clamp(which < registers.size() ? parse_number(registers[which]).value_or(0) : 0.0, 0.0, all_bits));
+  };
+  frame.uncalibrated = (bits(0) & uncalibrated_bit) != 0;
+  frame.overload = (bits(1) & overload_bits) != 0;
+}
+
 } // namespace
 
 Result<void> EsrDevice::acquire(Sink &sink) {
@@ -230,23 +242,50 @@ std::optional<std::pair<double, double>> EsrDevice::held_window() const {
   return std::pair{held_number(held, "sweep.start", 0), held_number(held, "sweep.stop", 0)};
 }
 
-/** Nothing when the window was turned at the panel: the trace is not of the held axis. */
+/** Whether the reply to `CALC:UNIT:POW?` is the held unit; a unit never read is not asked. */
+bool EsrDevice::unit_is(std::string_view reply) const {
+  auto const found = held.find("unit.power");
+  auto const &table = tables.at(mode);
+  auto const setting = std::ranges::find(table, Id{"unit.power"}, &Setting::id);
+  if(found == held.end() || setting == table.end()) {
+    return true;
+  }
+  auto const now = device::scpi::value_of(*setting, reply);
+  return now.has_value() && same_value(*now, found->second);
+}
+
+/** Nothing when the window or the unit was changed at the panel: the trace is not of the held axis and label. */
 Result<std::optional<Frame>> EsrDevice::measured_frame(Pending const &measurement) {
   auto const window = held_window();
-  auto const status = ask(window.has_value() ? "STAT:QUES?;:STAT:QUES:POW?;:FREQ:STAR?;:FREQ:STOP?" : "STAT:QUES?;:STAT:QUES:POW?");
+  bool const unit_known = held.contains("unit.power");
+  std::string query{flag_queries};
+  if(unit_known) {
+    query += ";:CALC:UNIT:POW?";
+  }
+  if(window.has_value()) {
+    query += ";:FREQ:STAR?;:FREQ:STOP?";
+  } else if(ranges_in_use) {
+    query += ";:SCAN:RANG:COUN?";
+  }
+  auto const status = ask(query);
   if(!status.has_value()) {
     return std::unexpected(status.error());
   }
   auto const registers = split(*status, ';');
-  if(window.has_value() && (registers.size() != 4 || parse_number(registers[2]) != window->first || parse_number(registers[3]) != window->second)) {
+  std::size_t next = 2;
+  auto const reply = [&registers, &next] { return next < registers.size() ? registers[next++] : std::string_view{}; };
+  bool same = !unit_known || unit_is(reply());
+  if(window.has_value()) {
+    same = same && parse_number(reply()) == window->first;
+    same = same && parse_number(reply()) == window->second;
+  } else if(ranges_in_use) {
+    same = same && parse_number(reply()) == static_cast<double>(ranges.size());
+  }
+  if(!same) {
     look_due = true;
     armed = armed || measurement.single;
     return std::nullopt;
   }
-  auto const bits = [&registers](std::size_t which) {
-    constexpr double all_bits = 0xFFFF;
-    return static_cast<unsigned>(std::clamp(which < registers.size() ? parse_number(registers[which]).value_or(0) : 0.0, 0.0, all_bits));
-  };
   auto const shown = shown_traces();
   std::vector<std::vector<float>> traces;
   for(auto const trace : shown) {
@@ -261,8 +300,7 @@ Result<std::optional<Frame>> EsrDevice::measured_frame(Pending const &measuremen
   }
   Frame frame = frame_of(receiving() ? "scan" : "spectrum", measurement.wall_start);
   frame.settings_sequence = measurement.sequence;
-  frame.uncalibrated = (bits(0) & uncalibrated_bit) != 0;
-  frame.overload = (bits(1) & overload_bits) != 0;
+  flag(frame, registers);
   std::size_t const points = traces.front().size();
   if(receiving()) {
     auto axis = scan_axis(points);
@@ -336,7 +374,23 @@ Result<void> EsrDevice::read_level_frame(Sink &sink) {
              "esr: no readings of the receiver: " + (readings.has_value() ? std::format("{} levels", readings->size()) : readings.error().message));
     return {};
   }
+  bool const unit_known = held.contains("unit.power");
+  auto const status = ask(std::string{flag_queries} + (unit_known ? ";:CALC:UNIT:POW?" : ""));
+  if(!status.has_value()) {
+    return std::unexpected(status.error());
+  }
+  auto const registers = split(*status, ';');
+  if(unit_known && (registers.size() < 3 || !unit_is(registers[2]))) {
+    look_due = true;
+    return {};
+  }
   Frame frame = frame_of("level", wall);
+  flag(frame, registers);
+  for(auto const &[index, detector] : enumerate(levels)) {
+    if(detector != "off") {
+      frame.provenance.emplace_back(std::format("level[{}].detector", index + 1), detector);
+    }
+  }
   double const now_s = std::chrono::duration<double>(std::chrono::steady_clock::now() - opened).count();
   frame.x = Axis{.points = Grid{.start = now_s, .stop = now_s, .count = 1}, .unit = "s"};
   frame.provenance.emplace_back("receiver.frequency", held_number(held, "receiver.frequency", 0));

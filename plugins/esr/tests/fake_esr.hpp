@@ -62,6 +62,7 @@ public:
   int silent_reads = 0;             // before the next reply comes
   std::string questionable = "256"; // uncalibrated
   std::string power_status = "4";   // IF overload
+  std::function<void(std::string_view command)> on_command = [](std::string_view) {};
   std::function<double(int, std::size_t)> level = [](int trace, std::size_t point) { return (1000.0 * trace) + static_cast<double>(point); };
 
   Instrument() {
@@ -104,6 +105,7 @@ public:
       if(command.starts_with(':')) {
         command.remove_prefix(1);
       }
+      on_command(command);
       if(auto reply = one(std::string{command}); reply.has_value()) {
         replies.push_back(*std::move(reply));
       }

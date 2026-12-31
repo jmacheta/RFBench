@@ -639,6 +639,36 @@ TEST_F(Esr, ARefusedQueryOrCommandDuringAScanDoesNotEndIt) {
   EXPECT_EQ(instrument->count_of("ABOR"), 0U);
 }
 
+TEST_F(Esr, AUnitTurnedAtThePanelDuringAScanGivesNoFrameWithTheOldLabel) {
+  open();
+  instrument->on_command = [this](std::string_view command) {
+    if(command == "INIT2") {
+      instrument->receiver["CALC:UNIT:POW"] = "DBM";
+    }
+  };
+  EXPECT_EQ(measure("scan").channels.at(0).unit, "dBm");
+}
+
+TEST_F(Esr, AUnitTurnedAtThePanelDuringAReadingGivesNoFrameWithTheOldLabel) {
+  open();
+  write("continuous", false);
+  instrument->on_command = [this](std::string_view command) {
+    if(command == "TRAC? SINGLE") {
+      instrument->receiver["CALC:UNIT:POW"] = "DBM";
+    }
+  };
+  EXPECT_EQ(watch("level").channels.at(0).unit, "dBm");
+}
+
+TEST_F(Esr, AReadingSaysOverloadAndWithWhatItWasTaken) {
+  open();
+  write("continuous", false);
+  auto const frame = watch("level");
+  EXPECT_TRUE(frame.overload);
+  EXPECT_TRUE(frame.uncalibrated);
+  EXPECT_NE(find_value(frame.provenance, "level[1].detector"), nullptr);
+}
+
 TEST_F(Esr, AnErrorDuringAMeasurementAbortsIt) {
   instrument->measurement = 1h;
   open();
