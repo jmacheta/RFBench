@@ -526,9 +526,8 @@ void LibreVnaDevice::apply_status(DeviceStatus const &status) {
   temp_source_c = static_cast<double>(status.temp_source);
   temp_lo_c = static_cast<double>(status.temp_lo);
   temp_cpu_c = static_cast<double>(status.temp_mcu);
-  // GUI librevnadriver.cpp:305. The firmware can send both the lock bit and the temperature of a PLL it has not read yet as 0 for a
-  // whole session of good sweeps: that says nothing about the lock.
-  flags.pll_unlocked = (!status.source_locked && status.temp_source != 0) || (!status.lo_locked && status.temp_lo != 0);
+  // GUI librevnadriver.cpp:305.
+  flags.pll_unlocked = !status.source_locked || !status.lo_locked;
   flags.level_error = status.unlevel;
   flags.adc_overload = status.adc_overload;
   overload_seen = overload_seen || status.adc_overload;

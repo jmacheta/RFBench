@@ -254,22 +254,22 @@ Value LibreVnaDevice::value_of(Id const &id) const {
     return hardware;
   }
   if(id == "status.pll_unlocked") {
-    return flags.pll_unlocked;
+    return flags.pll_unlocked.transform(as_value).value_or(Value{});
   }
   if(id == "status.level_error") {
-    return flags.level_error;
+    return flags.level_error.transform(as_value).value_or(Value{});
   }
   if(id == "status.adc_overload") {
-    return flags.adc_overload;
+    return flags.adc_overload.transform(as_value).value_or(Value{});
   }
   if(id == "max_input_level") {
     return max_input_level_dbm;
   }
   if(id == "temperature.source") {
-    return temp_source_c;
+    return temp_source_c.transform(as_value).value_or(Value{});
   }
   if(id == "temperature.lo") {
-    return temp_lo_c;
+    return temp_lo_c.transform(as_value).value_or(Value{});
   }
   if(id == "temperature.cpu") {
     return temp_cpu_c;

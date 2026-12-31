@@ -131,10 +131,10 @@ bool LibreVnaDevice::acquisition_limit_reached() const { return continuous && ac
 
 void LibreVnaDevice::announce(device::Sink &sink) {
   Values changes;
-  auto const tell = [&](char const *id, bool now, bool &was) {
+  auto const tell = [&](char const *id, auto const &now, auto &was) {
     if(now != was) {
       was = now;
-      changes.emplace_back(id, now);
+      changes.emplace_back(id, value_of(id));
     }
   };
   tell("sweeping", flags.sweeping, told.sweeping);

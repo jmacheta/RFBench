@@ -237,11 +237,11 @@ Result<void> LibreVnaDevice::open(Progress &progress) {
   if(!parsed.has_value()) {
     return std::unexpected{parsed.error()};
   }
-  apply_status(parsed.value());
-  told = flags; // the client reads them first
+  temp_cpu_c = static_cast<double>(parsed->temp_mcu); // the other fields of an answer are not filled in
   if(auto const seen = observe(); !seen.has_value()) {
     return seen;
   }
+  told = flags; // the client reads them first
   couple_rbw(); // the device's RBW limits are known now
   current_schema = build_schema(mode);
   host.log(Level::info, "librevna: opened " + current_schema.device_label + " in the " + std::string{mode_id(mode)} + " mode");

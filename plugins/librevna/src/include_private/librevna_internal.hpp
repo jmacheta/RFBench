@@ -258,6 +258,7 @@ private:
   [[nodiscard]] Packet sweep_packet(std::size_t segment) const;
   [[nodiscard]] Packet generator_packet() const;
   [[nodiscard]] Packet reference_packet() const;
+  // A status the device sent by itself. The answer to a request holds only the CPU temperature (FW App.cpp:168).
   void apply_status(DeviceStatus const &status);
   [[nodiscard]] std::uint16_t stages_word() const;
 
@@ -326,16 +327,16 @@ private:
   // The read-only flags, as held and as the owner last got them, by a write's report or a changed event.
   struct Flags {
     bool sweeping = false; // from a settings packet until a confirmed SetIdle
-    bool pll_unlocked = false;
-    bool level_error = false;
-    bool adc_overload = false;
+    std::optional<bool> pll_unlocked;
+    std::optional<bool> level_error;
+    std::optional<bool> adc_overload;
   };
   Flags flags;
   Flags told;
   bool overload_seen = false;                        // in any status since the sweep's start
   bool schema_unannounced = false;                   // a failed write left a schema no write report carried
-  double temp_source_c = 0;                          // temperature.source, from every DeviceStatus packet
-  double temp_lo_c = 0;                              // temperature.lo
+  std::optional<double> temp_source_c;               // temperature.source, from the device's own status
+  std::optional<double> temp_lo_c;                   // temperature.lo
   double temp_cpu_c = 0;                             // temperature.cpu
   std::string clock_source = "internal";             // clock.source, the device's power-on state
   std::string reference_output = "0";                // reference.output, MHz: "0", "10", "100"

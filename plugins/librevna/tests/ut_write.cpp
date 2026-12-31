@@ -386,6 +386,21 @@ TEST(LibreVna, ALibreVnaNewSettingsWriteAppliesAndReadsBack) {
   EXPECT_EQ(find_parameter(session.device->schema(), "sweep.spacing"), nullptr);
 }
 
+TEST(LibreVna, AnAnsweredStatusGivesOnlyTheCpuTemperature) {
+  Session session;
+  session.fake->own_status_waits = false;
+  session.fake->answer_is_unfilled = true;
+  ASSERT_TRUE(session.open()) << session.error.message;
+  for(auto const *id : {"status.pll_unlocked", "status.level_error", "status.adc_overload", "temperature.source", "temperature.lo"}) {
+    EXPECT_TRUE(std::holds_alternative<std::monostate>(read_one(session, id))) << id;
+  }
+  EXPECT_DOUBLE_EQ(std::get<double>(read_one(session, "temperature.cpu")), 32.0);
+  session.fake->own_status_waits = true;
+  EXPECT_FALSE(std::get<bool>(read_one(session, "status.adc_overload")));
+  EXPECT_FALSE(std::get<bool>(read_one(session, "status.pll_unlocked")));
+  EXPECT_DOUBLE_EQ(std::get<double>(read_one(session, "temperature.source")), 30.0);
+}
+
 // As the GUI derives them: fixed power when the two excitation levels are equal; DFT with the tracking generator off, a span and
 // an RBW of at most 3 kHz.
 TEST(LibreVna, ADerivedBitsGoOutAsTheGuiDerivesThem) {
@@ -551,17 +566,11 @@ TEST(LibreVna, TwoEntriesOfOneIdActInOrder) {
   EXPECT_EQ(report->results.at(3).outcome, Outcome::applied);
 }
 
-TEST(LibreVna, APllCountsAsUnlockedOnlyOnceItWasRead) {
+TEST(LibreVna, AnUnlockedPllIsTold) {
   Session session;
   ASSERT_TRUE(session.open()) << session.error.message;
   session.fake->source_locked = false;
   EXPECT_EQ(std::get<bool>(read_one(session, "status.pll_unlocked")), true);
-  session.fake->temp_source = 0; // the firmware has not read this PLL
-  EXPECT_EQ(std::get<bool>(read_one(session, "status.pll_unlocked")), false);
-  session.fake->lo_locked = false;
-  EXPECT_EQ(std::get<bool>(read_one(session, "status.pll_unlocked")), true);
-  session.fake->temp_lo = 0;
-  EXPECT_EQ(std::get<bool>(read_one(session, "status.pll_unlocked")), false);
 }
 
 TEST(LibreVna, ALibreVnaRunArmsOneSweepAndOtherActionsAreRefused) {

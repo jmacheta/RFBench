@@ -105,7 +105,7 @@ Result<Values> LibreVnaDevice::read(std::span<Id const> ids, Progress &progress)
     if(!status.has_value()) {
       return std::unexpected{status.error()};
     }
-    apply_status(status.value());
+    temp_cpu_c = static_cast<double>(status->temp_mcu); // the other fields are not filled in
   }
   // The stored values cannot change in a session: a read of everything fetches them once, one by name again.
   auto const due = [&](char const *id, bool held) { return std::ranges::contains(ids, Id{id}) || (everything && !held); };
@@ -421,7 +421,7 @@ Result<WriteReport> LibreVnaDevice::write(Values const &changes, Progress &progr
   report.changed = changed_since(state.before, snapshot());
   report.settings_sequence = settings_sequence;
   report.schema_changed = state.schema_changed;
-  auto const tells = [&](char const *id, bool Flags::*flag) { // the report's receiver knows these now
+  auto const tells = [&](char const *id, auto Flags::*flag) { // the report's receiver knows these now
     if(std::ranges::contains(report.changed, Id{id}, &Values::value_type::first)) {
       told.*flag = flags.*flag;
     }

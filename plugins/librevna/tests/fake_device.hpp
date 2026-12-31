@@ -103,6 +103,8 @@ public:
   bool silent = false;
   std::optional<std::int64_t> overload_at; // after this many points, one status with the overload and one without
   int status_every_reads = 0; // a status the device sends by itself, between the reads that bring nothing
+  bool own_status_waits = true;    // one stands in the buffer ahead of a RequestDeviceStatus
+  bool answer_is_unfilled = false; // the answer to a request: only the MCU temperature is filled in
   std::int64_t budget = -1; // generate at most this many points, then go silent
   std::chrono::milliseconds point_delay{0};
   std::optional<std::int64_t> announce_after;      // after this many points, a status packet of the current script
@@ -219,6 +221,9 @@ public:
       break;
     }
     case PacketType::RequestDeviceStatus: {
+      if(own_status_waits) {
+        queue(Packet{.type = PacketType::DeviceStatus, .payload = build_device_status()});
+      }
       queue_ack();
       bool const drop_data = drop_first_data.has_value() && *drop_first_data == packet.type;
       if(drop_data) {
@@ -226,7 +231,11 @@ public:
       } else if(status_after_points.has_value()) {
         points_until_status = *status_after_points; // the status waits for the points beside it
       } else {
-        queue(Packet{.type = PacketType::DeviceStatus, .payload = build_device_status()});
+        auto answer = build_device_status();
+        if(answer_is_unfilled) {
+          answer = {0xE4, 95, 95, temp_mcu, 0, 0}; // what lay on the stack; overload and unlevel set, nothing locked
+        }
+        queue(Packet{.type = PacketType::DeviceStatus, .payload = std::move(answer)});
       }
       break;
     }
