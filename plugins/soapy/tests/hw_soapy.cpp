@@ -1709,16 +1709,17 @@ TEST_P(PlutoHardware, APlutoSdrTraceFrameWithATwoMegahertzWindow) {
 }
 
 TEST_P(PlutoHardware, APlutoSdrTracesAWindowWiderThanOneCapture) {
-  // 45 LO steps at 8 MS/s
-  auto const report = written({{Id{"sweep.start"}, Value{400e6}},
+  // 45 LO steps at 8 MS/s; at the lowest gain the floor is the receiver's own, whatever stands at its input
+  auto const report = written({{Id{"gain"}, Value{0.0}},
+                               {Id{"sweep.start"}, Value{400e6}},
                                {Id{"sweep.stop"}, Value{500e6}},
                                {Id{"rbw"}, Value{100e3}},
                                {Id{"sweep.points"}, Value{std::int64_t{32768}}}}); // one bin per point (coerced to the bin count)
   for(WriteResult const &result : report.results) {
     EXPECT_NE(result.outcome, Outcome::rejected) << result.id << ": " << result.message;
   }
-  // RX1A terminated: the mean of some sweeps is compared across the seams.
-  constexpr std::size_t n_sweeps = 8;
+  // The mean of some sweeps is compared across the seams.
+  constexpr std::size_t n_sweeps = 32;
   std::vector<double> power;
   Grid axis{};
   auto const start = std::chrono::steady_clock::now();
