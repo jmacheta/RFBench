@@ -102,13 +102,20 @@ protected:
     return driver.open(full, host, sink);
   }
 
-  bool open() {
+  bool open_unheard() {
     auto opened = open_address(address);
     if(!opened.has_value()) {
       ADD_FAILURE() << opened.error().message;
       return false;
     }
     device = std::move(opened.value());
+    return true;
+  }
+
+  bool open() {
+    if(!open_unheard()) {
+      return false;
+    }
     // An idle device sends its status once a second; lock, overload and the PLL temperatures have no value before it.
     for(int attempt = 0; attempt < 30; ++attempt) {
       auto const values = device->read({"status.adc_overload"}, sink);
@@ -430,7 +437,7 @@ TEST_F(LibreVnaHardware, ALibreVnaCloseDuringASweepReturnsWithin200Ms) {
   // SetIdle, whatever the open observed, and the device rests in the analyzer mode with no output. The re-open gets a
   // sink that does not ask for close, or the open ends cancelled.
   sink.request(StopReason::none);
-  ASSERT_TRUE(open());
+  ASSERT_TRUE(open_unheard()); // the slow sweep sends no status for seconds
   write_ok({{"mode", Value{std::string{"generator"}}}}, "the mode away");
   write_ok({{"mode", Value{std::string{"analyzer"}}}}, "the mode back");
 }
