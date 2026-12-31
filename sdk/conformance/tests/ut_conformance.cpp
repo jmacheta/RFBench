@@ -150,6 +150,9 @@ public:
       return std::unexpected(device::Error{.code = device::Code::io_error, .message = "no sweep", .id = ""});
     }
     while(sink.stop_requested() == StopReason::none) {
+      if(is("deaf between frames")) {
+        std::this_thread::sleep_for(rfbench::test_support::latency(std::chrono::milliseconds(150)));
+      }
       if(!is("no frame")) {
         sink.frame(make_frame());
       }
@@ -419,6 +422,7 @@ TEST(Conformance, EveryCheckFailsOnADeviceThatBreaksItsRule) {
       {Check::acquire, "a setting missing from the frame", "the frame's provenance has no value of level"},
       {Check::acquire, "frame from the future", "newer than the device's settings"},
       {Check::stop, "slow to stop", "idle ended acquire after"},
+      {Check::stop, "deaf between frames", "acquire did not ask for a stop for"},
       {Check::stop, "go is not cancellable", "go is not cancellable"},
       {Check::stop, "go reports nothing", "reports no progress"},
       {Check::stop, "go ignores a cancel", "ended without cancellation"},

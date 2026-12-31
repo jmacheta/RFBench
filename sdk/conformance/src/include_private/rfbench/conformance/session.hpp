@@ -42,6 +42,10 @@ public:
 
   [[nodiscard]] bool timed_out() const { return overdue; }
   [[nodiscard]] std::optional<SteadyTime> requested_at() const { return stop_at; }
+  /** The longest time between two stop_requested() calls, from begin to end. */
+  [[nodiscard]] std::chrono::steady_clock::duration longest_unasked() const { return longest; }
+  /** The call returned: the time since the last stop_requested() counts too. */
+  void end() { asked(); }
 
   std::vector<device::Frame> frames;
   std::size_t reports = 0;
@@ -50,6 +54,7 @@ public:
 
 private:
   void fire(device::StopReason reason);
+  void asked() const;
 
   device::StopReason fired = device::StopReason::none;
   device::StopReason armed = device::StopReason::none;
@@ -57,6 +62,8 @@ private:
   std::chrono::milliseconds first_wait{0};
   SteadyTime started_at{};
   mutable bool overdue = false;
+  mutable SteadyTime asked_at{};
+  mutable std::chrono::steady_clock::duration longest{0};
   std::optional<SteadyTime> stop_at;
 };
 

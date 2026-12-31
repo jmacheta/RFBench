@@ -41,7 +41,14 @@ void Probe::busy_until(SteadyTime /*expected_end*/, std::string_view /*note*/) {
 
 void Probe::not_busy() {}
 
+void Probe::asked() const {
+  auto const now = std::chrono::steady_clock::now();
+  longest = std::max(longest, now - asked_at);
+  asked_at = now;
+}
+
 device::StopReason Probe::stop_requested() const {
+  asked();
   if(fired != device::StopReason::none) {
     return fired;
   }
@@ -74,6 +81,8 @@ void Probe::begin(First expected_first, std::chrono::milliseconds first_limit, d
   first = expected_first;
   first_wait = first_limit;
   started_at = std::chrono::steady_clock::now();
+  asked_at = started_at;
+  longest = {};
   overdue = false;
   stop_at.reset();
 }
@@ -145,6 +154,7 @@ device::Result<void> Session::acquire(std::chrono::milliseconds first_limit, dev
   }
   probe.begin(Probe::First::frame, first_limit, at_first);
   auto result = guarded<void>("acquire", [&] { return instance->acquire(probe); });
+  probe.end();
   for(auto const &change : probe.changes) {
     latest_sequence = std::max(latest_sequence, change.second);
   }

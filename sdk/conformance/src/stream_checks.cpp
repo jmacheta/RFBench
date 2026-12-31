@@ -49,13 +49,19 @@ bool start_running(Session &session) {
   return true;
 }
 
+struct Stopped {
+  Clock::duration after;           // the stop request, to the return
+  Clock::duration longest_unasked; // without a stop_requested() call
+};
+
 /**
- * As the runner does: a call that returns without a stop is called again until the first-frame limit is spent. The time from
- * the stop request to the return; nothing when the stop did not fire.
+ * As the runner does: a call that returns without a stop is called again until the first-frame limit is spent. Nothing when
+ * the stop did not fire.
  */
-std::optional<Clock::duration> acquire_until_stop(Session &session, StopReason reason) {
+std::optional<Stopped> acquire_until_stop(Session &session, StopReason reason) {
   Fixture const &fixture = session.fixture();
   auto const started = Clock::now();
+  Clock::duration unasked{0};
   while(true) {
     auto result = session.acquire(fixture.first_frame_limit, reason);
     // A close ends the call with cancelled; any other error is a failure.
@@ -64,8 +70,9 @@ std::optional<Clock::duration> acquire_until_stop(Session &session, StopReason r
       ADD_FAILURE() << "acquire failed: " << result.error().message;
       return std::nullopt;
     }
+    unasked = std::max(unasked, session.probe.longest_unasked());
     if(session.probe.requested_at().has_value()) {
-      return Clock::now() - *session.probe.requested_at();
+      return Stopped{.after = Clock::now() - *session.probe.requested_at(), .longest_unasked = unasked};
     }
     if(session.probe.timed_out() || Clock::now() - started > fixture.first_frame_limit) {
       ADD_FAILURE() << "no frame within the first-frame limit of " << fixture.first_frame_limit.count() << " ms";
@@ -119,8 +126,11 @@ bool stop_within(Session &session, StopReason reason, char const *name) {
   if(!elapsed.has_value()) {
     return false;
   }
-  EXPECT_LE(*elapsed, test_support::latency(fixture.stop_limit))
-      << name << " ended acquire after " << std::chrono::duration_cast<std::chrono::milliseconds>(*elapsed).count() << " ms";
+  auto const limit = test_support::latency(fixture.stop_limit);
+  auto const in_ms = [](Clock::duration time) { return std::chrono::duration_cast<std::chrono::milliseconds>(time).count(); };
+  EXPECT_LE(elapsed->after, limit) << name << " ended acquire after " << in_ms(elapsed->after) << " ms";
+  // the stop above comes from a frame's callback, where it is easy to see
+  EXPECT_LE(elapsed->longest_unasked, limit) << "acquire did not ask for a stop for " << in_ms(elapsed->longest_unasked) << " ms";
   return true;
 }
 
