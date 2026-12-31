@@ -8,6 +8,7 @@
 #include <expected>
 #include <functional>
 #include <limits>
+#include <map>
 #include <optional>
 #include <ranges>
 #include <span>
@@ -208,6 +209,27 @@ inline std::size_t data_points(device::Channel const &channel) {
   return std::get<std::vector<std::complex<float>>>(channel.data).size();
 }
 
+/** Not measured: NaN in the point, in either part of a complex one, or in its delay or unwrapped phase. */
+inline bool has_no_value(device::Channel const &channel, std::size_t point, std::vector<double> const &levels = {})
+    RFBENCH_PRE(point < data_points(channel)) {
+  if(!levels.empty() && std::isnan(levels[point])) {
+    return true;
+  }
+  if(auto const *values = std::get_if<std::vector<float>>(&channel.data); values != nullptr) {
+    return std::isnan((*values)[point]);
+  }
+  auto const value = std::get<std::vector<std::complex<float>>>(channel.data)[point];
+  return std::isnan(value.real()) || std::isnan(value.imag());
+}
+
+/** Of limit lines or ripple tables: a failure stands, a pass needs every one of them evaluated. */
+template <typename Entry> std::optional<bool> overall_of(std::vector<Entry> const &entries) {
+  if(std::ranges::any_of(entries, [](Entry const &one) { return one.evaluated && !one.passed; })) {
+    return false;
+  }
+  return std::ranges::all_of(entries, &Entry::evaluated) ? std::optional{true} : std::nullopt;
+}
+
 /** group_delay from a phase already unwrapped. */
 [[nodiscard]] std::vector<double> delay_of(std::vector<double> const &phase, std::vector<double> const &freqs, DelayAperture const &aperture);
 
@@ -302,6 +324,21 @@ inline void warn_narrow(MeasurementResult &out, Limit const &limit, double rbw, 
 
 inline bool detector_suits_noise(Provenance const &prov) { return prov.detector == "sample" || prov.detector == "rms"; }
 
+/** Hz: RBW · ENBW ratio, the ratio 1 with a warning when unknown; nullopt with the reason without an RBW. 0 is as unknown. */
+inline std::optional<double> noise_bandwidth_of(Provenance const &prov, std::vector<std::string> &warnings) {
+  double const rbw = prov.rbw.value_or(0);
+  if(!(rbw > 0)) {
+    warnings.emplace_back("no RBW in the provenance");
+    return std::nullopt;
+  }
+  double const ratio = prov.enbw_ratio.value_or(0);
+  if(ratio > 0) {
+    return rbw * ratio;
+  }
+  warnings.emplace_back("no ENBW ratio, using 1");
+  return rbw;
+}
+
 /** dB; nullopt when the detector or a trace mode allows none, with the reasons in `warnings`. */
 inline std::optional<double> noise_correction(Provenance const &prov, TraceMode mode, std::vector<std::string> &warnings) {
   bool const held =
@@ -351,6 +388,7 @@ struct Prepared {
   double x_min = 0;
   double x_max = 0;
   double noise_bandwidth = 1; // RBW · ENBW ratio, the width the power of one point is in
+  std::size_t hidden = 0;     // the first points, the line at 0 Hz: unseen
 
   [[nodiscard]] bool consistent() const { return level.size() == x.size() && power.size() == x.size() && x_min <= x_max && noise_bandwidth > 0; }
 };
@@ -449,6 +487,13 @@ inline double spacing_of(Prepared const &prepared) {
   return prepared.x.size() < 2 ? 0.0 : (prepared.x_max - prepared.x_min) / static_cast<double>(prepared.x.size() - 1);
 }
 
+// What a sweep holds: its first and last point and what they are apart.
+struct Swept {
+  Interval span;
+  double spacing = 0;
+};
+inline Swept swept_of(Prepared const &prepared) { return {.span = {.from = prepared.x_min, .to = prepared.x_max}, .spacing = spacing_of(prepared)}; }
+
 // Hz: the one asked for and the one a point's level is in.
 struct Bandwidths {
   double integration = 0; // 0: the points as read
@@ -544,6 +589,16 @@ struct Integrated {
   }
 };
 
+/** The power in `bandwidth` around `centre`, the window moved into `allowed`; all of `allowed` where that is narrower. */
+inline double level_within(Integrated const &levels, double centre, double bandwidth, Interval allowed)
+    RFBENCH_PRE(bandwidth > 0 && allowed.from <= allowed.to) {
+  if(allowed.width() <= bandwidth) {
+    return levels.between(allowed);
+  }
+  double const moved = std::clamp(centre, allowed.from + (bandwidth / 2), allowed.to - (bandwidth / 2));
+  return levels.between({.from = moved - (bandwidth / 2), .to = moved + (bandwidth / 2)});
+}
+
 /** The points at which (100 - percent) / 2 of the power has passed from either end; nullopt: the trace holds none. */
 [[nodiscard]] std::pair<std::optional<double>, std::optional<double>> occupied_edges(Prepared const &prepared, double percent)
     RFBENCH_PRE(percent >= 0 && percent <= 100);
@@ -564,7 +619,7 @@ struct MeasurementInput {
 [[nodiscard]] Method const *method_of(std::string_view id);
 
 /** Warns when it is not. */
-bool window_covered(MeasurementResult &out, Prepared const &prepared, Interval window);
+bool window_covered(MeasurementResult &out, Swept const &swept, Interval window);
 
 /** The row a method's skeleton holds. */
 [[nodiscard]] inline Row &row_of(MeasurementResult &out, std::string_view id) {
@@ -663,6 +718,10 @@ struct Margin {
 
 /** `point` is x and level; with `unit` the margin is in dB, else in the levels' unit. nullopt outside the line's x range. */
 std::optional<Margin> margin_at(LimitSpec const &line, Point point, Shift shift = {}, LevelUnit const *unit = nullptr);
+
+struct LevelCurve;
+// level.cpp: K at a frequency, the points interpolated in dB over log f, the measured gain steps subtracted; why it is not calibrated.
+[[nodiscard]] std::expected<double, std::string> level_k(LevelCurve const &curve, double at_hz, std::map<std::string, double> const &gains);
 
 } // namespace rfbench::measure
 

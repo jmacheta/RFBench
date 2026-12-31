@@ -33,6 +33,11 @@ bool same_values(device::Values const &left, device::Values const &right) {
       left, right, [](auto const &one, auto const &other) { return one.first == other.first && device::same_value(one.second, other.second); });
 }
 
+/** Whether what was held from a frame on `axis` with `held` still belongs with this one. */
+bool same_setup(device::Axis const &axis, device::Values const &held, device::Frame const &frame, device::Values const &provenance) {
+  return axis == frame.x && same_values(provenance, held);
+}
+
 /** By `channel`, else the trace's delivered channel, else the first delivered one with the trace's source id. */
 std::optional<std::size_t> read_channel(device::Frame const &frame, device::Id const &channel, std::optional<std::size_t> delivered,
                                         device::Id const &source) {
@@ -76,13 +81,13 @@ std::uint64_t sweeps_between(device::Frame const &frame, std::uint64_t last_sequ
 
 /** `into` turns a value into what the average adds up, `back` the average into a value, `level` into what a hold compares. */
 template <typename Held, typename Sample, typename Into, typename Back, typename Level>
-void accumulate(TraceSpec const &spec, std::uint64_t count, std::vector<Held> &held, std::vector<Sample> &values, std::size_t fresh, Into into,
-                Back back, Level level) {
+void accumulate(TraceSpec const &spec, std::uint64_t count, std::vector<Held> &held, std::vector<std::uint64_t> &counts, std::vector<Sample> &values,
+                std::size_t fresh, Into into, Back back, Level level) {
   bool const first = count == 1 || held.size() != values.size();
   if(first) {
     held.assign(values.size(), Held{});
+    counts.assign(values.size(), 0);
   }
-  double const weight = 1.0 / static_cast<double>(std::min<std::uint64_t>(count, spec.count));
   for(auto [point, value] : enumerate(values)) {
     Held &acc = held[static_cast<std::size_t>(point)];
     if(!first && static_cast<std::size_t>(point) >= fresh) {
@@ -96,8 +101,10 @@ void accumulate(TraceSpec const &spec, std::uint64_t count, std::vector<Held> &h
     case TraceMode::average:
       if(take) {
         acc = into(next);
+        counts[static_cast<std::size_t>(point)] = std::isnan(level(next)) ? 0 : 1;
       } else if(!std::isnan(level(next))) {
-        acc += (into(next) - acc) * weight;
+        auto const had = std::min<std::uint64_t>(++counts[static_cast<std::size_t>(point)], spec.count);
+        acc += (into(next) - acc) * (1.0 / static_cast<double>(had));
       }
       value = static_cast<Sample>(back(acc));
       break;
@@ -237,7 +244,10 @@ std::expected<std::shared_ptr<device::Channel const>, std::string> math_target(T
   return std::shared_ptr<device::Channel const>{std::shared_ptr<void>{}, &stored->channels.front()};
 }
 
-/** The mean of the h points either side, clipped to the trace: h = round(percent / 100 · (count − 1) / 2). */
+/**
+ * The mean of the finite points of the h either side, clipped to the trace: h = round(percent / 100 · (count − 1) / 2). A point that
+ * has no value keeps none.
+ */
 void smooth_channel(device::Channel &channel, double percent) {
   auto *const values = std::get_if<std::vector<std::complex<float>>>(&channel.data);
   if(values == nullptr || percent <= 0 || values->size() < 2) {
@@ -249,24 +259,34 @@ void smooth_channel(device::Channel &channel, double percent) {
   }
   std::vector<std::complex<float>> out(values->size());
   std::complex<double> sum{0, 0};
+  std::size_t finite = 0;
+  auto const is_finite = [](std::complex<float> value) { return std::isfinite(value.real()) && std::isfinite(value.imag()); };
+  // A point that is no number would stay in the running sum for good.
+  auto const count_in = [&](std::size_t point, int sign) {
+    if(is_finite((*values)[point])) {
+      sum += static_cast<double>(sign) * static_cast<std::complex<double>>((*values)[point]);
+      finite = sign > 0 ? finite + 1 : finite - 1;
+    }
+  };
   std::size_t low = 0;
   std::size_t high = std::min(values->size() - 1, half);
   for(auto point : iota(low, high + 1)) {
-    sum += static_cast<std::complex<double>>((*values)[point]);
+    count_in(point, 1);
   }
   for(auto index : iota(std::size_t{0}, values->size())) {
     RFBENCH_ASSERT(low <= index && index <= high && high < values->size());
-    auto const width = static_cast<double>(high - low + 1);
-    out[index] = std::complex<float>{static_cast<float>(sum.real() / width), static_cast<float>(sum.imag() / width)};
+    auto const width = static_cast<double>(finite);
+    out[index] = is_finite((*values)[index]) ? std::complex<float>{static_cast<float>(sum.real() / width), static_cast<float>(sum.imag() / width)}
+                                             : (*values)[index];
     if(index + 1 < values->size()) {
       std::size_t const next_low = index + 1 >= half ? index + 1 - half : 0;
       std::size_t const next_high = std::min(values->size() - 1, index + 1 + half);
       while(low < next_low) {
-        sum -= static_cast<std::complex<double>>((*values)[low]);
+        count_in(low, -1);
         ++low;
       }
       while(high < next_high) {
-        sum += static_cast<std::complex<double>>((*values)[++high]);
+        count_in(++high, 1);
       }
     }
   }
@@ -438,8 +458,10 @@ void Processor::configure(Settings settings) {
     TraceState &state = history.states[static_cast<std::size_t>(index)];
     if(spec.mode == TraceMode::view && old.mode != TraceMode::view) {
       // The switch to view freezes the last result instead of restarting it.
-      state = TraceState{
-          .frozen = state.last_delivered, .frozen_count = state.count > 0 ? state.count : 1, .frozen_sweeps = state.sweeps > 0 ? state.sweeps : 1};
+      state = TraceState{.frozen = state.last_delivered,
+                         .shown_x = state.shown_x,
+                         .frozen_count = state.count > 0 ? state.count : 1,
+                         .frozen_sweeps = state.sweeps > 0 ? state.sweeps : 1};
     } else if(old.mode != spec.mode || old.source != spec.source || old.count != spec.count) {
       state = TraceState{};
     }
@@ -477,12 +499,13 @@ void Processor::reset() {
 }
 
 bool Processor::advance(TraceState &state, device::Frame const &frame, device::Channel const &source, device::Values const &provenance) {
-  if(state.count == 0 || state.held_x != frame.x || source.id != state.held_source || source.unit != state.held_unit ||
-     is_complex(source) != state.held_is_complex || !same_values(provenance, state.held_provenance)) {
+  if(state.count == 0 || !same_setup(state.held_x, state.held_provenance, frame, provenance) || source.id != state.held_source ||
+     source.unit != state.held_unit || is_complex(source) != state.held_is_complex) {
     state.count = 0;
     state.sweeps = 0;
     state.held.clear();
     state.held_complex.clear();
+    state.held_counts.clear();
     state.held_x = frame.x;
     state.held_source = source.id;
     state.held_unit = source.unit;
@@ -524,9 +547,15 @@ Result Processor::evaluate(std::shared_ptr<device::Frame const> const &raw, devi
   CorrectedFrame corrected = correct(raw, schema);
   Result result;
   result.frame = corrected.frame;
-  result.corrected = corrected.applied;
+  result.corrected = corrected.applied || !corrected.warnings.empty(); // why it does not apply, too
   result.correction_warnings = std::move(corrected.warnings);
   // The device's own provenance restarts holds: the chain's entry carries factor names, and a rename changes no value.
+  if(!same_setup(history.axis, history.provenance, *raw, raw->provenance)) {
+    history.measured.reset();
+    history.limits_before.reset();
+    history.axis = raw->x;
+    history.provenance = raw->provenance;
+  }
   Positions positions;
   bool const processing = deliver_traces(result, positions, raw->provenance);
   // The gate and then the smoothing rewrite the complex channels before anything below reads them, as the ZNB's gate does.
@@ -559,6 +588,7 @@ void Processor::run_trace(TraceSpec const &spec, TraceState &state, device::Fram
       state.frozen = std::make_shared<device::Channel const>(std::move(channel));
       state.frozen_count = 1;
       state.frozen_sweeps = 1;
+      state.shown_x = frame.x;
     }
     channel = *state.frozen;
     entry.count = state.frozen_count;
@@ -569,12 +599,12 @@ void Processor::run_trace(TraceSpec const &spec, TraceState &state, device::Fram
   case TraceMode::min_hold: {
     std::size_t const fresh = advance(state, frame, channel, provenance) ? frame.swept.value_or(std::numeric_limits<std::uint32_t>::max()) : 0;
     if(auto *const points = std::get_if<std::vector<std::complex<float>>>(&channel.data); points != nullptr) {
-      accumulate(spec, state.count, state.held_complex, *points, fresh, std::identity{}, std::identity{},
+      accumulate(spec, state.count, state.held_complex, state.held_counts, *points, fresh, std::identity{}, std::identity{},
                  [](auto const &value) { return std::norm(value); });
     } else if(auto *const values = std::get_if<std::vector<float>>(&channel.data); values != nullptr) {
       Scale const scale = scale_of(channel.unit);
       accumulate(
-          spec, state.count, state.held, *values, fresh, [scale](double value) { return to_power(value, scale); },
+          spec, state.count, state.held, state.held_counts, *values, fresh, [scale](double value) { return to_power(value, scale); },
           [scale](double power) { return from_power(power, scale); }, std::identity{});
     }
     entry.count = state.count;
@@ -624,8 +654,8 @@ bool Processor::deliver_traces(Result &result, Positions &positions, device::Val
       bool const last_use = --uses[*source] == 0;
       device::Channel channel = last_use ? std::move(channels[*source]) : channels[*source];
       run_trace(spec, history.states[static_cast<std::size_t>(index)], *frame, channel, provenance, entry);
-      if(spec.mode == TraceMode::view && data_points(channel) != axis_points(frame->x)) {
-        // A frozen result of another point count cannot ride this frame, whose channels each hold x.count values.
+      if(spec.mode == TraceMode::view && history.states[static_cast<std::size_t>(index)].shown_x != frame->x) {
+        // A frozen result belongs to its own axis; it comes back with it.
         continue;
       }
       delivered.push_back(std::move(channel));
@@ -642,6 +672,7 @@ bool Processor::deliver_traces(Result &result, Positions &positions, device::Val
   for(auto const &[state, position] : std::views::zip(history.states, positions)) {
     if(position.has_value()) {
       state.last_delivered = {result.frame, &result.frame->channels[*position]};
+      state.shown_x = result.frame->x;
     }
   }
   return processing;

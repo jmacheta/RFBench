@@ -266,24 +266,57 @@ LimitSegment piece_of(Limit const &limit, Interval const &window, Anchor const &
   return {.from = window.from, .to = window.to, .y = near, .y2 = far, .margin = margin};
 }
 
+// What of a segment the sweep holds.
+struct Sight {
+  bool partly = false; // some of it is outside the span
+  bool narrow = false; // narrower than its bandwidth
+  bool hidden = false; // some of it is in the line at 0 Hz
+  bool inside = false; // some of it is in the span
+};
+
+/** Why a segment's row has no whole verdict. */
+void explain_segment(Row &row, Sight const &sight) {
+  if(!row.margin.has_value()) {
+    if(sight.narrow) {
+      row.reason = "narrower than its bandwidth";
+    } else if(sight.hidden) {
+      row.reason = "hidden by the line at 0 Hz";
+    } else {
+      row.reason = sight.inside ? "no points" : "outside span";
+    }
+  } else if(sight.partly || sight.hidden) {
+    // A part that was not seen can fail, so only a failure is a verdict there.
+    row.partial = true;
+    row.reason = sight.partly ? "partly outside span" : "partly hidden by the line at 0 Hz";
+  }
+}
+
 /** The worst point of one limit of the mask into `row`, and its line into the art. */
 void judge_segment(MeasurementResult &out, Art const &before, Row &row, Integrated const &levels, Limit const &segment, Anchor const &anchor) {
   Prepared const &prepared = *levels.prepared;
   bool partly = false;
   bool narrow = false;
+  bool hidden = false;
+  bool inside = false;
   for(Interval const &window : windows_of(segment, {.centre = anchor.centre, .width = anchor.width})) {
     partly = partly || window.from < prepared.x_min || window.to > prepared.x_max;
     narrow = narrow || window.width() < 2 * levels.half;
-    // The bandwidth's window stays inside the segment and the span.
-    double const first = std::max(window.from, prepared.x_min) + levels.half;
-    double const last = std::min(window.to, prepared.x_max) - levels.half;
+    inside = inside || (window.to >= prepared.x_min && window.from <= prepared.x_max);
+    // The bandwidth's window stays inside the segment and what was seen of the span.
+    bool const fits = window.width() >= 2 * levels.half;
+    double const seen_from = prepared.hidden < prepared.x.size() ? prepared.x[prepared.hidden] : prepared.x_max;
+    Interval const allowed{.from = std::max(window.from, seen_from), .to = std::min(window.to, prepared.x_max)};
     std::optional<double> worst;
     for(std::size_t point = 0; point < prepared.x.size(); ++point) {
       double const at_x = prepared.x[point];
-      if(at_x < first || at_x > last) {
+      if(point < prepared.hidden) {
+        hidden = hidden || window.contains(at_x);
         continue;
       }
-      double const level = levels.at(point);
+      if(!fits || !window.contains(at_x)) {
+        continue;
+      }
+      double const level = levels.half > 0 ? level_within(levels, at_x, 2 * levels.half, allowed) : levels.at(point);
       double const limit = limit_of(segment, distance_of(segment, at_x, anchor.centre, anchor.width), anchor.reference);
       worst = std::min(worst.value_or(limit - level), limit - level);
       if(!row.margin.has_value() || limit - level < *row.margin) {
@@ -297,12 +330,8 @@ void judge_segment(MeasurementResult &out, Art const &before, Row &row, Integrat
   }
   if(!row.margin.has_value()) {
     row.limit = limit_of(segment, segment.start, anchor.reference);
-    row.reason = narrow ? "narrower than its bandwidth" : "outside span";
-  } else if(partly) {
-    // A part that was not seen can fail, so only a failure is a verdict there.
-    row.partial = true;
-    row.reason = "partly outside span";
   }
+  explain_segment(row, {.partly = partly, .narrow = narrow, .hidden = hidden, .inside = inside});
 }
 
 // One spurious emission.
@@ -329,24 +358,31 @@ struct Search {
   [[nodiscard]] bool anchored(Limit const &range) const { return range.from == "zero" || carrier.has_value(); }
   [[nodiscard]] double reference() const { return carrier.has_value() ? carrier->level : 0; }
 
-  /** The range with the lowest limit among those holding `at_x`; the number of ranges when none does. */
-  [[nodiscard]] std::size_t range_at(double at_x) const {
-    std::size_t out = ranges.size();
-    double lowest = std::numeric_limits<double>::infinity();
+  std::vector<std::size_t> owner = {}; // NOLINT(readability-redundant-member-init): GCC wants it; see assign_owners
+
+  /** Per point the range with the lowest limit among those holding it; the number of ranges where none does. */
+  void assign_owners() {
+    std::vector<double> const &places = input.prepared.x;
+    owner.assign(places.size(), ranges.size());
+    std::vector<double> lowest(places.size(), std::numeric_limits<double>::infinity());
     for(std::size_t index = 0; index < ranges.size(); ++index) {
       Limit const &range = ranges[index];
+      if(!anchored(range)) {
+        continue;
+      }
       for(Interval const &window : windows_of(range, {.centre = carrier_x, .width = width})) {
-        if(!anchored(range) || !window.contains(at_x)) {
-          continue;
-        }
-        double const limit = range.level_at(distance_of(range, at_x, carrier_x, width)) + (range.unit == "dBc" ? reference() : 0);
-        if(limit < lowest) {
-          out = index;
-          lowest = limit;
+        for(std::size_t point = 0; point < places.size(); ++point) {
+          if(!window.contains(places[point])) {
+            continue;
+          }
+          double const limit = range.level_at(distance_of(range, places[point], carrier_x, width)) + (range.unit == "dBc" ? reference() : 0);
+          if(limit < lowest[point]) {
+            owner[point] = index;
+            lowest[point] = limit;
+          }
         }
       }
     }
-    return out;
   }
 
   [[nodiscard]] bool excludes(double at_x) const { return exclude > 0 && std::abs(at_x - carrier_x) <= exclude; }
@@ -366,6 +402,30 @@ struct Search {
     return out;
   }
 
+  // The points of a range beside the excluded one, those in the line at 0 Hz, and whether one has no value.
+  struct Points {
+    std::size_t all = 0;
+    std::size_t hidden = 0;
+    bool holed = false;
+  };
+  [[nodiscard]] Points points_in(std::vector<Interval> const &windows) const {
+    Prepared const &prepared = input.prepared;
+    Points out;
+    for(Interval const &window : windows) {
+      for(std::size_t point = 0; point < prepared.x.size(); ++point) {
+        if(!window.contains(prepared.x[point])) {
+          continue;
+        }
+        out.holed = out.holed || std::isnan(prepared.power[point]);
+        if(!excludes(prepared.x[point])) {
+          ++out.all;
+          out.hidden += point < prepared.hidden ? 1U : 0U;
+        }
+      }
+    }
+    return out;
+  }
+
   /** Why the range has no whole verdict, "" when it has. */
   [[nodiscard]] std::string unseen(Limit const &range) const {
     if(!anchored(range) || (range.unit == "dBc" && !carrier.has_value())) {
@@ -374,20 +434,31 @@ struct Search {
     Prepared const &prepared = input.prepared;
     std::size_t outside = 0;
     std::size_t partly = 0;
-    bool holed = false;
+    bool left = false; // something is left of it beside the excluded range
     auto const windows = windows_of(range, {.centre = carrier_x, .width = width});
     for(Interval const &window : windows) {
       outside += window.to < prepared.x_min || window.from > prepared.x_max ? 1U : 0U;
       partly += window.from < prepared.x_min || window.to > prepared.x_max ? 1U : 0U;
-      for(auto [index, at_x] : enumerate(prepared.x)) {
-        holed = holed || (std::isnan(prepared.power[static_cast<std::size_t>(index)]) && window.contains(at_x));
-      }
+      left = left || !searched(window).empty();
     }
+    auto const [points, hidden, holed] = points_in(windows);
     if(outside == windows.size()) {
       return "outside span";
     }
+    if(!left) {
+      return "excluded around the carrier";
+    }
+    if(points == 0) {
+      return "no points";
+    }
+    if(hidden == points) {
+      return "hidden by the line at 0 Hz";
+    }
     if(partly > 0) {
       return "partly outside span";
+    }
+    if(hidden > 0) {
+      return "partly hidden by the line at 0 Hz";
     }
     return holed ? "has points without a value" : "";
   }
@@ -400,8 +471,23 @@ std::vector<double> levels_of(Search const &search, Limit const &range) {
   double const wanted = range.bandwidth.value_or(0);
   if(wanted > search.bandwidth) {
     Integrated const sums{prepared, {.integration = wanted, .noise = search.bandwidth}};
-    for(std::size_t point = 0; point < levels.size(); ++point) {
-      levels[point] = std::isnan(prepared.power[point]) ? -std::numeric_limits<double>::infinity() : sums.at(point);
+    std::vector<Interval> parts;
+    for(Interval const &window : windows_of(range, {.centre = search.carrier_x, .width = search.width})) {
+      parts.append_range(search.searched(window));
+    }
+    for(std::size_t point = prepared.hidden; point < levels.size(); ++point) {
+      if(std::isnan(prepared.power[point])) {
+        levels[point] = -std::numeric_limits<double>::infinity();
+        continue;
+      }
+      double const at_x = prepared.x[point];
+      // A point of the range reads inside its part of it, any other inside the span.
+      Interval allowed{.from = prepared.x[prepared.hidden], .to = prepared.x_max};
+      if(auto const part = std::ranges::find_if(parts, [at_x](Interval const &one) { return one.contains(at_x); });
+         part != parts.end() && !search.excludes(at_x)) {
+        allowed = {.from = std::max(part->from, allowed.from), .to = std::min(part->to, allowed.to)};
+      }
+      levels[point] = level_within(sums, at_x, wanted, allowed);
     }
   }
   return levels;
@@ -424,10 +510,11 @@ void search_range(std::vector<Spur> &spurs, Search const &search, std::size_t in
   };
   std::vector<bool> taken(before.size());
   for(Peak const &peak : peaks_of(levels)) {
-    double const at_x = prepared.x[(peak.first + peak.last) / 2];
+    std::size_t const point = (peak.first + peak.last) / 2;
+    double const at_x = prepared.x[point];
     bool const held = take(before, taken, at_x, near);
     Spur const spur = spur_at(at_x, peak.level);
-    if(search.range_at(at_x) != index || !(peak.level > spur.limit - search.margin - (held ? hold_db : 0)) || search.excludes(at_x) ||
+    if(search.owner[point] != index || !(peak.level > spur.limit - search.margin - (held ? hold_db : 0)) || search.excludes(at_x) ||
        !stands_out(levels, peak, std::max(search.input.excursion - (held ? hold_db : 0), 0.0))) {
       continue;
     }
@@ -436,7 +523,7 @@ void search_range(std::vector<Spur> &spurs, Search const &search, std::size_t in
   std::optional<Spur> worst;
   for(std::size_t point = 0; point < levels.size(); ++point) {
     double const at_x = prepared.x[point];
-    if(search.range_at(at_x) != index || search.excludes(at_x) || levels[point] == -std::numeric_limits<double>::infinity()) {
+    if(search.owner[point] != index || search.excludes(at_x) || levels[point] == -std::numeric_limits<double>::infinity()) {
       continue;
     }
     if(Spur const spur = spur_at(at_x, levels[point]); !worst.has_value() || spur.margin < worst->margin) {
@@ -502,7 +589,9 @@ void report_range(MeasurementResult &out, Search const &search, std::size_t inde
   }
   if(!unseen.empty()) {
     std::string_view verb = unseen.starts_with("has") ? "" : " is";
-    if(unseen == "no carrier") {
+    if(unseen == "no points") {
+      verb = " has";
+    } else if(unseen == "no carrier") {
       verb = ":";
     }
     out.warnings.emplace_back(std::format("range {}{} {}", index + 1, verb, unseen));
@@ -658,7 +747,7 @@ void run_sem(MeasurementResult &out, MeasurementSpec const &spec, MeasurementInp
     out.warnings.emplace_back("no points in the window");
     return;
   }
-  bool const whole = window_covered(out, prepared, window);
+  bool const whole = window_covered(out, swept_of(prepared), window);
   row_of(out, "reference").x = (window.from + window.to) / 2;
   row_of(out, "reference").value = to_peak ? peak_reference(trace, window) : channel;
   std::size_t place = 0;
@@ -711,6 +800,7 @@ void run_spurious(MeasurementResult &out, MeasurementSpec const &spec, Measureme
   } else {
     row_of(out, "carrier").reason = "no carrier";
   }
+  search.assign_owners();
   std::vector<Point> const before = placed_before(input.previous, "spur");
   std::vector<Spur> spurs;
   std::vector<std::vector<double>> levels;

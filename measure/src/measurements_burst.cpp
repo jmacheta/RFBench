@@ -221,6 +221,31 @@ ThresholdSplit split_at_threshold(Prepared const &prepared, double threshold_pow
   return split;
 }
 
+/** The last point of the burst at or above the threshold. */
+std::size_t last_on_of(Prepared const &prepared, std::size_t last, double threshold_power) {
+  while(prepared.power[last] < threshold_power) {
+    --last;
+  }
+  return last;
+}
+
+/** Between the threshold crossings: the right one sits after the last on-point, so a point at the burst's end cannot extrapolate it. */
+double burst_width(Prepared const &prepared, std::pair<std::size_t, std::size_t> const &burst, double threshold_power) {
+  std::size_t const last_on = last_on_of(prepared, burst.second, threshold_power);
+  return power_crossing(prepared, last_on + 1, last_on, threshold_power) - power_crossing(prepared, burst.first - 1, burst.first, threshold_power);
+}
+
+/** % of the time on over the whole periods: the bursts but the last. */
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the threshold and the period, a power and a time
+double duty_cycle_of(Prepared const &prepared, ThresholdSplit const &split, double threshold_power, double period)
+    RFBENCH_PRE(split.complete.size() >= 2 && period > 0) {
+  double on_time = 0;
+  for(auto const &burst : split.complete | std::views::take(split.complete.size() - 1)) {
+    on_time += burst_width(prepared, burst, threshold_power);
+  }
+  return 100.0 * on_time / static_cast<double>(split.complete.size() - 1) / period;
+}
+
 /** Of the points below the threshold: ramps do not move it. */
 double median_power(Prepared const &prepared, std::vector<std::size_t> const &points) RFBENCH_PRE(!points.empty()) {
   std::vector<double> power;
@@ -259,12 +284,8 @@ void run_burst(MeasurementResult &out, MeasurementSpec const &spec, MeasurementI
     auto const [first, last] = split.complete.front();
     std::size_t const gap_start = split.complete_at.front() > 0 ? split.periods[split.complete_at.front() - 1].second + 1 : 0;
     std::size_t const fall_bound = split.complete.size() > 1 ? split.complete[1].first - 1 : point_count - 1;
-    // The right crossing sits between the last on-point and the next, so a point at the burst's end cannot extrapolate it.
-    std::size_t last_on = last;
-    while(prepared.power[last_on] < threshold_power) {
-      --last_on;
-    }
-    width = power_crossing(prepared, last_on + 1, last_on, threshold_power) - power_crossing(prepared, first - 1, first, threshold_power);
+    std::size_t const last_on = last_on_of(prepared, last, threshold_power);
+    width = burst_width(prepared, split.complete.front(), threshold_power);
     measured = burst_edges(prepared, {.first = first, .last = last_on, .gap_start = gap_start, .fall_bound = fall_bound},
                            median_power(prepared, split.off_points));
     if(auto const adjusted = off_level_excluding_ramps(prepared, split.off_points, measured.value_or(BurstEdges{})); adjusted.has_value()) {
@@ -309,7 +330,7 @@ void run_burst(MeasurementResult &out, MeasurementSpec const &spec, MeasurementI
         (begins(split.complete.back().first) - begins(split.complete.front().first)) / static_cast<double>(split.complete.size() - 1);
     row_of(out, "period").value = period;
     row_of(out, "frequency").value = 1.0 / period;
-    row_of(out, "duty_cycle").value = 100.0 * width / period;
+    row_of(out, "duty_cycle").value = duty_cycle_of(prepared, split, threshold_power, period);
   }
   // The reasons come first.
   auto const an_edge_under = [&out](double limit) {

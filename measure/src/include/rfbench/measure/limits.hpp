@@ -118,7 +118,7 @@ struct LimitResult {
 
 // The limit lines' result of one frame.
 struct LimitsReport {
-  bool passed = true; // every evaluated line passed
+  std::optional<bool> passed; // false: a line fails; true: all are evaluated and pass
   std::vector<LimitResult> lines;
 
   /**

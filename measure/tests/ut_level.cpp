@@ -10,6 +10,8 @@
 #include "rfbench/device/helpers.hpp"
 #include "rfbench/measure/level.hpp"
 
+#include "measure_internal.hpp"
+
 namespace {
 
 namespace device = rfbench::device;

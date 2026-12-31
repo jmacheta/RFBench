@@ -47,11 +47,15 @@ A peak counts only if the trace falls by the *peak excursion* (6 dB) on both sid
 | Phase noise | dBc/Hz at chosen offsets, curve, RMS jitter | within 3 dB of the noise floor the value is a bound |
 | Noise figure | noise figure of the receiver, or of a device in front | needs dBm; see below |
 | AM depth | modulation depth and frequency | zero span; an averaged trace flattens a modulation that is not triggered |
-| Burst power | power on and off, rise, fall, width, period, duty cycle | zero span; needs two whole bursts for period; the power is the mean of all points over the threshold |
+| Burst power | power on and off, rise, fall, width, period, duty cycle | zero span; needs two whole bursts for period; width is the first burst's, the duty cycle that of all whole periods; the power is the mean of all points over the threshold |
 | Gate | mean, peak and minimum inside a time gate | zero span |
 | Cable loss | one-way loss from the reflection of an open or short at the far end | S11 or S22 |
 | Filter | bandwidth, center, Q, insertion loss | S21 or S12 |
 | Compression | input level where the gain drops by 1 dB | a VNA power sweep |
+
+A spurious range or mask segment has no verdict when nothing of it was looked at: it lies in the line at 0 Hz of the
+sweep, inside the excluded range around the carrier, or between two points. Partly hidden by that line, it can only fail.
+A limit's bandwidth near an edge is taken inside the range and the span.
 
 **Noise figure:** end the input in 50 ohm at room temperature. Alone this gives the receiver's own figure. With a device of
 known gain in front it gives both; enter the receiver's own figure, measured first, to remove it. Signals in the window
@@ -71,6 +75,9 @@ Add a limit line in the Measure section (up to 8), by points or from a JSON or C
 absolute, or relative to the reference level or a marker. It is judged only where the trace is in the line's unit and
 range; otherwise it says why.
 
+A point without a value is not measured, in every verdict: a failure elsewhere stands, but nothing passes that speaks of
+such a point. That holds for the points a running sweep has not reached yet, too.
+
 The line is colored piece by piece:
 
 | Color | Meaning |
@@ -88,7 +95,7 @@ A **time domain** view of S-parameters shows the reflection along distance, with
 modes need a sweep that starts at its step (not possible on a LibreVNA from 0 Hz).
 
 **Transducers** correct for cables, preamplifiers and antennas from a table of frequency and dB (an antenna factor gives
-dBµV/m). **Level offset** adds a fixed number of dB, for example 20 for an attenuator in front.
+dBµV/m). They need a frequency axis or a zero span, and a warning says so where they are left off. **Level offset** adds a fixed number of dB, for example 20 for an attenuator in front.
 
 ## Monitoring
 
@@ -136,8 +143,12 @@ A range the device cannot reach is not measured, and the verdict covers what was
 high, the sweep uncalibrated, a window not swept whole, a setting missing on the device, or the noise too close to the
 limit (less than 12 dB below it).
 
+An occupied bandwidth over a window swept in part can fail but not pass; over points without a value it has no verdict.
+
 Each finished step is judged once. An emission near or over its limit is measured again, in zero span where the device and
 the standard allow it; that result replaces the first one.
+Of more than 32 emissions in a window the rest is not measured again: one over its limit fails the step, one near it leaves
+the step without a pass.
 
 ### Your own limits as JSON
 
@@ -172,6 +183,9 @@ it as JSON. An imported profile is always *Custom*, also one saved from a standa
 | `min_width` | of `obw` with `inside`: the narrowest that passes, Hz or widths |
 | `highest` | of `power`: the reference is the highest point, not the channel power |
 | `conditions` | `rbw`, `vbw_ratio`, `sweep_time`, `attenuation`, `ref_level`, `detector`, `trace_mode`, `sweeps`, `zero_span`; absent means as the device has it |
+
+A limit or step that the channel width leaves without a range, or a bandwidth under 1 Hz, is refused. An empty limit is
+left out only where other limits counted from the same place reach its `stop`.
 
 At most 64 steps and 64 limits. Any other key is refused. Any condition can be `{"input": "<id>"}` to be asked for before the start. The inputs
 `carrier`, `width`, `band_start` and `band_stop` are asked for where the profile uses them.

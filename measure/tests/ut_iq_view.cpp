@@ -325,23 +325,27 @@ TEST(IqViewGaps, TheFilterStartsAfreshAfterAGap) {
 }
 
 TEST(IqViewGaps, ACaptureNeverBridgesAGapOrASettingsChange) {
-  for(bool const gap : {true, false}) {
+  enum class Change : std::uint8_t { marked, jump, settings };
+  for(auto const change : {Change::marked, Change::jump, Change::settings}) {
     IqView view{{.span = 4e-3}}; // 4096 points
     Source source;
     EXPECT_TRUE(run(view, source, tone(0.5, 0, 3000)).empty());
     auto block = source.block(tone(0.25, 0, 3000));
-    if(gap) {
+    if(change == Change::marked) {
       block.gap = true;
+    } else if(change == Change::jump) {
+      ++block.sequence;
     } else {
       ++block.settings_sequence;
     }
     EXPECT_TRUE(view.add(block, iq_schema()).empty()) << "the samples before are dropped";
     auto next = source.block(tone(0.25, 0, 3000));
     next.settings_sequence = block.settings_sequence;
+    next.sequence = block.sequence + 1;
     auto const frames = view.add(next, iq_schema());
     ASSERT_EQ(frames.size(), 3U);
     EXPECT_NEAR(largest(channel(*frames[0], "amplitude")), 0.25, 1e-6);
-    EXPECT_EQ(frames[0]->gap, gap);
+    EXPECT_EQ(frames[0]->gap, change != Change::settings);
   }
 }
 

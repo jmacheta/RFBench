@@ -777,6 +777,22 @@ TEST(Measure, AViewTraceOnAnotherPointCountDeliversNothingAndKeepsTheFreeze) {
   EXPECT_NEAR(std::get<std::vector<float>>(back->frame->channels[0].data)[0], -12.596, 1e-3); // the freeze kept
 }
 
+TEST(Measure, AViewTraceOnAnotherAxisDeliversNothingUntilTheAxisIsBack) {
+  for(bool const from_the_start : {false, true}) {
+    Processor processor{mode(from_the_start ? TraceMode::view : TraceMode::average)};
+    std::ignore = processor.process(frame({-10, -10}, "dBm", 1, 100e6, 200e6), schema(), 1);
+    processor.configure(mode(TraceMode::view));
+    auto const retuned = processor.process(frame({-30, -40}, "dBm", 2, 400e6, 500e6), schema(), 1);
+    ASSERT_TRUE(retuned.has_value());
+    EXPECT_TRUE(retuned->traces.empty()) << from_the_start; // 150 MHz must not show at 450 MHz
+    EXPECT_NEAR(values_of(*retuned)[0], -30.0, 1e-6);
+    auto const back = processor.process(frame({-50, -50}, "dBm", 3, 100e6, 200e6), schema(), 1);
+    ASSERT_TRUE(back.has_value());
+    ASSERT_EQ(back->traces.size(), 1U);
+    EXPECT_NEAR(values_of(*back)[0], -10.0, 1e-6);
+  }
+}
+
 TEST(Measure, ANoiseMarkerUsesTheChannelItsOwnDetectorParameter) {
   // `trace[2]` carries its own `detector` parameter; the stream's stays trace[1]'s.
   device::Schema schema;
@@ -823,6 +839,20 @@ TEST(Measure, ATraceMathSubtractsAnotherTracesChannel) {
   auto const &values = std::get<std::vector<float>>(result->frame->channels[1].data);
   EXPECT_NEAR(values[0], 0.0, 1e-5);
   EXPECT_NEAR(values[1], 0.0, 1e-5);
+}
+
+TEST(Measure, ATraceMathBetweenTwoChannelsKeepsItsOrder) {
+  Settings settings = mode(TraceMode::clear_write);
+  settings.traces[1].mode = TraceMode::clear_write;
+  settings.traces[1].source = "trace[2]";
+  settings.traces[1].math = "-T1";
+  Processor processor{settings};
+  auto const result = processor.process(two_channel_frame({-10.0F, -30.0F}, {-15.0F, -20.0F}), schema(), 1);
+  ASSERT_TRUE(result.has_value());
+  EXPECT_EQ(result->traces.at(1).math_reason, "");
+  auto const &values = std::get<std::vector<float>>(result->frame->channels.at(1).data);
+  EXPECT_NEAR(values.at(0), -5.0, 1e-5); // T2 - T1
+  EXPECT_NEAR(values.at(1), 10.0, 1e-5);
 }
 
 TEST(Measure, ATraceMathAddsInPower) {
@@ -950,6 +980,18 @@ TEST(Measure, APointWithoutAValueStaysInNoAverageAndNoHold) {
   held.add({-30, std::numeric_limits<double>::quiet_NaN()}, "average");
   EXPECT_NEAR(held.levels()[0], -30.0, 1e-9);
   EXPECT_NEAR(held.levels()[1], -20.0, 1e-9);
+
+  // A missing value takes no share of the weight: the mean of -30 and -20 dBm in power.
+  float const mean = -22.596F;
+  Processor averaged{mode(TraceMode::average, 10)};
+  static_cast<void>(averaged.process(frame({gap}, "dBm", 1), schema(), 1));
+  static_cast<void>(averaged.process(frame({-30}, "dBm", 2), schema(), 1));
+  EXPECT_NEAR(values_of(averaged.process(frame({-20}, "dBm", 3), schema(), 1).value())[0], mean, 1e-3);
+  rfbench::measure::Hold sums;
+  for(double const level : {std::numeric_limits<double>::quiet_NaN(), -30.0, -20.0}) {
+    sums.add({level}, "average");
+  }
+  EXPECT_NEAR(sums.levels()[0], mean, 1e-3);
 }
 
 } // namespace

@@ -16,11 +16,15 @@ constexpr double bandwidth_slack = 1.01;
 constexpr double tone_db = 6;      // a point so far above the mean around it is a discrete tone
 constexpr double around_rbws = 10; // what that mean is taken over
 
-/** A point without a value counts as no power, so that a sum over it holds. */
+/** A point without a value wins no search, level -inf, and counts as no power, so that a sum over it holds. */
 Prepared prepare_trace(Trace const &trace) {
   Prepared out{.scale = Scale::db, .x = trace.x, .level = trace.level, .power = {}};
-  for(double const level : trace.level) {
-    out.power.push_back(std::isnan(level) ? 0 : to_power(level, Scale::db));
+  for(double &level : out.level) {
+    bool const gap = std::isnan(level);
+    out.power.push_back(gap ? 0 : to_power(level, Scale::db));
+    if(gap) {
+      level = -std::numeric_limits<double>::infinity();
+    }
   }
   if(!out.x.empty()) {
     out.x_min = out.x.front();
@@ -42,10 +46,8 @@ public:
     } else if(rules.noise_bandwidth > 0 && per > rules.noise_bandwidth * slack) {
       power.emplace(trace, Bandwidths{.integration = per, .noise = rules.noise_bandwidth});
     }
-    // A window as wide as the limit's own bandwidth stays inside the limit: one value.
-    low = limit.limit.start + (per / 2);
-    high = limit.limit.stop - (per / 2);
-    whole = {.from = limit.limit.start, .to = limit.limit.stop};
+    // A window as wide as the limit's own bandwidth stays inside the limit and the trace: one value.
+    allowed = {.from = std::max(limit.limit.start, trace.x_min), .to = std::min(limit.limit.stop, trace.x_max)};
   }
 
   [[nodiscard]] bool wide() const { return mean.has_value(); }
@@ -62,20 +64,14 @@ public:
     if(!power) {
       return read;
     }
-    if(high < low) {
-      return power->between(whole);
-    }
-    double const centre = std::clamp(trace.x[point], low, high);
-    return power->between({.from = centre - (per / 2), .to = centre + (per / 2)});
+    return level_within(*power, trace.x[point], per, allowed);
   }
 
 private:
   Prepared const &trace; // NOLINT(cppcoreguidelines-avoid-const-or-ref-data-members): lives for one judgement
   double per;
   double rbw;
-  double low = 0;
-  double high = 0;
-  Interval whole;
+  Interval allowed;
   std::optional<Integrated> power;
   std::optional<Integrated> mean;
 };
@@ -113,23 +109,23 @@ std::optional<double> level_of(RunLimit const &limit, std::optional<double> refe
 }
 
 void Hold::add(std::vector<double> const &levels, std::string_view trace_mode) {
-  if(levels.size() != held.size()) {
-    count = 0;
-  }
-  ++count;
-  if(count == 1 || (trace_mode != "max_hold" && trace_mode != "average")) {
+  if(levels.size() != held.size() || (trace_mode != "max_hold" && trace_mode != "average")) {
     held = levels;
+    counts.assign(levels.size(), 0);
+    std::ranges::transform(levels, counts.begin(), [](double level) { return std::isnan(level) ? 0U : 1U; });
     return;
   }
   for(std::size_t point = 0; point < held.size(); ++point) {
+    double const level = levels[point];
     if(trace_mode == "max_hold") {
-      held[point] = std::fmax(held[point], levels[point]);
-    } else if(std::isnan(held[point])) {
-      held[point] = levels[point];
-    } else if(!std::isnan(levels[point])) {
-      double const mean =
-          to_power(held[point], Scale::db) + ((to_power(levels[point], Scale::db) - to_power(held[point], Scale::db)) / static_cast<double>(count));
-      held[point] = from_power(mean, Scale::db);
+      held[point] = std::fmax(held[point], level);
+    } else if(!std::isnan(level)) {
+      if(++counts[point] == 1) {
+        held[point] = level;
+      } else {
+        double const sum = to_power(held[point], Scale::db);
+        held[point] = from_power(sum + ((to_power(level, Scale::db) - sum) / static_cast<double>(counts[point])), Scale::db);
+      }
     }
   }
 }
@@ -227,9 +223,7 @@ Emissions emissions_of(Judged const &judged, JudgeRules const &rules, double wit
   }
   std::ranges::stable_sort(out.found, {}, &Finding::margin);
   if(out.found.size() > max_emissions) {
-    if(Finding const &next = out.found[max_emissions]; next.margin < 0) {
-      out.beyond = next;
-    }
+    out.beyond = out.found[max_emissions];
     out.found.resize(max_emissions);
   }
   return out;
@@ -340,11 +334,32 @@ FinalLevel final_level(Trace const &trace, JudgeRules const &rules, double at_x,
   auto const judged = judge_trace(trace, here);
   double const near = std::max(rules.rbw, bandwidth.value_or(0) / 2);
   FinalLevel out;
+  bool holed = false;
   for(std::size_t point = 0; point < judged.x.size(); ++point) {
-    if(std::abs(judged.x[point] - at_x) <= near && !std::isnan(judged.margin[point]) && (!out.found || judged.margin[point] < out.found->margin)) {
+    if(std::abs(judged.x[point] - at_x) > near) {
+      continue;
+    }
+    holed = holed || (std::isnan(trace.level[point]) && std::ranges::any_of(here.limits, [&](RunLimit const &limit) {
+                        return level_of(limit, rules.reference, trace.x[point]).has_value();
+                      }));
+    if(!std::isnan(judged.margin[point]) && (!out.found || judged.margin[point] < out.found->margin)) {
       out.found = finding_at(judged, point);
       out.found->x = at_x;
     }
+  }
+  if(holed && (!out.found || out.found->passed())) {
+    out.found.reset();
+    out.warnings.emplace_back("no level at points beside the emission, a passing level is not decided");
+  }
+  return out;
+}
+
+Occupied judge_occupied(ProfileStep const &step, Trace const &trace, RunInputs const &inputs) {
+  Occupied out{.window = step.down_db ? window_below_peak(trace, *step.down_db) : occupied_window(trace, step.percent),
+               .fits = {},
+               .holed = std::ranges::any_of(trace.level, [](double level) { return std::isnan(level); })};
+  if(out.window && !out.holed) { // a hole moves the edges outwards or hides power
+    out.fits = fits_inside(step, *out.window, inputs);
   }
   return out;
 }

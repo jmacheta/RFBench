@@ -231,7 +231,7 @@ public:
 
 private:
   std::vector<double> held;
-  std::size_t count = 0;
+  std::vector<std::size_t> counts; // values each point has had
 };
 
 /** What a trace is judged with. */
@@ -278,7 +278,7 @@ struct Finding {
 
 struct Emissions {
   std::vector<Finding> found;    // the smallest margin first, at most `max_emissions`
-  std::optional<Finding> beyond; // over its limit, but no longer in the list
+  std::optional<Finding> beyond; // the first no longer in the list
 };
 
 /**
@@ -308,7 +308,7 @@ struct RunWindow {
   measure::Trace trace;                            // as far as it was swept, dBm
   std::vector<std::optional<double>> margins = {}; // per limit of the run
   std::optional<measure::Finding> worst;
-  std::optional<measure::Finding> beyond = std::nullopt; // over the limit, not among the emissions
+  std::optional<measure::Finding> beyond = std::nullopt; // the first not among the emissions
   double rbw = 0;                                        // planned, then of its last sweep
   std::size_t parts = 1;                                 // sweeps it takes to cover the span
 };
@@ -473,6 +473,15 @@ struct FinalLevel {
     RFBENCH_PRE((step.inside != "width" && step.inside != "channel") || inputs.width.has_value())
         RFBENCH_PRE(step.inside != "channel" || inputs.carrier.has_value())
             RFBENCH_PRE(step.inside != "band" || (inputs.band_start.has_value() && inputs.band_stop.has_value()));
+
+struct Occupied {
+  std::optional<Interval> window; // nullopt: there is none
+  std::optional<bool> fits;       // nullopt: it asks for nothing, or the trace has points without a value
+  bool holed = false;             // points without a value
+};
+
+/** The occupied bandwidth as the step takes it, and whether it fits. */
+[[nodiscard]] Occupied judge_occupied(ProfileStep const &step, Trace const &trace, RunInputs const &inputs);
 
 inline constexpr std::size_t max_result_points = 32768;
 

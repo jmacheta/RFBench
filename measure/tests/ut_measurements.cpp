@@ -687,7 +687,48 @@ TEST(Measurements, SayWhatAGapDoes) {
       EXPECT_TRUE(result.value.has_value());
     } else {
       EXPECT_TRUE(mentions(result, row.gap_warning));
+      if(row.gap_warning == "the trace has points without a value") {
+        EXPECT_FALSE(result.value.has_value());
+        EXPECT_NE(result.passed, true);
+      }
     }
+  }
+}
+
+TEST(Measurements, ALimitOverAGapDoesNotPass) {
+  for(Case const &row : cases()) {
+    if(row.id != "channel_power" && row.id != "aclr" && row.id != "obw") {
+      continue;
+    }
+    SCOPED_TRACE(row.id);
+    auto spec = row.spec;
+    if(row.id == "aclr") {
+      for(auto &adjacent : spec.fields["adjacent"]) {
+        adjacent["limit"] = 1e9;
+      }
+    } else {
+      spec.fields["limit"] = 1e9; // generous: only the gap keeps it from passing
+    }
+    EXPECT_EQ(run(spec, clean_frame(row.domain, row.levels)).passed, true);
+    auto const gapped = [&row](double at_x) {
+      return std::abs(at_x - row.gap_at) < 0.5 ? std::numeric_limits<double>::quiet_NaN() : row.levels(at_x);
+    };
+    EXPECT_NE(run(spec, clean_frame(row.domain, gapped)).passed, true);
+  }
+}
+
+// No limit hangs on these: the points beside the hole are joined, and the value is read from that line.
+TEST(Measurements, AnEdgeInAHoleIsReadFromThePointsBesideIt) {
+  for(Case const &row : cases()) {
+    if(row.id != "filter" && row.id != "compression") {
+      continue;
+    }
+    SCOPED_TRACE(row.id);
+    double const edge = row.id == "filter" ? 470 : -8;
+    auto const holed = [&row, edge](double at_x) {
+      return std::abs(at_x - edge) < 0.01 ? std::numeric_limits<double>::quiet_NaN() : row.levels(at_x);
+    };
+    row.truth(run(row.spec, clean_frame(row.domain, holed)));
   }
 }
 
@@ -1084,6 +1125,19 @@ TEST(Limits, ASpurRangeFromTheCarrierInWidthsInDbcAndPerBandwidth) {
   EXPECT_DOUBLE_EQ(value_of(row_of(result, "range2").x), 300);
   EXPECT_NEAR(value_of(row_of(result, "range3").value), -55 + (10 * std::log10(3.0)), 1e-3);
   EXPECT_EQ(result.passed, false);
+}
+
+TEST(Measurements, AToiProductIsNeverTheToneItself) {
+  auto const input = clean_frame(Domain::spectrum, tones({{380, -60}, {400, -20}, {420, -20}, {440, -60}}));
+  // The window is wider than the tones are apart: -20 + (-20 - (-60)) / 2.
+  auto const result = run(of("toi", R"({"window":100})"), input);
+  EXPECT_NEAR(number(result, "toi_lower"), 0, 1e-4);
+  EXPECT_NEAR(number(result, "toi_upper"), 0, 1e-4);
+  EXPECT_DOUBLE_EQ(value_of(row_of(result, "im3_lower").x), 380);
+  // Both given tones find the one signal.
+  auto const one = run(of("toi", R"({"tone1":395,"tone2":405,"window":100})"), clean_frame(Domain::spectrum, tones({{400, -20}})));
+  EXPECT_FALSE(one.value.has_value());
+  EXPECT_EQ(one.reason, "the tones are equal");
 }
 
 } // namespace

@@ -102,8 +102,8 @@ struct Result {
   std::vector<std::vector<double>> delay;       // the group delay of each channel of the frame in s, empty for a real one
   std::vector<std::vector<double>> unwrap;      // the unwrapped phase likewise, in °
   std::optional<TimeDomainResult> time_domain;  // the time domain's result, when the settings turn it on
-  bool corrected = false;                       // whether a correction applies to the frame
-  std::vector<std::string> correction_warnings; // why points of the corrected trace have no value
+  bool corrected = false;                       // whether a correction applies to the frame or says why not
+  std::vector<std::string> correction_warnings; // why points have no value, why a correction is left off
 };
 
 // The state of an input level warning.
@@ -117,9 +117,9 @@ struct InputWarning {
 };
 
 /**
- * The input level warning of one frame: the maximum of the frame's `dBm` real channels against the value of the schema
- * parameter tagged `device.max_input_level`; `over` at or above the maximum, `near` within 10 dB below it. Channels in
- * any other unit are skipped, not converted.
+ * The input level warning of one frame: the maximum of the frame's real channels in a unit of power or voltage, taken to dBm,
+ * against the value of the schema parameter tagged `device.max_input_level`; `over` at or above the maximum, `near` within
+ * 10 dB below it. Other channels are skipped.
  *
  * @param frame the device's raw frame
  * @param schema the device's schema, for the tag
@@ -187,7 +187,7 @@ public:
 
   /**
    * Replaces the settings; a change of a trace's mode, source or count restarts that trace's average or hold, a switch
-   * to `view` freezes its last result. A marker that does not track keeps its place when the new settings hold it
+   * to `view` freezes its last result, shown on its own axis only. A marker that does not track keeps its place when the new settings hold it
    * unchanged.
    *
    * @param settings checked settings
@@ -264,8 +264,10 @@ private:
     device::Values held_provenance{};
     std::vector<double> held{}; // the power average or the hold of a real source channel
     std::vector<std::complex<double>> held_complex{};
+    std::vector<std::uint64_t> held_counts{};                // of an average: the values each point has had
     std::shared_ptr<device::Channel const> last_delivered{}; // the last delivered channel, for a switch to view
     std::shared_ptr<device::Channel const> frozen{};         // the view trace's frozen result
+    device::Axis shown_x{};                                  // of last_delivered and frozen
     std::uint64_t frozen_count = 0;
     std::uint64_t frozen_sweeps = 0;
   };
@@ -340,6 +342,8 @@ private:
     std::array<TraceState, trace_limit> states{};
     std::optional<MeasurementResult> measured{};
     std::optional<LimitsReport> limits_before{};
+    device::Axis axis{}; // of the frame those two come from
+    device::Values provenance{};
     std::shared_ptr<device::Frame const> processed{}; // the last frame delivered for the client, before the math
     Positions processed_places{};
   };

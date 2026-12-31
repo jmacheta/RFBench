@@ -180,7 +180,13 @@ CorrectedFrame apply_transducers(std::shared_ptr<device::Frame const> const &fra
                                  std::vector<TransducerSpec> const &chain, TransducerSum *sum, double level_offset) {
   CorrectedFrame out{.frame = frame, .applied = false, .warnings = {}};
   bool const zero_span = frame->x.unit == "s";
-  bool const chained = std::ranges::any_of(chain, &TransducerSpec::enabled) && (frame->x.unit == "Hz" || zero_span);
+  bool const enabled = std::ranges::any_of(chain, &TransducerSpec::enabled);
+  bool const chained = enabled && (frame->x.unit == "Hz" || zero_span) && !frame->y.has_value();
+  if(enabled && !chained && std::ranges::any_of(frame->channels, [](device::Channel const &channel) {
+       return !is_complex(channel) && scale_of(channel.unit) != Scale::plain;
+     })) {
+    out.warnings.emplace_back("the transducer chain needs a frequency axis");
+  }
   if((!chained && level_offset == 0) || frame->y.has_value()) {
     return out;
   }

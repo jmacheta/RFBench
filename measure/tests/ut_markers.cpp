@@ -321,6 +321,15 @@ TEST(Measure, ANoiseMarkerSaysSoWhenTheProvenanceLacksATerm) {
   auto const without = markers_with(input, {noise}, no_rbw);
   EXPECT_FALSE(without[0].noise.has_value());
   EXPECT_EQ(without[0].warnings, std::vector<std::string>{"no RBW in the provenance"});
+  // 0 is as missing: no result without an RBW, the ratio 1 with a warning.
+  rfbench::measure::Provenance const zero_rbw{.rbw = 0.0, .enbw_ratio = 1.0, .detector = "sample", .device_trace_mode = ""};
+  auto const nothing = markers_with(input, {noise}, zero_rbw);
+  EXPECT_FALSE(nothing[0].noise.has_value());
+  EXPECT_EQ(nothing[0].warnings, std::vector<std::string>{"no RBW in the provenance"});
+  rfbench::measure::Provenance const zero_enbw{.rbw = 1000.0, .enbw_ratio = 0.0, .detector = "sample", .device_trace_mode = ""};
+  auto const one = markers_with(input, {noise}, zero_enbw);
+  EXPECT_NEAR(one[0].noise.value_or(0), -127.49, 1e-2);
+  EXPECT_EQ(one[0].warnings, std::vector<std::string>{"no ENBW ratio, using 1"});
   // A detector the rule does not correct.
   rfbench::measure::Provenance const peak{.rbw = 1000.0, .enbw_ratio = std::nullopt, .detector = "peak", .device_trace_mode = ""};
   auto const unsupported = markers_with(input, {noise}, peak);
@@ -623,13 +632,13 @@ TEST(Measure, AnOffMarkerStillPlacesTheMarkerRelativeToOne) {
   off.enabled = false;
   settings.markers = {off, marker("M2", MarkerKind::next_peak, "M1")};
   Processor processor{settings};
-  // Peaks −5 at x 1–2 and −10 at x 4–5 over a −30 valley: both plateaus place at their first point, x = 1 and x = 4.
-  auto const result = processor.process(frame({-30.0F, -5.0F, -5.0F, -30.0F, -10.0F, -10.0F, -30.0F}), schema(), 1);
+  // Peaks −5 at x 1–3 and −10 at x 5–7 over a −30 valley: a plateau is placed at its middle, x = 2 and x = 6.
+  auto const result = processor.process(frame({-30.0F, -5.0F, -5.0F, -5.0F, -30.0F, -10.0F, -10.0F, -10.0F, -30.0F}), schema(), 1);
   ASSERT_TRUE(result.has_value());
   ASSERT_EQ(result->markers.size(), 1U); // only the on marker reads
   EXPECT_EQ(result->markers[0].id, "M2");
   ASSERT_TRUE(result->markers[0].found);
-  EXPECT_EQ(result->markers[0].x, 4.0); // the peak below M1's
+  EXPECT_EQ(result->markers[0].x, 6.0); // the peak below M1's
   ASSERT_TRUE(result->markers[0].y.has_value());
   EXPECT_NEAR(*result->markers[0].y, -10.0, 1e-3);
 }

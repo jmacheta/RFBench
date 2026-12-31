@@ -35,7 +35,7 @@ TEST(Measure, AnUpperLineFailsWhereTheLevelIsAboveIt) {
   ASSERT_EQ(line->ranges.size(), 1U);
   EXPECT_DOUBLE_EQ(line->ranges[0].start, 0.0);
   EXPECT_DOUBLE_EQ(line->ranges[0].end, 4.0);
-  EXPECT_FALSE(result->limits->passed);
+  EXPECT_EQ(result->limits->passed, false);
 }
 
 TEST(Measure, ALowerLineFailsWhereTheLevelIsBelowIt) {
@@ -51,7 +51,7 @@ TEST(Measure, ALowerLineFailsWhereTheLevelIsBelowIt) {
   ASSERT_TRUE(line->worst_margin.has_value());
   EXPECT_DOUBLE_EQ(*line->worst_margin, 10.0);
   EXPECT_TRUE(line->ranges.empty());
-  EXPECT_TRUE(result->limits->passed);
+  EXPECT_EQ(result->limits->passed, true);
   Settings above = with_limits({limit_line("L1", {{0, -30}, {4, -30}})});
   above.limits[0].kind = rfbench::measure::LimitKind::lower;
   processor.configure(std::move(above));
@@ -172,7 +172,7 @@ TEST(Measure, ARelativeLineFollowsTheReferenceLevel) {
   ASSERT_TRUE(second != nullptr);
   EXPECT_FALSE(second->evaluated);
   EXPECT_EQ(second->reason, "no reference level in the provenance");
-  EXPECT_TRUE(skipped->limits->passed);
+  EXPECT_FALSE(skipped->limits->passed.has_value());
 }
 
 TEST(Measure, AStepOfARelativeLineIsFoundThroughTheRoundingOfItsShift) {
@@ -240,7 +240,7 @@ TEST(Measure, ARelativeLineOnALinearUnitChannelIsSkipped) {
   ASSERT_TRUE(line != nullptr);
   EXPECT_FALSE(line->evaluated);
   EXPECT_EQ(line->reason, "a relative line needs a dB-scale channel");
-  EXPECT_TRUE(result->limits->passed);
+  EXPECT_FALSE(result->limits->passed.has_value());
 }
 
 TEST(Measure, ARelativeLineFollowsAMarkerAndShiftsWithIt) {
@@ -294,7 +294,7 @@ TEST(Measure, ARelativeLineSkipsAMarkerOnAnotherChannel) {
   ASSERT_TRUE(line != nullptr);
   EXPECT_FALSE(line->evaluated);
   EXPECT_EQ(line->reason, "the reference marker is on another channel");
-  EXPECT_TRUE(result->limits->passed);
+  EXPECT_FALSE(result->limits->passed.has_value());
 }
 
 TEST(Measure, ALineWithAnotherUnitIsSkippedWithAReason) {
@@ -306,7 +306,7 @@ TEST(Measure, ALineWithAnotherUnitIsSkippedWithAReason) {
   ASSERT_TRUE(line != nullptr);
   EXPECT_FALSE(line->evaluated);
   EXPECT_EQ(line->reason, "the line's unit is not the trace's unit");
-  EXPECT_TRUE(result->limits->passed);
+  EXPECT_FALSE(result->limits->passed.has_value());
 }
 
 TEST(Measure, AComplexChannelIsComparedAtItsDbMagnitude) {
@@ -349,7 +349,7 @@ TEST(Measure, PointsOutsideTheLineAreNotEvaluatedAndALineOutsideTheTraceCarriesN
   auto const &outside = result->limits->lines[1];
   EXPECT_FALSE(outside.evaluated);
   EXPECT_EQ(outside.reason, "the line's x range holds no trace point");
-  EXPECT_FALSE(result->limits->passed); // the first line fails, the second takes no part
+  EXPECT_EQ(result->limits->passed, false); // the first line fails, the second takes no part
 }
 
 TEST(Measure, TheLimitLinesAreChecked) {
@@ -479,7 +479,7 @@ TEST(Measure, APhaseLimitLineFailsWhereThePhaseIsAboveIt) {
   ASSERT_EQ(line->ranges.size(), 1U);
   EXPECT_DOUBLE_EQ(line->ranges[0].start, 1.0);
   EXPECT_DOUBLE_EQ(line->ranges[0].end, 2.0);
-  EXPECT_FALSE(result->limits->passed);
+  EXPECT_EQ(result->limits->passed, false);
 }
 
 TEST(Measure, AFormatOnARealChannelIsSkippedWithAReason) {
@@ -493,7 +493,7 @@ TEST(Measure, AFormatOnARealChannelIsSkippedWithAReason) {
   ASSERT_TRUE(line != nullptr);
   EXPECT_FALSE(line->evaluated);
   EXPECT_EQ(line->reason, "the format needs a complex channel");
-  EXPECT_TRUE(result->limits->passed);
+  EXPECT_FALSE(result->limits->passed.has_value());
 }
 
 TEST(Measure, ADelayLimitLineComparesTheGroupDelay) {
@@ -538,7 +538,7 @@ TEST(Measure, ARippleBandMeasuresThePeakToPeakAndFailsAboveItsMax) {
   auto const result = processor.process(input, schema(), 1);
   ASSERT_TRUE(result.has_value());
   ASSERT_TRUE(result->ripple.has_value());
-  EXPECT_FALSE(result->ripple->passed);
+  EXPECT_EQ(result->ripple->passed, false);
   ASSERT_EQ(result->ripple->tables.size(), 1U);
   auto const &table = result->ripple->tables[0];
   EXPECT_EQ(table.id, "R1");
@@ -602,7 +602,7 @@ TEST(Measure, AnSwrPointAtOrAboveOneFailsAnUpperLine) {
   ASSERT_EQ(line->ranges.size(), 1U);
   EXPECT_DOUBLE_EQ(line->ranges[0].start, 0.0);
   EXPECT_DOUBLE_EQ(line->ranges[0].end, 0.0);
-  EXPECT_FALSE(result->limits->passed);
+  EXPECT_EQ(result->limits->passed, false);
 }
 
 TEST(Measure, ARippleBandHoldingSwrAtOrAboveOneMeasuresInfinity) {
@@ -615,7 +615,7 @@ TEST(Measure, ARippleBandHoldingSwrAtOrAboveOneMeasuresInfinity) {
   auto const result = processor.process(input, schema(), 1);
   ASSERT_TRUE(result.has_value());
   ASSERT_TRUE(result->ripple.has_value());
-  EXPECT_FALSE(result->ripple->passed);
+  EXPECT_EQ(result->ripple->passed, false);
   ASSERT_EQ(result->ripple->tables.size(), 1U);
   auto const &table = result->ripple->tables[0];
   EXPECT_TRUE(table.evaluated);
@@ -665,6 +665,48 @@ TEST(Measure, AnUnwrapOrDelayRippleTableMeasuresThatFormat) {
   };
   EXPECT_NEAR(run(rfbench::measure::SFormat::unwrap), 8 * 36.0, 1e-3);
   EXPECT_NEAR(run(rfbench::measure::SFormat::delay), 0.0, 1e-12);
+}
+
+TEST(Measure, AComplexPointWithoutAValueGivesNoPassToALineOrABand) {
+  float const none = std::numeric_limits<float>::quiet_NaN();
+  auto const run = [](std::vector<std::complex<float>> const &values, double line_stop, std::optional<std::uint32_t> swept = std::nullopt) {
+    Settings settings = with_limits({limit_line("L1", {{0, -3}, {line_stop, -3}}, "dB")});
+    settings.ripple = {{.id = "R1", .name = "", .bands = {{.f1 = 0, .f2 = line_stop, .max = 1}}}};
+    Processor processor{std::move(settings)};
+    auto input = std::make_shared<Frame>(*complex_frame(values));
+    input->swept = swept;
+    return processor.process(input, schema(), 1).value();
+  };
+  // -20 dB everywhere: under the -3 dB line, with no ripple.
+  for(std::complex<float> const hole : {std::complex<float>{none, 0}, std::complex<float>{0, none}}) {
+    auto const inside = run({{0.1F, 0}, {0.1F, 0}, hole}, 2);
+    EXPECT_FALSE(inside.limits.value().lines.at(0).evaluated);
+    EXPECT_FALSE(inside.ripple.value().tables.at(0).evaluated);
+    auto const outside = run({{0.1F, 0}, {0.1F, 0}, hole}, 1);
+    EXPECT_TRUE(outside.limits.value().lines.at(0).evaluated);
+    EXPECT_TRUE(outside.ripple.value().tables.at(0).evaluated);
+  }
+  // A failure beside the gap stands: 0 dB is over the line and 20 dB of ripple.
+  auto const failing = run({{1, 0}, {0.1F, 0}, {none, none}}, 2);
+  EXPECT_TRUE(failing.limits.value().lines.at(0).evaluated);
+  EXPECT_FALSE(failing.limits.value().lines.at(0).passed);
+  EXPECT_TRUE(failing.ripple.value().tables.at(0).evaluated);
+  EXPECT_FALSE(failing.ripple.value().tables.at(0).passed);
+  // A running sweep is not judged as passed before the line was swept.
+  auto const running = run({{0.1F, 0}, {none, none}, {none, none}}, 2, 1);
+  EXPECT_FALSE(running.limits.value().lines.at(0).evaluated);
+  EXPECT_FALSE(running.limits.value().passed.has_value());
+}
+
+TEST(Measure, ADelayLineBesideAGapIsNotPassed) {
+  // The delay at x 1 reads over the gap at x 2, which lies past the line's end.
+  Settings settings = with_limits({limit_line("L1", {{0, 1}, {1, 1}}, "s")});
+  settings.limits[0].format = rfbench::measure::SFormat::delay;
+  settings.delay_aperture = {.value = 1};
+  Processor processor{std::move(settings)};
+  float const none = std::numeric_limits<float>::quiet_NaN();
+  auto const result = processor.process(complex_frame({{1, 0}, {1, 0}, {none, none}}), schema(), 1).value();
+  EXPECT_FALSE(result.limits.value().lines.at(0).evaluated);
 }
 
 TEST(Measure, ALogLineIsLinearInTheLogOfXAndARelativeLinesGapMovesWithItsMarker) {
@@ -846,6 +888,35 @@ TEST(Measure, ASweepUnderWayAndANewLineLeaveNoStateOnTheLimitLines) {
   settings.limits[0].points = {{0, -10.25}, {10, -10.25}};
   processor.configure(settings);
   EXPECT_EQ(state_of(frame({-10.5F, -10.5F}, "dBm", 4, 0, 10)), rfbench::measure::LineState::close);
+}
+
+TEST(Measure, AChangedDeviceSettingForgetsWhatTheFrameBeforeHeld) {
+  auto const sweep_of = [](float level, std::size_t top, double att, double stop, std::uint64_t sequence) {
+    std::vector<float> levels(11, level);
+    levels[top] += 0.1F;
+    return frame(std::move(levels), "dBm", sequence, 0, stop, {{"rbw", 1.0}, {"att", att}});
+  };
+  Settings settings = mode(TraceMode::clear_write);
+  settings.measurement = spec_of("channel_power", R"({"start":0,"stop":10,"limit":-10.5})");
+  settings.limits = {limit_line("l1", {{0, -20.5}, {10, -20.5}})};
+  settings.markers = {marker("m1", MarkerKind::peak)};
+  settings.markers.front().track = false;
+  // Another attenuation, another span, and none: -10 dBm fails at -10.5, -11.1 dBm is only 0.6 dB under it.
+  for(auto const &[att, stop, kept] : {std::tuple{20.0, 10.0, false}, std::tuple{10.0, 10.5, false}, std::tuple{10.0, 10.0, true}}) {
+    Processor processor{settings};
+    auto const first = processor.process(sweep_of(-20.0F, 3, 10.0, 10, 1), schema(), 1).value();
+    ASSERT_EQ(first.measurement.value().passed, false);
+    auto partial = std::make_shared<Frame>(*sweep_of(-30.0F, 3, 30.0, 10, 2));
+    partial->swept = 1;
+    std::ignore = processor.process(partial, schema(), 1);
+    auto const next = processor.process(sweep_of(-21.1F, 7, att, stop, 3), schema(), 1).value();
+    EXPECT_EQ(next.measurement.value().passed, !kept) << att << ' ' << stop;
+    EXPECT_EQ(next.limits.value().lines[0].segments[0].state, kept ? rfbench::measure::LineState::fail : rfbench::measure::LineState::close)
+        << att << ' ' << stop;
+    if(stop == 10.0) {
+      EXPECT_DOUBLE_EQ(next.markers.front().x, 3.0) << att;
+    }
+  }
 }
 
 } // namespace

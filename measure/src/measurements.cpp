@@ -69,9 +69,9 @@ Band band_of(Prepared const &prepared, double edge_low, double edge_high) RFBENC
 }
 
 /** An end point stands for half a spacing beyond it. */
-bool covers(Prepared const &prepared, Interval window) {
-  double const slack = spacing_of(prepared) / 2;
-  return window.from >= prepared.x_min - slack && window.to <= prepared.x_max + slack;
+bool covers(Swept const &swept, Interval window) {
+  double const slack = swept.spacing / 2;
+  return window.from >= swept.span.from - slack && window.to <= swept.span.to + slack;
 }
 
 Point at_point(Prepared const &prepared, std::size_t point) { return {.x = prepared.x[point], .y = prepared.level[point]}; }
@@ -83,8 +83,8 @@ Interval around(double centre, double width) { return {.from = centre - (width /
 
 } // namespace
 
-bool window_covered(MeasurementResult &out, Prepared const &prepared, Interval window) {
-  bool const whole = covers(prepared, window);
+bool window_covered(MeasurementResult &out, Swept const &swept, Interval window) {
+  bool const whole = covers(swept, window);
   if(!whole) {
     out.warnings.emplace_back("the window is partly outside the span");
   }
@@ -270,7 +270,7 @@ void run_channel_power(MeasurementResult &out, MeasurementSpec const &spec, Meas
   }
   out.value = from_power(band.power, prepared.scale);
   // A density over the whole window would count what was not swept as silent.
-  bool const whole = window_covered(out, prepared, window);
+  bool const whole = window_covered(out, swept_of(prepared), window);
   if(whole && window.to > window.from) {
     row_of(out, "density").value = density_db(band.power, window.width());
   }
@@ -296,9 +296,9 @@ void run_aclr(MeasurementResult &out, MeasurementSpec const &spec, MeasurementIn
     return;
   }
   row_of(out, "channel_power").value = from_power(main.power, prepared.scale);
-  bool const whole = window_covered(out, prepared, window);
+  bool const whole = window_covered(out, swept_of(prepared), window);
   // A band the sweep does not hold as a whole counts as empty.
-  auto const side = [&prepared](Interval part) { return covers(prepared, part) ? band_of(prepared, part.from, part.to) : Band{}; };
+  auto const side = [&prepared](Interval part) { return covers(swept_of(prepared), part) ? band_of(prepared, part.from, part.to) : Band{}; };
   for(std::size_t place = 0; place < bands.size(); ++place) {
     auto const &[offset, bandwidth, relative, limit] = bands[place];
     bool outside = false;
@@ -411,6 +411,16 @@ void run_obw(MeasurementResult &out, MeasurementSpec const &spec, MeasurementInp
   }
 }
 
+namespace {
+
+/** dB per Hz of the band's mean power. The correction is for the level of one sample; the mean of several needs none. */
+double mean_density(Band const &noise, Prepared const &prepared, Provenance const &prov, double correction) RFBENCH_PRE(noise.count > 0) {
+  bool const mean_of_samples = prov.detector == "sample" && noise.count > 1;
+  return density_db(noise.sum / static_cast<double>(noise.count), prepared.noise_bandwidth) + (mean_of_samples ? 0.0 : correction);
+}
+
+} // namespace
+
 void run_cnr(MeasurementResult &out, MeasurementSpec const &spec, MeasurementInput const &input) {
   Prepared const &prepared = input.prepared;
   Provenance const &prov = input.prov;
@@ -424,11 +434,11 @@ void run_cnr(MeasurementResult &out, MeasurementSpec const &spec, MeasurementInp
     return;
   }
   Band const noise = band_of(prepared, noise_window.from, noise_window.to);
-  if(noise.count == 0 || !covers(prepared, noise_window)) {
+  if(noise.count == 0 || !covers(swept_of(prepared), noise_window)) {
     out.warnings.emplace_back("the noise band is outside the span");
     return;
   }
-  window_covered(out, prepared, window);
+  window_covered(out, swept_of(prepared), window);
   row_of(out, "carrier").value = from_power(carrier.power, prepared.scale);
   row_of(out, "noise").value = from_power(noise.power, prepared.scale);
   auto const correction = noise_correction(prov, input.mode, out.warnings);
@@ -436,10 +446,7 @@ void run_cnr(MeasurementResult &out, MeasurementSpec const &spec, MeasurementInp
   if(!correction.has_value()) {
     return;
   }
-  // The correction is for the level of one sample; the mean power of several needs none.
-  bool const mean_of_samples = prov.detector == "sample" && noise.count > 1;
-  double const density =
-      density_db(noise.sum / static_cast<double>(noise.count), prepared.noise_bandwidth) + (mean_of_samples ? 0.0 : correction.value());
+  double const density = mean_density(noise, prepared, prov, correction.value());
   row_of(out, "density").value = density;
   if(window.to <= window.from) {
     out.warnings.emplace_back("the carrier window holds no bandwidth");
@@ -473,9 +480,7 @@ void run_noise_figure(MeasurementResult &out, MeasurementSpec const &spec, Measu
   if(!correction.has_value()) {
     return;
   }
-  bool const mean_of_samples = prov.detector == "sample" && noise.count > 1;
-  double const density =
-      density_db(noise.sum / static_cast<double>(noise.count), prepared.noise_bandwidth) + (mean_of_samples ? 0.0 : correction.value());
+  double const density = mean_density(noise, prepared, prov, correction.value());
   row_of(out, "density").value = density;
   double const gain = number_of_field(spec, "gain");
   double const whole = density - gain - thermal_density;
@@ -623,8 +628,7 @@ void run_toi_side(MeasurementResult &out, Intermod const &intermod, Side const &
     refuse("outside span");
     return;
   }
-  // 2f1 − f2 is known to one and a half spacings.
-  auto const found = search_at(prepared, expected, std::max(intermod.window, 1.5 * spacing_of(prepared)));
+  auto const found = search_at(prepared, expected, intermod.window);
   if(!found.has_value()) {
     refuse("no value");
     return;
@@ -688,7 +692,7 @@ std::optional<std::array<Tone, 2>> tones_of(MeasurementResult &out, MeasurementS
 /** IM3 products at 2f1 − f2 and 2f2 − f1. */
 void run_toi(MeasurementResult &out, MeasurementSpec const &spec, MeasurementInput const &input) {
   Prepared const &prepared = input.prepared;
-  Intermod const intermod{.input = input, .noise = noise_of(prepared.level), .window = number_of_field(spec, "window")};
+  Intermod intermod{.input = input, .noise = noise_of(prepared.level), .window = number_of_field(spec, "window")};
   auto const found_tones = tones_of(out, spec, input, intermod.window);
   if(!found_tones.has_value()) {
     return;
@@ -706,6 +710,13 @@ void run_toi(MeasurementResult &out, MeasurementSpec const &spec, MeasurementInp
   }
   Tone const &low = tones[0].x <= tones[1].x ? tones[0] : tones[1];
   Tone const &high = tones[0].x <= tones[1].x ? tones[1] : tones[0];
+  if(!(low.x < high.x)) {
+    out.warnings.emplace_back("the tones are equal");
+    return;
+  }
+  constexpr double product_spacings = 1.5;
+  // 2f1 − f2 is known to one and a half spacings; half a tone spacing away is the tone's side.
+  intermod.window = std::min(std::max(intermod.window, product_spacings * spacing_of(prepared)), std::nextafter((high.x - low.x) / 2, 0.0));
   run_toi_side(out, intermod, {.name = "lower", .expected = (2 * low.x) - high.x, .near_level = low.level, .far_level = high.level});
   run_toi_side(out, intermod, {.name = "upper", .expected = (2 * high.x) - low.x, .near_level = high.level, .far_level = low.level});
   auto const sides_of = [&out](Bound bound) {
@@ -771,13 +782,10 @@ void run_peak_table(MeasurementResult &out, MeasurementSpec const &spec, Measure
 namespace {
 
 /** With a warning where it is a guess or the points miss signals. */
-void set_noise_bandwidth(MeasurementResult &out, Prepared &prepared, double rbw, std::optional<double> enbw_ratio) RFBENCH_PRE(rbw > 0) {
+void set_noise_bandwidth(MeasurementResult &out, Prepared &prepared, Provenance const &prov) RFBENCH_PRE(prov.rbw.value_or(0) > 0) {
   constexpr double rounding = 1.01; // a spacing of one RBW is fine, whatever the grid's rounding
-  bool const known = enbw_ratio.has_value() && *enbw_ratio > 0;
-  prepared.noise_bandwidth = rbw * (known ? *enbw_ratio : 1.0);
-  if(!known) {
-    out.warnings.emplace_back("no ENBW ratio, using 1");
-  }
+  prepared.noise_bandwidth = noise_bandwidth_of(prov, out.warnings).value_or(1);
+  double const rbw = prov.rbw.value_or(0);
   if((prepared.x_max - prepared.x_min) > rounding * rbw * static_cast<double>(prepared.x.size() - 1)) {
     out.warnings.emplace_back("point spacing above RBW: a narrow signal between the points is missed");
   }
@@ -854,12 +862,13 @@ bool prepare(MeasurementResult &out, Method const &method, MeasurementSpec const
     return false;
   }
   if(!zero_span) {
-    auto const line = static_cast<std::ptrdiff_t>(zero_line(prepared.x, prepared.level));
+    prepared.hidden = zero_line(prepared.x, prepared.level);
+    auto const line = static_cast<std::ptrdiff_t>(prepared.hidden);
     std::fill_n(prepared.level.begin(), line, -std::numeric_limits<double>::infinity());
     std::fill_n(prepared.power.begin(), line, 0.0);
   }
   if(method.noise_bandwidth) {
-    set_noise_bandwidth(out, prepared, *input.prov.rbw, input.prov.enbw_ratio);
+    set_noise_bandwidth(out, prepared, input.prov);
   }
   return true;
 }

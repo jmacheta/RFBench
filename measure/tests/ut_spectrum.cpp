@@ -193,10 +193,10 @@ TEST(IqSpectrumStream, NoFftMixesSamplesAcrossAChange) {
   };
   std::array<Change, 6> const changes = {{
       {.name = "gap", .apply = [](Source &, device::Frame &frame) { frame.gap = true; }, .gap = true},
-      {.name = "sequence jump", .apply = [](Source &, device::Frame &frame) { ++frame.sequence; }, .gap = false},
+      {.name = "sequence jump", .apply = [](Source &, device::Frame &frame) { ++frame.sequence; }, .gap = true},
       {.name = "settings", .apply = [](Source &, device::Frame &frame) { ++frame.settings_sequence; }, .gap = false},
       {.name = "center", .apply = [](Source &, device::Frame &frame) { frame.provenance[0].second = center + 1e6; }, .gap = false},
-      {.name = "stream time", .apply = [](Source &, device::Frame &frame) { std::get<device::Grid>(frame.x.points).start += 1.0; }, .gap = false},
+      {.name = "stream time", .apply = [](Source &, device::Frame &frame) { std::get<device::Grid>(frame.x.points).start += 1.0; }, .gap = true},
       {.name = "rate", .apply = [](Source &, device::Frame &frame) { frame.provenance[1].second = 2 * rate; }, .gap = false},
   }};
   for(auto const &change : changes) {
@@ -215,6 +215,21 @@ TEST(IqSpectrumStream, NoFftMixesSamplesAcrossAChange) {
     EXPECT_LT(first[old_tone], -80.0) << change.name;
     EXPECT_EQ(frames[0]->gap, change.gap) << change.name;
   }
+}
+
+TEST(IqSpectrumStream, TwoChannelsHaveASpectrumEach) {
+  IqSpectrum spectrum{{}};
+  Source source;
+  auto block = source.block(tone(1.0, 100e3, one_update));
+  block.channels.push_back(device::Channel{.id = "rx[2]", .unit = "", .data = tone(0.1, -100e3, one_update)});
+  auto const frames = spectrum.add(block, iq_schema());
+  ASSERT_EQ(frames.size(), 1U);
+  ASSERT_EQ(frames[0]->channels.size(), 2U);
+  EXPECT_EQ(frames[0]->channels[1].id, "rx[2]");
+  auto const &second = std::get<std::vector<float>>(frames[0]->channels[1].data);
+  EXPECT_NEAR(levels(*frames[0])[2448], 0.0, 0.05); // 100 kHz above the center
+  EXPECT_NEAR(second[1648], -20.0, 0.05);           // 100 kHz below
+  EXPECT_LT(second[2448], -80.0);
 }
 
 TEST(IqSpectrumStream, DroppedBlocksRestartAndMarkTheNextFrameOnce) {

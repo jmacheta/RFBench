@@ -90,7 +90,7 @@ struct RippleTableResult {
 
 // The ripple tables' result of one frame.
 struct RippleReport {
-  bool passed = true; // every evaluated band passed
+  std::optional<bool> passed; // false: a table fails; true: all are evaluated and pass
   std::vector<RippleTableResult> tables;
 
   /**

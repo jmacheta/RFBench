@@ -28,7 +28,8 @@ struct IqRun {
   enum class Step : std::uint8_t {
     unusable, // no rate, no center or not complex channels of one length: the block is left out
     next,     // the block continues the one before
-    restart,  // samples are missing or the settings changed: nothing is carried over
+    restart,  // the settings changed or the device says gap: nothing is carried over
+    lost,     // by the sequence or the stream time, samples are missing: likewise, and the next frame says gap
     rebuild   // the sample rate or the channel set changed
   };
 
@@ -55,10 +56,13 @@ struct IqRun {
     }
     auto const *const grid = std::get_if<device::Grid>(&block.x.points);
     Step step = Step::next;
+    bool const changed = block.settings_sequence != settings_sequence || *new_center != center;
+    double const ahead = grid != nullptr ? grid->start - next_x : 0; // s
     if(*new_rate != rate || block.channels.size() != channel_count) {
       step = Step::rebuild;
-    } else if(block.gap || block.sequence != last_sequence + 1 || block.settings_sequence != settings_sequence || *new_center != center ||
-              (grid != nullptr && std::abs(grid->start - next_x) > 0.5 / rate)) {
+    } else if(block.sequence != last_sequence + 1 || (!changed && ahead > 0.5 / rate)) {
+      step = Step::lost; // the recorder counts the same as a gap
+    } else if(block.gap || changed || std::abs(ahead) > 0.5 / rate) {
       step = Step::restart;
     }
     rate = *new_rate;

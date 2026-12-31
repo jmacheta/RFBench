@@ -171,7 +171,7 @@ std::optional<double> noise_density(Trace const &trace, std::size_t index, Prove
     warnings.emplace_back("not a power unit");
     return std::nullopt;
   }
-  if(!prov.rbw.has_value()) {
+  if(!(prov.rbw.value_or(0) > 0)) {
     warnings.emplace_back("no RBW in the provenance");
     return std::nullopt;
   }
@@ -179,13 +179,11 @@ std::optional<double> noise_density(Trace const &trace, std::size_t index, Prove
   if(!correction.has_value()) {
     return std::nullopt;
   }
-  double enbw = 1;
-  if(prov.enbw_ratio.has_value()) {
-    enbw = *prov.enbw_ratio;
-  } else {
-    warnings.emplace_back("no ENBW ratio, using 1");
+  auto const bandwidth = noise_bandwidth_of(prov, warnings);
+  if(!bandwidth.has_value()) {
+    return std::nullopt;
   }
-  return trace.level[index] - (10.0 * std::log10(*prov.rbw * enbw)) + correction.value();
+  return trace.level[index] - (10.0 * std::log10(*bandwidth)) + correction.value();
 }
 
 /** The nearest point of the trace. */

@@ -715,10 +715,10 @@ std::vector<std::shared_ptr<device::Frame const>> IqView::add(device::Frame cons
   }
   if(step == IqRun::Step::rebuild) {
     run.build();
-  } else if(step == IqRun::Step::restart) {
+  } else if(step != IqRun::Step::next) {
     run.clear();
   }
-  run.lost = run.lost || block.gap;
+  run.lost = run.lost || block.gap || step == IqRun::Step::lost;
 
   std::size_t const count = run.input.count;
   auto const *const samples = std::get<std::vector<std::complex<float>>>(run.channel_of(block).data).data();

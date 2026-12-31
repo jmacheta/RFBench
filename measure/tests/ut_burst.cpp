@@ -126,6 +126,21 @@ TEST(Measure, ABurstTrainBetweenThePointsReadsItsWidthAndPeriodFinerThanTheSpaci
   EXPECT_TRUE(measurement.warnings.empty());
 }
 
+TEST(Measure, BurstsOfTwoLengthsGiveTheDutyCycleOfTheWholePeriods) {
+  // 10 and 30 points on by turns, one each 50: 40 % of the time, whatever the first burst is.
+  std::vector<float> levels;
+  then(levels, 20, -60);
+  for(int burst = 0; burst < 5; ++burst) {
+    int const width = burst % 2 == 0 ? 10 : 30;
+    then(levels, width, -20);
+    then(levels, 50 - width, -60);
+  }
+  auto const measurement = burst_of(levels);
+  EXPECT_NEAR(row(measurement, "period").value.value_or(0), 50.0, 1e-9);
+  EXPECT_NEAR(row(measurement, "width").value.value_or(0), 10.0, 1e-2);
+  EXPECT_NEAR(row(measurement, "duty_cycle").value.value_or(0), 40.0, 1e-1);
+}
+
 TEST(Measure, ASingleBurstAnswersNeedsTwoBurstsForPeriodAndDutyCycle) {
   // The period, repetition frequency and duty cycle need two bursts.
   std::vector<float> levels(10, dbm_of(1e-6));
@@ -563,8 +578,6 @@ TEST(Measure, SettingsAtTheDocumentedLimitsAreAccepted) {
   for(auto const &spec : {
           spec_of("aclr",
                   R"({"adjacent":[{"offset":1,"bandwidth":1},{"offset":2,"bandwidth":1},{"offset":3,"bandwidth":1},{"offset":4,"bandwidth":1}]})"),
-          spec_of("obw", R"({"percent":0})"),
-          spec_of("obw", R"({"percent":100})"),
           spec_of("cnr", R"({"stop":10,"noise_offset":7,"noise_bandwidth":4})"),  // the noise band starts where the carrier ends
           spec_of("cnr", R"({"stop":10,"noise_offset":-7,"noise_bandwidth":4})"), // and ends where it starts
           spec_of("harmonics", R"({"count":2})"),

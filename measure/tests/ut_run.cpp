@@ -120,6 +120,35 @@ TEST(RunProfile, TheChannelIsCountedOutwardsFromItsEdges) {
   EXPECT_EQ(parse_inputs(out, {{"width", 1e5}}).error(), "inputs: carrier is required");
 }
 
+TEST(RunProfile, WhatAWidthLeavesEmptyIsRefused) {
+  auto const limit = [](Json const &more) {
+    Json out{{"from", "carrier"}, {"start", {{"widths", 2}}}, {"stop", 300e3}, {"level", -36}, {"unit", "dBm"}};
+    out.update(more);
+    return out;
+  };
+  auto const refusal = [](Json const &steps, Json const &limits, double width) {
+    auto const out = parse_inputs(parsed(profile(steps, limits)), {{"carrier", 868e6}, {"width", width}});
+    return out ? std::string{} : out.error();
+  };
+  Json const plain = Json::array({step(Json::object())});
+  // Two widths of 200 kHz are 400 kHz, past the stop.
+  EXPECT_EQ(refusal(plain, Json::array({limit(Json::object())}), 200e3), "limit 1: start is not below stop at this width");
+  EXPECT_EQ(refusal(plain, Json::array({limit(Json::object())}), 100e3), "");
+  EXPECT_EQ(refusal(Json::array({step({{"start", {{"widths", 2}}}, {"stop", 300e3}, {"from", "carrier"}})}), Json::array(), 200e3),
+            "step s: start is not below stop at this width");
+  // A tail may be empty where the other limits reach its stop.
+  Json const near = limit({{"start", {{"widths", 1}}}, {"stop", {{"widths", 2}}}});
+  EXPECT_EQ(refusal(plain, Json::array({near, limit(Json::object())}), 200e3), "");
+  Json const short_of_it = limit({{"start", {{"widths", 1}}}, {"stop", {{"widths", 1.2}}}});
+  EXPECT_EQ(refusal(plain, Json::array({short_of_it, limit(Json::object())}), 200e3), "limit 2: start is not below stop at this width");
+  EXPECT_EQ(refusal(plain, Json::array({limit({{"start", 0}, {"bandwidth", {{"widths", 0}}}})}), 200e3),
+            "limit 1: bandwidth is below 1 Hz at this width");
+  EXPECT_EQ(refusal(Json::array({step({{"conditions", {{"rbw", {{"widths", -1}}}}}})}), Json::array(), 200e3),
+            "step s: rbw is below 1 Hz at this width");
+  EXPECT_EQ(refusal(Json::array({step({{"action", "obw"}, {"min_width", {{"widths", 0}}}})}), Json::array(), 200e3),
+            "step s: min_width is below 1 Hz at this width");
+}
+
 TEST(RunProfile, AConditionTakesItsValueFromAnInput) {
   auto const conditions = Json{{"trace_mode", {{"input", "trace"}}}, {"rbw", {{"widths", 0.02}, {"at_least", 100}}}};
   auto const out = parsed(profile(Json::array({step({{"conditions", conditions}})})), {{"trace", "average"}});
@@ -318,6 +347,11 @@ TEST(RunJudge, ALimitAsWideAsItsBandwidthGivesOneValueOfItsOwnRange) {
   EXPECT_EQ(judged.level[300], judged.level[400]);
 }
 
+TEST(RunJudge, ALimitPastTheTraceReadsItsWholeBandwidthInsideIt) {
+  auto const judged = judge_trace(noise(-80), rules({.limit = flat(0, 200e3, -60, 10e3)}));
+  EXPECT_NEAR(judged.level[1000], -70, 0.05); // ten noise bandwidths, not the five the trace holds of +-5 kHz
+}
+
 TEST(RunJudge, TheLessStrictOfALevelAndALevelAgainstTheCarrierCounts) {
   RunLimit const either{.limit = flat(0, 100e3, -13), .or_dbc = -70};
   EXPECT_EQ(level_of(either, 30, 0), -13);
@@ -341,6 +375,13 @@ TEST(RunJudge, TheHighestLevelIsThatOfOnePoint) {
   trace.level[500] = -12.5;
   EXPECT_EQ(highest_level(trace), -12.5);
   EXPECT_EQ(highest_level({.x = {1, 2}, .level = {nan, nan}}), std::nullopt);
+}
+
+TEST(RunJudge, ATraceThatStartsWithoutAValueHasAHighestPoint) {
+  auto const window = window_below_peak({.x = {0, 1, 2, 3}, .level = {nan, -60, -20, -60}}, 6);
+  ASSERT_TRUE(window.has_value());
+  EXPECT_NEAR(window->from, 1.85, 1e-9); // 6 of the 40 dB to the neighbour
+  EXPECT_NEAR(window->to, 2.15, 1e-9);
 }
 
 TEST(RunJudge, TheSmallestMarginOfTheLimitsCounts) {
@@ -407,6 +448,11 @@ TEST(RunJudge, AnEmissionThatNoLongerFitsTheListIsKeptAside) {
   EXPECT_EQ(out.found.size(), max_emissions);
   ASSERT_TRUE(out.beyond.has_value());
   EXPECT_NEAR(out.beyond->margin, -10.7, 1e-9);
+  // Passing, but near the limit: left aside too.
+  auto const near = rules({.limit = flat(0, 100e3, -45)});
+  auto const passing = emissions_of(judge_trace(trace, near), near, 6, 6);
+  ASSERT_TRUE(passing.beyond.has_value());
+  EXPECT_NEAR(passing.beyond->margin, 4.3, 1e-9);
 }
 
 TEST(RunJudge, OnlyAPointWithoutALevelInsideALimitIsAGap) {
@@ -546,6 +592,51 @@ TEST(RunVerdict, NothingPassesWithAnEmissionThatWasNotMeasuredAgain) {
   EXPECT_EQ(run.step_verdict(2).passed, false);
 }
 
+TEST(RunVerdict, APassingEmissionLeftOutOfTheListIsNotPassed) {
+  RunResult run = measured_run();
+  run.steps[1].windows[0].beyond = Finding{.x = 150e6, .level = -53, .limit = -50, .margin = 3};
+  run.emissions = {{.id = 1, .step = 1, .found = {.x = 160e6, .level = -53, .limit = -50, .margin = 3}, .prescan_margin = 3, .final = true}};
+  EXPECT_EQ(run.step_verdict(1).passed, std::nullopt);
+  EXPECT_EQ(run.step_verdict(2).passed, std::nullopt);
+  run.steps[2].chosen = false; // nothing is measured again
+  EXPECT_EQ(run.step_verdict(1).passed, true);
+  run.steps[2].chosen = true;
+  run.steps[1].windows[0].beyond->margin = 7; // not near the limit
+  EXPECT_EQ(run.step_verdict(1).passed, true);
+}
+
+TEST(RunJudge, AWindowWithHolesHasAWidthButNoFit) {
+  ProfileStep const step{.action = StepAction::obw, .inside = "width"};
+  RunInputs const inputs{.width = 50e3};
+  auto trace = noise(-90);
+  for(std::size_t point = 400; point <= 600; ++point) {
+    trace.level[point] = -20;
+  }
+  auto const whole = judge_occupied(step, trace, inputs);
+  EXPECT_FALSE(whole.holed);
+  EXPECT_EQ(whole.fits, true);
+  trace.level[500] = nan;
+  auto const holed = judge_occupied(step, trace, inputs);
+  EXPECT_TRUE(holed.holed);
+  EXPECT_TRUE(holed.window.has_value());
+  EXPECT_FALSE(holed.fits.has_value());
+}
+
+TEST(RunVerdict, AWindowSweptInPartCanFailAnOccupiedBandwidthButNotPassIt) {
+  RunResult run;
+  run.profile.steps = {{.id = "o", .action = StepAction::obw, .inside = "width"}};
+  run.steps.resize(1);
+  run.steps[0].state = StepState::measured;
+  run.steps[0].fits = true;
+  EXPECT_EQ(run.step_verdict(0).passed, true);
+  run.steps[0].covered = false;
+  EXPECT_EQ(run.step_verdict(0).passed, std::nullopt);
+  run.steps[0].fits = false;
+  EXPECT_EQ(run.step_verdict(0).passed, false);
+  run.steps[0].covered = true;
+  EXPECT_EQ(run.step_verdict(0).passed, false);
+}
+
 TEST(RunVerdict, AnEmissionBeyondTheListFailsItsStep) {
   RunResult run = measured_run();
   run.emissions = {{.id = 1, .step = 1, .found = {.x = 150e6, .level = -60, .limit = -50, .margin = 10}, .prescan_margin = -2, .final = true}};
@@ -553,6 +644,16 @@ TEST(RunVerdict, AnEmissionBeyondTheListFailsItsStep) {
   EXPECT_EQ(run.step_verdict(1).passed, true);
   run.steps[1].windows[0].beyond = Finding{.x = 160e6, .margin = -1};
   EXPECT_EQ(run.step_verdict(1).passed, false);
+}
+
+TEST(RunVerdict, APieceTakesTheMarginOfAnEmissionBeyondTheList) {
+  RunResult run = measured_run();
+  run.emissions = {{.id = 1, .step = 1, .found = {.x = 150e6, .level = -60, .limit = -40, .margin = 20}, .prescan_margin = -2, .final = true}};
+  run.steps[1].windows[0].beyond = Finding{.x = 160e6, .level = -39, .limit = -40, .margin = -1};
+  auto const pieces = run.limit_pieces();
+  ASSERT_EQ(pieces.size(), 2U);
+  EXPECT_EQ(pieces[0].margin, -1);
+  EXPECT_EQ(pieces[0].state, LineState::fail);
 }
 
 TEST(RunVerdict, ALimitInDbcWithoutACarrierLevelPassesNothing) {
@@ -648,6 +749,22 @@ TEST(RunFinal, ANarrowSweepReadsTheHighestPointNearTheEmission) {
   trace.level[500] = -30;
   trace.level[900] = -10;
   EXPECT_EQ(final_level(trace, rules({.limit = flat(0, 100e3, -60)}), 50e3, {}).found->level, -30);
+}
+
+TEST(RunFinal, ALevelBesideAHoleFailsButDoesNotPass) {
+  auto trace = noise(-90);
+  trace.level[500] = nan;
+  auto const under = final_level(trace, rules({.limit = flat(0, 100e3, -60)}), 50e3, {});
+  EXPECT_FALSE(under.found.has_value());
+  EXPECT_EQ(under.warnings.size(), 1U);
+  trace.level[501] = -30;
+  auto const over = final_level(trace, rules({.limit = flat(0, 100e3, -60)}), 50e3, {});
+  ASSERT_TRUE(over.found.has_value());
+  EXPECT_EQ(over.found->level, -30);
+  trace.level[501] = -90;
+  trace.level[900] = nan; // far from the emission
+  trace.level[500] = -90;
+  EXPECT_TRUE(final_level(trace, rules({.limit = flat(0, 100e3, -60)}), 50e3, {}).found.has_value());
 }
 
 TEST(RunFinal, TheOccupiedBandwidthFitsTheChannelOrTheBand) {

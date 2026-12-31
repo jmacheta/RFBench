@@ -33,12 +33,11 @@ BandCheck ripple_band(RippleBandSpec const &band, std::vector<double> const &coo
   double high = 0;
   bool any = false;
   bool gap = false;
-  auto const *const real = std::get_if<std::vector<float>>(&channel.data);
   for(auto [point, at_x] : enumerate(coords)) {
     if(at_x < band.f1 || at_x > band.f2) {
       continue;
     }
-    gap = gap || (real != nullptr && std::isnan((*real)[static_cast<std::size_t>(point)]));
+    gap = gap || has_no_value(channel, static_cast<std::size_t>(point), levels);
     auto const value = point_level(channel, static_cast<std::size_t>(point), format, levels);
     if(!value.has_value()) {
       continue;
@@ -152,10 +151,8 @@ std::optional<RippleReport> evaluate_ripple(device::Frame const &frame, std::vec
     }
     out.evaluated = true;
     out.passed = !failed;
-    if(failed) {
-      report.passed = false;
-    }
   }
+  report.passed = overall_of(report.tables);
   return report;
 }
 

@@ -96,6 +96,22 @@ TEST(Transducers, AZeroSpanTraceTakesTheFactorAtTheCenterFrequency) {
   EXPECT_EQ(without.warnings.at(0), "no center frequency in the provenance");
 }
 
+TEST(Transducers, AChainLeftOffForTheAxisSaysWhy) {
+  Settings settings;
+  settings.transducers = three_factors();
+  Processor processor{std::move(settings)};
+  auto const result = processor.process(points_frame({0, 1, 2}, {-10, -20, -30}, "dBm", "dBm"), schema(), 1);
+  ASSERT_TRUE(result.has_value());
+  EXPECT_TRUE(result->corrected);
+  EXPECT_EQ(result->correction_warnings, std::vector<std::string>{"the transducer chain needs a frequency axis"});
+  EXPECT_EQ(std::get<std::vector<float>>(result->frame->channels.front().data).at(0), -10);
+  auto plane = std::make_shared<Frame>(*points_frame({1e6, 2e6}, {-10, -20}, "dBm", "Hz"));
+  plane->y = plane->x;
+  auto const two = rfbench::measure::apply_transducers(plane, schema(), three_factors());
+  EXPECT_FALSE(two.applied);
+  EXPECT_EQ(two.warnings.size(), 1U);
+}
+
 TEST(Transducers, MarkersSkipPointsWithoutAValueAndAPeakBesideAGapIsStillFound) {
   Settings settings;
   settings.transducers = three_factors();
@@ -125,7 +141,7 @@ TEST(Transducers, ALineOverAGapGivesNoPassAndAFailureStaysAFailure) {
   EXPECT_EQ(quiet->limits->lines[0].reason, "the trace has no value at points of the line");
   auto const loud = processor.process(points_frame({100, 1000, 20000}, {20, 0, 0}), schema(), 1, nullptr);
   EXPECT_TRUE(loud->limits->lines[0].evaluated);
-  EXPECT_FALSE(loud->limits->passed);
+  EXPECT_EQ(loud->limits->passed, false);
 }
 
 TEST(Transducers, AChangedChainRestartsAHoldAndAFactorThatIsOffDoesNot) {
@@ -245,7 +261,7 @@ TEST(Transducers, ARippleBandOverAGapGivesNoPassAndAFailureStaysAFailure) {
   EXPECT_EQ(quiet->ripple->tables[0].reason, "the trace has no value at points of the table");
   auto const loud = processor.process(points_frame({100, 1000, 2000}, {0, 5, 0}), schema(), 1, nullptr);
   EXPECT_TRUE(loud->ripple->tables[0].evaluated);
-  EXPECT_FALSE(loud->ripple->passed);
+  EXPECT_EQ(loud->ripple->passed, false);
 }
 
 TEST(Transducers, AGapEndsAPeaksSideLikeTheEndOfTheTrace) {

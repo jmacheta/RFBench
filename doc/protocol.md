@@ -226,6 +226,7 @@ stream `S` the schema also has computed streams `S.spectrum`, `S.time`, `S.const
 A processed frame's `measure` header holds `traces`, `markers` (`id`, `found`, `x`, `y`, `dx`, `dy`, `dy_unit`, ...), `limits` and
 `ripple` (`passed`, per line `worst_margin`, failing `ranges` and `segments` with `state` `pass`, `close` or `fail`; a
 relative limit line also `shift` `[x, y]`, the reference it stands on),
+the report's `passed` false when a line or table fails, true when all of them are evaluated and pass, else absent;
 `measurement` (`label`, `value`, `unit`, `bound`, `passed`, `warnings`, `unsuited_detector` (a noise density wants another detector), `rows`, and `art` to draw), `delay` and `unwrap`
 for S-parameters, `time_domain` and `transducers`.
 
