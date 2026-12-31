@@ -302,6 +302,8 @@ private:
   device::Result<void> acquire_stream(device::Sink &sink);
   device::Result<device::Values> preset();
   device::Result<void> stop_run();
+  static void fit_dpx_step(WriteState &state);
+  device::Result<void> fit_window();
   device::Result<bool> apply_mode(device::Values const &changes, WriteState &state);
   device::Result<void> arm_acquisition();
   device::Result<std::vector<device::Channel>> read_spectrum_channels(Pending const &acquisition, std::uint16_t &status);

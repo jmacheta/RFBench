@@ -285,7 +285,14 @@ public:
       queue.pop_front();
       return status;
     }
-    return v::noError;
+    return running && sets_while_stopped_only(function) ? v::errorFailed : v::noError;
+  }
+
+  // The library changes settings only while stopped. The output configuration of the IQ stream is set on the running device.
+  static bool sets_while_stopped_only(std::string const &function) {
+    bool const group = function.starts_with("CONFIG_Set") || function.starts_with("TRIG_Set") || function.starts_with("SPECTRUM_Set") ||
+                       (function.starts_with("IQ") && function.find("_Set") != std::string::npos);
+    return group && function != "IQSTREAM_SetOutputConfiguration";
   }
 
   static std::string num(double value) {

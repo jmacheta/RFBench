@@ -144,7 +144,7 @@ void RsaDevice::validate_entries(Values const &changes, WriteState &state) {
     std::string problem = check_change(built_schema.parameters, id, value).value_or("");
     bool const dpx_entry = mode == Mode::dpx && dpx_value_of(id).has_value();
     // A sweep entry of this mode takes part in the window check, and one that fails rejects them all.
-    if(!dpx_entry && is_window_id(id) && find_parameter(built_schema.parameters, id) != nullptr) {
+    if(mode == Mode::analyzer && is_window_id(id) && find_parameter(built_schema.parameters, id) != nullptr) {
       state.sweep_entries.push_back(index);
       if(problem.empty() && id == "sweep.span" && as_number(value).value_or(0) < 0) {
         problem = "the window must end above its start";
@@ -172,7 +172,7 @@ std::string RsaDevice::check_entry(Id const &id, Value const &value, std::size_t
   if(mode == Mode::dpx && dpx_value_of(id).has_value()) {
     return check_dpx_entry(id, value, index, state);
   }
-  if(id.starts_with("iq.")) {
+  if(id.starts_with("iq.") || id == "sweep.center") { // outside the analyzer a center is no window
     return check_stream_entry(id, value, index, state);
   }
   if(is_settings_id(id)) {
@@ -237,7 +237,7 @@ std::string RsaDevice::check_setter_entry(Setter const &setter, Value const &val
 /** The center joins the shared center call; the sample rate and the bandwidth share one call, the later entry winning. */
 std::string RsaDevice::check_stream_entry(Id const &id, Value const &value, std::size_t index, WriteState &state) const {
   double const number = as_number(value).value_or(0);
-  if(id == "iq.center") {
+  if(id == "iq.center" || id == "sweep.center") {
     state.center_hz = std::clamp(number, min_center_hz, max_center_hz);
     return "";
   }

@@ -266,7 +266,8 @@ std::string RsaDevice::check_dpx_entry(Id const &id, Value const &value, std::si
  * spectrogram, the read-back of the RBW. The settings are kept only when every call succeeded.
  */
 int RsaDevice::configure_dpx(DpxSettings settings, char const *&function) {
-  settings.span_hz = std::clamp(settings.span_hz, limits.minSpan, dpx_max_span_hz);
+  double const widest = std::min(dpx_max_span_hz, 2 * read_back.center_hz); // a window below 0 Hz is refused
+  settings.span_hz = std::clamp(settings.span_hz, limits.minSpan, widest);
   function = "SPECTRUM_SetEnable";
   if(int const status = engine.set_spectrum(api, false); status != v::noError) {
     return status;

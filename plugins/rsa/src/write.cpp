@@ -111,9 +111,14 @@ int RsaDevice::configure_iq(WriteState const &state, char const *&function) {
 
 int RsaDevice::send_step(Step const &step, WriteState &state, char const *&function) {
   switch(step.op) {
-  case Step::Op::center:
+  case Step::Op::center: {
     function = "CONFIG_SetCenterFreq";
-    return api.CONFIG_SetCenterFreq(state.center_hz);
+    int const status = api.CONFIG_SetCenterFreq(state.center_hz);
+    if(status == v::noError) {
+      read_back.center_hz = state.center_hz; // the DPX span is fitted to it
+    }
+    return status;
+  }
   case Step::Op::settings:
     function = "SPECTRUM_SetSettings";
     return send_settings(api, state, limits.minSpan, !state.sweep_entries.empty() && state.sweep_problem.empty());
@@ -293,6 +298,35 @@ void RsaDevice::add_iq_config_step(Values const &changes, WriteState &state) {
   }
 }
 
+// The DPX is configured after the center, also by a center alone that leaves its span no room.
+void RsaDevice::fit_dpx_step(WriteState &state) {
+  auto const center = std::ranges::find(state.steps, Step::Op::center, &Step::op);
+  if(center == state.steps.end()) {
+    return;
+  }
+  auto const configure = std::ranges::find(state.steps, Step::Op::dpx, &Step::op);
+  if(configure != state.steps.end()) {
+    std::rotate(configure, configure + 1, state.steps.end());
+  } else if(state.dpx.span_hz > 2 * state.center_hz) {
+    state.steps.push_back({.op = Step::Op::dpx, .entries = center->entries});
+  }
+}
+
+// The center may have moved in another mode: a held span that starts below 0 Hz would be refused with every later setting.
+Result<void> RsaDevice::fit_window() {
+  v::Spectrum_Settings settings = read_back.settings;
+  double const widest = std::max(limits.minSpan, 2 * read_back.center_hz);
+  if(zero_span || settings.actualStopFreq - settings.actualStartFreq <= widest + window_change_hz) {
+    return {};
+  }
+  settings.span = widest;
+  settings.rbw = std::min(settings.actualRBW, widest);
+  if(auto const sent = check("SPECTRUM_SetSettings", api.SPECTRUM_SetSettings(settings), "mode"); !sent.has_value()) {
+    return sent;
+  }
+  return refresh(settings_group);
+}
+
 /**
  * Before the validation, so the other entries are checked against the new mode's schema. The DPX is configured on the way in; the mode
  * stays when the library refuses.
@@ -332,6 +366,11 @@ Result<bool> RsaDevice::apply_mode(Values const &changes, WriteState &state) {
       read_back.low_supply = false;
     }
     built_schema = build_schema();
+    if(mode == Mode::analyzer) {
+      if(auto const fitted = fit_window(); !fitted.has_value()) {
+        return std::unexpected{fitted.error()};
+      }
+    }
     if(auto const refreshed = refresh(stream_group); !refreshed.has_value()) {
       return std::unexpected{refreshed.error()};
     }
@@ -391,6 +430,9 @@ Result<WriteReport> RsaDevice::write(Values const &changes, [[maybe_unused]] Pro
   auto const settings_at = std::ranges::find(state.steps, Step::Op::settings, &Step::op);
   if(center_at != state.steps.end() && settings_at < center_at) {
     std::rotate(settings_at, settings_at + 1, center_at + 1);
+  }
+  if(mode == Mode::dpx) {
+    fit_dpx_step(state);
   }
   bool const needs_call = std::ranges::any_of(state.steps, [](Step const &step) { return step.op < Step::Op::continuous; });
 
