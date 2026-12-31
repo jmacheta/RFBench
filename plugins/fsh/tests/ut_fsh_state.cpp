@@ -68,7 +68,9 @@ TEST(FshState, ACenterTurnedAtThePanelDuringAWatchMovesTheAxisOfTheNextFrame) {
 TEST(FshState, AUnitTurnedAtThePanelAndReadIsStillToldAsASchemaChange) {
   auto state = fake_state();
   keep_settings(*state);
-  Session session{std::make_unique<FakeFsh>(state)};
+  auto options = Session::default_options();
+  options.status_interval = std::chrono::years{10}; // longer than the PC has been on
+  Session session{std::make_unique<FakeFsh>(state), options};
   ASSERT_TRUE(session.ok()) << session.message();
   state->held["SAN"]["SWE:TIME"] = "0.001";
   state->held["SAN"]["UNIT:POW"] = "DBUV";

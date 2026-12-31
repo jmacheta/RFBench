@@ -155,7 +155,7 @@ Result<Values> FshDevice::read(std::span<Id const> ids, Progress &progress) {
     ++sequence; // the position values are no shapes_data
   }
   if(schema() != told_schema) {
-    last_status = SteadyTime{}; // the next acquire polls and tells
+    last_status = SteadyTime::clock::now() - options.status_interval; // the next acquire polls and tells
   }
   Values out;
   for(Id const &id : wanted) {

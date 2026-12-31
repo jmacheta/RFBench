@@ -158,7 +158,7 @@ Result<Values> FshDevice::preset(Progress &progress) {
     return std::unexpected(ok.error());
   }
   ++sequence;
-  last_status = SteadyTime{}; // the next acquire tells what the preset changed
+  last_status = SteadyTime::clock::now() - options.status_interval; // the next acquire tells what the preset changed
   return Values{};
 }
 
