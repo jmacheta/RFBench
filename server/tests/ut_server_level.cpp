@@ -378,6 +378,31 @@ TEST_F(LevelTest, AResponseStepsTheGeneratorAndReadsTheReceiver) {
   expect_as_before();
 }
 
+TEST_F(LevelTest, AResponseCarriesTheGainAndTheGainAgainstAReference) {
+  bench();
+  // 10 dB of gain at every frequency up to 500 MHz, nothing known above
+  json const reference = json::array({json{{"x", 1e8}, {"in", -40}, {"out", -30}}, json{{"x", 5e8}, {"in", -40}, {"out", -30}}});
+  json const params{{"device", sdr}, {"generator", generator}, {"settle_ms", 20},       {"start", 1e8}, {"stop", 9e8},
+                    {"points", 3},   {"level_dbm", -40},       {"reference", reference}};
+  json const end = done(ok("response.run", params).value("operation", std::string{}));
+  ASSERT_TRUE(end.contains("result")) << end.dump();
+  json const &points = end["result"]["points"];
+  ASSERT_EQ(points.size(), 3U);
+  for(json const &point : points) {
+    double const gain = point["out"].get<double>() - point["in"].get<double>();
+    EXPECT_NEAR(point["gain"].get<double>(), gain, 1e-9) << point.dump();
+    EXPECT_EQ(point.contains("against"), point["x"].get<double>() <= 5e8) << point.dump();
+    if(point.contains("against")) {
+      EXPECT_NEAR(point["against"].get<double>(), gain - 10, 1e-9) << point.dump();
+    }
+  }
+  json unsorted = params;
+  unsorted["reference"] = json::array({reference[1], reference[0]});
+  EXPECT_EQ(code_of(call("response.run", unsorted)), "bad_request");
+  unsorted["reference"] = json::array({json{{"x", 1e8}}});
+  EXPECT_EQ(code_of(call("response.run", unsorted)), "bad_request");
+}
+
 TEST_F(LevelTest, AResponseOverTheLevelFindsWhereTheReceiverCompresses) {
   bench();
   write(sdr, json::array({json::array({"gain.lna", 40})})); // full scale at the input is below what the generator gives

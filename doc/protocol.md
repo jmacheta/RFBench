@@ -80,7 +80,7 @@ after closing and reopening.
 | `run.stop` | `{"device"}` | `{}` |
 | `run.clear` | `{"device"}` | `{}`; refused while the run is under way |
 | `run.profiles` | | `{"profiles", "fields"}`: the standards' profiles; `fields` are the tables `steps` and `limits` of their form |
-| `response.run` | `{"device", "generator", "sweep", "start", "stop", "points", "log", "level_dbm" \| "frequency_hz", "settle_ms"}` | `{"operation"}` |
+| `response.run` | `{"device", "generator", "sweep", "start", "stop", "points", "log", "level_dbm" \| "frequency_hz", "settle_ms", "reference"}` | `{"operation"}` |
 | `calibration.detect` | `{"device", "ecal", "ports"?, "stimulus_dbm"?, "allow_unstable"?}` | `{"operation"}` |
 | `calibration.run` | as detect, and `"set"?` | `{"operation"}` |
 | `calibration.clear` | `{"device"}` | `{}` |
@@ -275,8 +275,10 @@ The input gets at most -20 dBm. `record.start` writes the active calibration int
 ## Response
 
 `response.run` steps a `generator` and reads `device`: `sweep` `"frequency"` (default) or `"level"`, `start` to `stop` in
-`points` (2 to 1001), `log` for a log grid. Each `operation.progress` carries `point`: `{"x", "in", "out", "flags"}`
-(`overload`, `weak`). The result has `points`, `floor`, `unit` and `compression` (the 1 dB point). The output is off at the
+`points` (2 to 1001), `log` for a log grid. Each `operation.progress` carries `point`:
+`{"x", "in", "out", "gain", "against", "flags"}` (`overload`, `weak`); `gain` is `out - in` in dB. `reference` is the
+`points` of an earlier result (`x`, `in`, `out`; ascending by `x`): `against` is then the gain above the reference's,
+interpolated at `x`, and is absent outside it. The result has `points`, `floor`, `unit` and `compression` (the 1 dB point). The output is off at the
 end and both devices get their settings back. A generator that does not set a frequency as asked ends it.
 
 ## Measurement runs

@@ -67,7 +67,7 @@
   const progress = $derived(run?.operation == null ? null : (session.running[run.operation] ?? null));
   const result = $derived(run?.done?.result as unknown as ResponseResult | undefined);
   const measured = $derived(run?.points ?? []);
-  const reference = $derived(session.responseReference?.sweep === run?.sweep ? session.responseReference : null);
+  const against = $derived(run?.against === true);
   // Until the end the run does not say its unit.
   const unitName = $derived(result?.unit ?? (tag(session, "spectrum.ref_level")?.unit || "dBFS"));
   const flagged = (flag: string): number => measured.filter((point) => point.flags.includes(flag)).length;
@@ -76,8 +76,8 @@
     if (run === null || measured.length < 2) {
       return null;
     }
-    const data = responseData(measured, run.sweep, unitName, reference);
-    const compression = reference === null ? (result?.compression ?? null) : null;
+    const data = responseData(measured, run.sweep, unitName, against);
+    const compression = against ? null : (result?.compression ?? null);
     const marks = compression === null ? [] : [{ x: compression.in, y: compression.gain_db - compression.db, label: `P1dB ${levelText(compression.in, "dBm")}` }];
     const log = run.logarithmic && run.sweep === "frequency";
     const scaled = scaleFrequency(Array.from(data.x), data.xUnit);
@@ -133,7 +133,7 @@
 
   function exportCsv(): void {
     const about = [`device=${session.deviceName}`, `time=${run!.ended}`, ...(result === undefined ? [] : [`without the tone=${result.floor} ${result.unit}`])];
-    downloadBlob(new Blob([responseCsv(measured, run!.sweep, unitName, reference, about)], { type: "text/csv" }), exportFileName(session.deviceName, "response", run!.ended, "csv"));
+    downloadBlob(new Blob([responseCsv(measured, run!.sweep, unitName, against, about)], { type: "text/csv" }), exportFileName(session.deviceName, "response", run!.ended, "csv"));
   }
 
 </script>
@@ -224,9 +224,9 @@
       {:else}
         <button class="primary" disabled={problem !== null || generator === null} onclick={() => void start()}>Start</button>
       {/if}
-      <button disabled={running || measured.length < 2} onclick={() => (session.responseReference = { sweep: run!.sweep, points: measured })}>Set as reference</button>
+      <button disabled={running || measured.length < 2} onclick={() => session.setResponseReference({ sweep: run!.sweep, points: measured })}>Set as reference</button>
       {#if session.responseReference !== null}
-        <button onclick={() => (session.responseReference = null)}>Clear reference</button>
+        <button onclick={() => session.setResponseReference(null)}>Clear reference</button>
       {/if}
       <button disabled={running || measured.length === 0} onclick={exportCsv}>CSV</button>
       <span class="spacer"></span>

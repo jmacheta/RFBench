@@ -390,6 +390,24 @@ describe("an operation of the session", () => {
     expect(session.operationStatus).toEqual({ label: "Open", text: "done", error: false });
   });
 
+  it("sends the reference with a run of its sweep, and shows that run against it until the reference changes", async () => {
+    const { client, emit } = fakeClient();
+    const request = vi.spyOn(client, "request");
+    const session = new SessionPool(client).acquire("d1");
+    const points = [{ x: 1e8, in: -30, out: -40, gain: -10, flags: [] }];
+    session.setResponseReference({ sweep: "frequency", points });
+    await session.startResponse({ sweep: "frequency" });
+    emit("operation.done", { operation: "o1", result: {} });
+    expect(request).toHaveBeenLastCalledWith("response.run", expect.objectContaining({ reference: points }));
+    expect(session.responseRun?.against).toBe(true);
+    session.setResponseReference(null);
+    expect(session.responseRun?.against).toBe(false);
+    session.setResponseReference({ sweep: "level", points });
+    await session.startResponse({ sweep: "frequency" });
+    expect(request).toHaveBeenLastCalledWith("response.run", expect.objectContaining({ reference: undefined }));
+    expect(session.responseRun?.against).toBe(false);
+  });
+
   it("drops what a refused start had set up", async () => {
     const { session, refused } = started();
     for (const method of ["calibration.level.run", "response.run", "calibration.manual.measure", "calibration.run", "device.preset", "device.autoset"]) {

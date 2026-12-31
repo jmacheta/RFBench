@@ -21,6 +21,18 @@ constexpr std::size_t linear_points = 3; // the small-signal gain is the median 
 
 } // namespace
 
+double response_gain(ResponseReading const &reading) { return reading.out - reading.in; }
+
+std::optional<double> gain_against(std::span<ResponseReading const> reference, ResponseReading const &reading) {
+  auto const after = std::ranges::lower_bound(reference, reading.x, {}, &ResponseReading::x);
+  if(after == reference.end() || (after == reference.begin() && after->x != reading.x)) {
+    return std::nullopt;
+  }
+  auto const before = after == reference.begin() ? after : after - 1;
+  double const share = after->x == before->x ? 0 : (reading.x - before->x) / (after->x - before->x);
+  return response_gain(reading) - std::lerp(response_gain(*before), response_gain(*after), share);
+}
+
 std::optional<Compression> compression_point(std::span<std::pair<double, double> const> points, double drop_db) {
   if(points.size() <= linear_points || !std::ranges::is_sorted(points, {}, &std::pair<double, double>::first)) {
     return std::nullopt;

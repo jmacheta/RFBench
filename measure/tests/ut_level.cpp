@@ -9,6 +9,7 @@
 
 #include "rfbench/device/helpers.hpp"
 #include "rfbench/measure/level.hpp"
+#include "rfbench/measure/measurements.hpp"
 
 #include "measure_internal.hpp"
 
@@ -176,6 +177,17 @@ TEST(Level, AMidpointMissesByItsLargestDistanceFromTheLineBetweenItsNeighbours) 
                                       {.element = "gain.pga", .hz = 2e7, .steps = {{5, 7}}}};
   EXPECT_DOUBLE_EQ(gain_miss(low, middle, high), 1.5);
   EXPECT_DOUBLE_EQ(gain_miss({}, middle, high), 0);
+}
+
+TEST(Response, TheGainAgainstAReferenceIsInterpolatedAndUnknownOutsideIt) {
+  std::vector<ResponseReading> const reference{{.x = 1e8, .in = -30, .out = -40}, {.x = 2e8, .in = -30, .out = -44}};
+  auto const against = [&reference](double x_hz) { return gain_against(reference, {.x = x_hz, .in = -20, .out = -35}).value_or(-999); };
+  EXPECT_NEAR(against(1.5e8), -3, 1e-9) << "-15 dB against -12 dB";
+  EXPECT_NEAR(against(1e8), -5, 1e-9);
+  EXPECT_NEAR(against(2e8), -1, 1e-9);
+  EXPECT_EQ(against(3e8), -999);
+  EXPECT_EQ(against(5e7), -999);
+  EXPECT_FALSE(gain_against({}, {.x = 1e8}).has_value());
 }
 
 } // namespace
