@@ -1,4 +1,5 @@
 <script lang="ts">
+  import QuantityField from "./QuantityField.svelte";
   import { channelLabel } from "./lib/views";
   import { getContext, onMount } from "svelte";
   import { holdRange, outside, shiftRange, zoomRange, type Range } from "./lib/axis";
@@ -67,6 +68,7 @@
   const blockSizes = $derived(partSizes(settings.sizes, channels.length));
 
   const stale = $derived(isStale(frame?.header.settings_sequence ?? 0, session.lastWriteSequence));
+  const levelUnit = $derived(frame?.channels[0]?.unit ?? "");
   const deviceLevel = $derived(levelAxis(session.values, schema));
 
   onMount(() => {
@@ -356,10 +358,10 @@
     hover = readoutAt();
   }
 
-  function numberField(name: string, text: string): void {
-    const parsed = parseQuantity(text, "dB");
+  function setRows(text: string): void {
+    const parsed = parseQuantity(text, "");
     if (parsed.ok) {
-      onSettings({ [name]: parsed.value });
+      onSettings({ rows: parsed.value });
     }
   }
 </script>
@@ -377,11 +379,11 @@
       </label>
       <label>
         Floor
-        <input type="text" inputmode="decimal" data-step="1" value={numberText(display.floor)} disabled={display.follow} onchange={(event) => numberField("floor", event.currentTarget.value)} />
+        <QuantityField id="wf-{tileId}-{stream.id}-floor" label="Floor" value={display.floor} unit={levelUnit} step="1" disabled={display.follow} check={(value) => (value < display.ceiling ? "" : "not below the ceiling")} onSet={(floor) => onSettings({ floor })} />
       </label>
       <label>
         Ceiling
-        <input type="text" inputmode="decimal" data-step="1" value={numberText(display.ceiling)} disabled={display.follow} onchange={(event) => numberField("ceiling", event.currentTarget.value)} />
+        <QuantityField id="wf-{tileId}-{stream.id}-ceiling" label="Ceiling" value={display.ceiling} unit={levelUnit} step="1" disabled={display.follow} check={(value) => (value > display.floor ? "" : "not above the floor")} onSet={(ceiling) => onSettings({ ceiling })} />
       </label>
       <label>
         Palette
@@ -393,7 +395,7 @@
       </label>
       <label>
         Rows
-        <input type="number" min={rows_limits.min} max={rows_limits.max} value={display.rows} onchange={(event) => numberField("rows", event.currentTarget.value)} />
+        <input type="number" min={rows_limits.min} max={rows_limits.max} value={display.rows} onchange={(event) => setRows(event.currentTarget.value)} />
       </label>
       <button onclick={fitOnce}>Fit once</button>
     </div>

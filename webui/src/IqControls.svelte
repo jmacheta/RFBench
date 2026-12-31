@@ -1,6 +1,7 @@
 <script lang="ts">
+  import QuantityField from "./QuantityField.svelte";
   import { channelLabel, iqKind } from "./lib/views";
-  import { fieldParts, parseQuantity } from "./lib/format";
+  import { fieldParts } from "./lib/format";
   import { demod_modes } from "./lib/iq";
   import { measureOf } from "./lib/measure.svelte";
   import type { IqViewSetting } from "./lib/measure";
@@ -18,8 +19,6 @@
   const demod = $derived(setting.demod ?? "off");
   const iq = $derived(session.schema?.streams?.find((stream) => stream.id === source));
   const channels = $derived(iq?.channels ?? []);
-  let error = $state("");
-
   let frame = $state.raw<DecodedFrame | null>(null);
   $effect(() => {
     frame = null;
@@ -29,7 +28,7 @@
 
   type Field = { id: "span" | "offset" | "bandwidth" | "low_pass" | "high_pass"; label: string; unit: "s" | "Hz"; title: string };
   const fields: Field[] = [
-    { id: "span", label: "Capture span", unit: "s", title: "Time of one capture; empty: 5 ms" },
+    { id: "span", label: "Capture span", unit: "s", title: "Time of one capture" },
     { id: "offset", label: "Filter offset", unit: "Hz", title: "Where the channel filter sits, from the centre frequency" },
     { id: "bandwidth", label: "Filter bandwidth", unit: "Hz", title: "Channel filter with decimation; empty or 0: the full rate" },
   ];
@@ -58,20 +57,6 @@
     return min === "" ? "" : ` (${min} to ${text(info[`iqv.${id}_max`], unit, 4)})`;
   }
 
-  function commit({ id, label, unit }: Field, input: HTMLInputElement): void {
-    let value = 0;
-    if (input.value.trim() !== "") {
-      const parsed = parseQuantity(input.value, unit);
-      if (!parsed.ok || (id !== "offset" && parsed.value < 0)) {
-        error = parsed.ok ? `${label} is negative` : parsed.reason;
-        return;
-      }
-      value = parsed.value;
-    }
-    error = "";
-    update({ [id]: value });
-  }
-
   function update(patch: IqViewSetting): void {
     const iq_view = { ...setting, ...patch };
     for (const view of views) {
@@ -82,16 +67,17 @@
 
 {#snippet box(field: Field)}
   <div class="lab"><div class="lab"><label for={`${session.deviceId}-iq-${field.id}`}>{field.label}</label></div></div>
-  <input
-    class="box wide"
-    type="text"
-    inputmode="decimal"
+  <QuantityField
     id={`${session.deviceId}-iq-${field.id}`}
-    aria-label={field.label}
+    label={field.label}
+    value={setting[field.id] || undefined}
+    unit={field.unit}
+    emptyUnit=""
     title={field.title + limits(field.id, field.unit)}
     placeholder={field.id === "offset" ? "0 Hz" : field.id.endsWith("_pass") ? "Off" : text(frame?.header.provenance?.[`iqv.${field.id}`], field.unit, 3) || "Auto"}
-    value={text(setting[field.id], field.unit)}
-    onchange={(event) => commit(field, event.currentTarget)}
+    check={field.id === "offset" ? undefined : (value) => (value < 0 ? "negative" : "")}
+    onSet={(value) => update({ [field.id]: value })}
+    onClear={() => update({ [field.id]: 0 })}
   />
 {/snippet}
 
@@ -120,9 +106,11 @@
           {/each}
         </select>
       {/if}
-      {#each fields as field (field.id)}
-        {@render box(field)}
-      {/each}
+      {#key source}
+        {#each fields as field (field.id)}
+          {@render box(field)}
+        {/each}
+      {/key}
       <div class="lab"><label for={`${session.deviceId}-iq-demod`}>Demodulation</label></div>
       <select class="box wide" id={`${session.deviceId}-iq-demod`} value={demod} onchange={(event) => update({ demod: event.currentTarget.value as IqViewSetting["demod"] })}>
         {#each demod_modes as mode (mode.id)}
@@ -143,18 +131,11 @@
         </select>
       {/if}
     </div>
-    {#if error !== ""}
-      <p class="error" role="alert">{error}</p>
-    {/if}
   </div>
 {/if}
 
 <style>
   .shead {
     font-weight: 600;
-  }
-  .error {
-    color: var(--danger);
-    margin: var(--gap) 0 0;
   }
 </style>

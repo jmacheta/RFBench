@@ -12,7 +12,7 @@
   import RecordControls from "./RecordControls.svelte";
   import SpectrumControls from "./SpectrumControls.svelte";
   import TracesControls from "./TracesControls.svelte";
-  import { numberText, parseQuantity } from "./lib/format";
+  import QuantityField from "./QuantityField.svelte";
   import { nameParts } from "./lib/name";
   import { chipRow, chips, device_level_offset, type Chip } from "./lib/groups";
   import { applies, dataKind } from "./lib/data_kind";
@@ -94,14 +94,6 @@
       record: session.jobs.record === true || session.recording?.active === true,
     }),
   );
-  let offsetError = $state("");
-  async function commitOffset(input: HTMLInputElement): Promise<void> {
-    const text = input.value.trim();
-    const parsed = text === "" ? { ok: true as const, value: 0 } : parseQuantity(text, "dB");
-    const taken = parsed.ok && (await measure.update(stream, { level_offset: parsed.value }));
-    offsetError = !parsed.ok ? parsed.reason : taken ? "" : (measure.error ?? "");
-    input.value = numberText(measure.of(stream).level_offset ?? 0);
-  }
   const hasMode = $derived(session.schema !== null && chips(session.schema).some((chip) => chip.id === "mode"));
   function summaryOf(chip: Chip): string[] {
     const shown = session.shown;
@@ -170,9 +162,9 @@
 {#snippet levelOffsetRow()}
   <div class="pgrid prow">
     <div class="lab"><label for="{session.deviceId}-level-offset">Level offset</label></div>
-    <input class="box" type="text" inputmode="decimal" id="{session.deviceId}-level-offset" value={numberText(measure.of(stream).level_offset ?? 0)} onchange={(event) => commitOffset(event.currentTarget)} />
-    <span class="unitcol">dB</span>
-    {#if offsetError !== ""}<span class="offset-error">{offsetError}</span>{/if}
+    {#key stream}
+      <QuantityField id="{session.deviceId}-level-offset" label="Level offset" value={measure.of(stream).level_offset ?? 0} unit="dB" onSet={(level_offset) => void measure.update(stream, { level_offset })} onClear={() => void measure.update(stream, { level_offset: 0 })} />
+    {/key}
   </div>
 {/snippet}
 
@@ -561,11 +553,6 @@
     max-height: 10rem;
     overflow: auto;
     overflow-wrap: anywhere;
-  }
-  .offset-error {
-    grid-column: 2 / 4;
-    color: var(--danger);
-    font-size: var(--t-s);
   }
   p[role="alert"] {
     margin: 0;

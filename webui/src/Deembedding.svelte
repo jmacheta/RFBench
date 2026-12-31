@@ -3,7 +3,8 @@
   import type { DeviceSession } from "./lib/session.svelte";
   import { measureOf } from "./lib/measure.svelte";
   import { distanceOfSeconds, measureOfFrame, moveFixtureUp, secondsOfDistance, type ExtensionSetting, type FixtureSetting, type PortExtensionSetting } from "./lib/measure";
-  import { fieldParts, formatSI, numberText, parseQuantity } from "./lib/format";
+  import { formatSI, numberText } from "./lib/format";
+  import QuantityField from "./QuantityField.svelte";
   import type { DataKind } from "./lib/data_kind";
   import FileButton from "./FileButton.svelte";
 
@@ -14,7 +15,6 @@
   const header = $derived(frame === null ? null : measureOfFrame(frame));
   const extension = $derived<ExtensionSetting>(settings.port_extension ?? { on: false, ports: [{}, {}] });
   const fixtures = $derived(settings.fixtures ?? []);
-  let fieldError = $state("");
   let openDeembed = $state(false);
   let maxDelay = $state<number | null>(null);
   const port_numbers = [1, 2] as const;
@@ -31,39 +31,7 @@
     void measure.update(stream, { port_extension: { ...extension, ports } });
   }
 
-  function extensionText(port: 1 | 2, key: (typeof extension_fields)[number]["key"], unit: string): string {
-    const value = extension.ports[port - 1][key] ?? (key === "loss_hz" ? 1e9 : 0);
-    if (unit === "dB") {
-      return `${numberText(value)} dB`;
-    }
-    const parts = formatSI(value, unit);
-    return `${parts.mantissa} ${parts.unit}`;
-  }
-
-  function commitExtension(port: 1 | 2, key: (typeof extension_fields)[number]["key"], unit: string, input: HTMLInputElement): void {
-    fieldError = "";
-    const held = extension.ports[port - 1][key] ?? (key === "loss_hz" ? 1e9 : 0);
-    const parsed = parseQuantity(input.value, unit, unit === "dB" ? unit : fieldParts(held, unit).unit);
-    if (!parsed.ok) {
-      fieldError = parsed.reason;
-      return;
-    }
-    patchPort(port, { [key]: parsed.value });
-  }
-
-  /** The length and the velocity factor are another way to enter the delay; a length is one way. */
-  function commitLength(port: 1 | 2, length: string, factor: string): void {
-    fieldError = "";
-    const parsedLength = parseQuantity(length, "m");
-    const parsedFactor = parseQuantity(factor, "");
-    const metres = parsedLength.ok ? parsedLength.value : NaN;
-    const vf = parsedFactor.ok ? parsedFactor.value : NaN;
-    if (!Number.isFinite(metres) || !(vf > 0 && vf <= 1)) {
-      fieldError = "a length is a number in m and a velocity factor above 0 and at most 1";
-      return;
-    }
-    patchPort(port, { velocity_factor: vf, delay: secondsOfDistance(metres, vf, false) });
-  }
+  const held = (port: 1 | 2, key: (typeof extension_fields)[number]["key"]): number => extension.ports[port - 1][key] ?? (key === "loss_hz" ? 1e9 : 0);
 
   function setFixtures(next: FixtureSetting[]): void {
     void measure.update(stream, { fixtures: next });
@@ -80,28 +48,17 @@
     <div class="shead">
       <button class="shexpand" aria-expanded={openDeembed} onclick={() => (openDeembed = !openDeembed)}>
         <span class="nm">De-embedding</span>
-        <span class="st">{(settings.reference_ohm ?? 50) === 50 ? "" : `Z0 ${numberText(settings.reference_ohm!)} Ω · `}{extension.on ? "extension on" : "extension off"} · {fixtures.filter((fixture) => fixture.enabled !== false).length} fixtures on</span>
+        <span class="st">{(settings.reference_ohm ?? 50) === 50 ? "" : `Z0 ${numberText(settings.reference_ohm!)} Ω · `}{extension.on ? "extension on" : "extension off"} · fixtures: {fixtures.filter((fixture) => fixture.enabled !== false).length}</span>
       </button>
     </div>
     {#if openDeembed}
       <div class="sbody">
-        <div class="pgrid">
-          <div class="lab"><label for={`${session.deviceId}-reference-ohm`}>Ref. impedance</label></div>
-          <input
-            class="box wide"
-            type="text"
-            inputmode="decimal"
-            id={`${session.deviceId}-reference-ohm`}
-            value={`${numberText(settings.reference_ohm ?? 50)} Ω`}
-            onchange={(event) => {
-              const parsed = parseQuantity(event.currentTarget.value, "Ω");
-              if (parsed.ok && parsed.value > 0) {
-                void measure.update(stream, { reference_ohm: parsed.value });
-              }
-              event.currentTarget.value = `${numberText(settings.reference_ohm ?? 50)} Ω`;
-            }}
-          />
-        </div>
+        {#key stream}
+          <div class="pgrid">
+            <div class="lab"><label for={`${session.deviceId}-reference-ohm`}>Ref. impedance</label></div>
+            <QuantityField id={`${session.deviceId}-reference-ohm`} label="Ref. impedance" value={settings.reference_ohm ?? 50} unit="Ω" check={(value) => (value > 0 ? "" : "not above 0")} onSet={(reference_ohm) => void measure.update(stream, { reference_ohm })} />
+          </div>
+        {/key}
         <label class="opt">
           <input type="checkbox" class="switch" checked={extension.on} onchange={(event) => void measure.update(stream, { port_extension: { ...extension, on: event.currentTarget.checked } })} />
           Port extension
@@ -109,44 +66,19 @@
         {#each port_numbers as port (port)}
           {@const delay = extension.ports[port - 1].delay ?? 0}
           {@const vf = extension.ports[port - 1].velocity_factor ?? 1}
-          <div class="pgrid" data-port={port}>
-            {#each extension_fields as field (field.key)}
-              <div class="lab"><label for={`${session.deviceId}-ext-${port}-${field.key}`}>P{port} {field.label}</label></div>
-              <input
-                class="box wide"
-                type="text"
-                id={`${session.deviceId}-ext-${port}-${field.key}`}
-                aria-label={`Port ${port} ${field.label}`}
-                value={extensionText(port, field.key, field.unit)}
-                onchange={(event) => commitExtension(port, field.key, field.unit, event.currentTarget)}
-              />
-            {/each}
-            <div class="lab"><label for={`${session.deviceId}-ext-${port}-length`}>P{port} length (m)</label></div>
-            <input
-              class="box wide"
-              type="text"
-              inputmode="decimal"
-              id={`${session.deviceId}-ext-${port}-length`}
-              aria-label={`Port ${port} length`}
-              value={numberText(Number(distanceOfSeconds(delay, vf, false).toPrecision(6)))}
-              onchange={(event) => commitLength(port, event.currentTarget.value, String(vf))}
-            />
-            <div class="lab"><label for={`${session.deviceId}-ext-${port}-vf`}>P{port} vel. factor</label></div>
-            <input
-              class="box wide"
-              type="text"
-              inputmode="decimal"
-              id={`${session.deviceId}-ext-${port}-vf`}
-              aria-label={`Port ${port} velocity factor`}
-              value={numberText(vf)}
-              onchange={(event) => {
-                const next = Number(event.currentTarget.value.replace(",", "."));
-                if (next > 0 && next <= 1) {
-                  patchPort(port, { velocity_factor: next });
-                }
-              }}
-            />
-          </div>
+          {#key stream}
+            <div class="pgrid" data-port={port}>
+              {#each extension_fields as field (field.key)}
+                <div class="lab"><label for={`${session.deviceId}-ext-${port}-${field.key}`}>P{port} {field.label}</label></div>
+                <QuantityField id={`${session.deviceId}-ext-${port}-${field.key}`} label={`Port ${port} ${field.label}`} value={held(port, field.key)} unit={field.unit} onSet={(value) => patchPort(port, { [field.key]: value })} />
+              {/each}
+              <div class="lab"><label for={`${session.deviceId}-ext-${port}-length`}>P{port} length</label></div>
+              <!-- A length is another way to enter the delay; it is one way. -->
+              <QuantityField id={`${session.deviceId}-ext-${port}-length`} label={`Port ${port} length`} value={Number(distanceOfSeconds(delay, vf, false).toPrecision(6))} unit="m" plain onSet={(metres) => patchPort(port, { velocity_factor: vf, delay: secondsOfDistance(metres!, vf, false) })} />
+              <div class="lab"><label for={`${session.deviceId}-ext-${port}-vf`}>P{port} vel. factor</label></div>
+              <QuantityField id={`${session.deviceId}-ext-${port}-vf`} label={`Port ${port} velocity factor`} value={vf} unit="" check={(value) => (value > 0 && value <= 1 ? "" : "not above 0 and at most 1")} onSet={(velocity_factor) => patchPort(port, { velocity_factor })} />
+            </div>
+          {/key}
           <div class="bar two">
             <button title="Connect an open or short first" onclick={() => void measure.autoExtension(stream, port).then((limit) => (maxDelay = limit ?? maxDelay))}>
               Auto port {port} (open or short)
@@ -196,19 +128,11 @@
     {/if}
   </div>
 {/if}
-{#if fieldError !== ""}
-  <p class="message">{fieldError}</p>
-{/if}
 
 <style>
   .bar.two {
     display: grid;
     grid-template-columns: 1fr 1fr;
-  }
-  .message {
-    margin: 0;
-    font-size: 0.8em;
-    color: var(--danger);
   }
   .opt {
     display: flex;

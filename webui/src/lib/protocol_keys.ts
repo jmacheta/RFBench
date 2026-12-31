@@ -334,7 +334,7 @@ export const measure_result_keys: Record<ResultKey, string | null> = {
   "ripple.tables.unit": "MarkersControls.svelte",
   time_domain: "TimeDomainControls.svelte",
   "time_domain.channels": "TimeDomainControls.svelte",
-  "time_domain.distance": "TimeDomainControls.svelte",
+  "time_domain.distance": "lib/vna.ts",
   "time_domain.distance.reflection": "lib/vna.ts",
   "time_domain.distance.transmission": "lib/vna.ts",
   "time_domain.faults": "lib/vna_scene.ts",

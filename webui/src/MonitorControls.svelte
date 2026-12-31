@@ -1,6 +1,7 @@
 <script lang="ts">
+  import QuantityField from "./QuantityField.svelte";
   import { downloadBlob } from "./lib/download";
-  import { numberText, errorMessage, parseQuantity } from "./lib/format";
+  import { errorMessage } from "./lib/format";
   import { monitorCsv, monitorCsvName, rows, timeline, type MonitorEvent } from "./lib/monitor";
   import type { DeviceSession } from "./lib/session.svelte";
 
@@ -40,22 +41,6 @@
     const level = lines > 0 ? {} : { threshold };
     void send(() => session.monitor("start", { stream, ...level, hysteresis_db: hysteresis, hold_s: hold }));
   }
-
-  function commit(input: HTMLInputElement, label: string, of: string, store: (value: number | null) => void): void {
-    message = "";
-    if (input.value.trim() === "") {
-      store(null);
-      return;
-    }
-    const parsed = parseQuantity(input.value, of, of);
-    if (!parsed.ok) {
-      message = `${label}: ${parsed.reason}`;
-      return;
-    }
-    store(parsed.value);
-  }
-
-  const shown = (value: number | null): string => (value === null ? "" : numberText(value));
 
   function show(id: number, x: number | null): void {
     selected = id;
@@ -98,16 +83,13 @@
       <div class="pgrid">
         {#if lines === 0}
           <div class="lab"><label for={`${session.deviceId}-monitor-threshold`}>Threshold</label></div>
-          <input class="box" type="text" inputmode="decimal" id={`${session.deviceId}-monitor-threshold`} disabled={running} value={shown(running ? monitor!.threshold : threshold)} onchange={(event) => commit(event.currentTarget, "Threshold", unit, (value) => (threshold = value))} />
-          <span class="unitcol">{unit}</span>
+          <QuantityField id={`${session.deviceId}-monitor-threshold`} label="Threshold" value={(running ? monitor!.threshold : threshold) ?? undefined} {unit} disabled={running} onSet={(value) => { message = ""; threshold = value; }} onClear={() => { message = ""; threshold = null; }} />
         {/if}
         {#if more}
           <div class="lab"><label for={`${session.deviceId}-monitor-hysteresis`}>Hysteresis</label></div>
-          <input class="box" type="text" inputmode="decimal" id={`${session.deviceId}-monitor-hysteresis`} disabled={running} value={shown(running ? monitor!.hysteresis_db : hysteresis)} onchange={(event) => commit(event.currentTarget, "Hysteresis", "dB", (value) => (hysteresis = value ?? 1))} />
-          <span class="unitcol">dB</span>
+          <QuantityField id={`${session.deviceId}-monitor-hysteresis`} label="Hysteresis" value={running ? monitor!.hysteresis_db : hysteresis} unit="dB" disabled={running} onSet={(value) => (hysteresis = value)} onClear={() => (hysteresis = 1)} />
           <div class="lab"><label for={`${session.deviceId}-monitor-hold`}>Hold</label></div>
-          <input class="box" type="text" inputmode="decimal" id={`${session.deviceId}-monitor-hold`} disabled={running} value={shown(running ? monitor!.hold_s : hold)} onchange={(event) => commit(event.currentTarget, "Hold", "s", (value) => (hold = value ?? 2))} />
-          <span class="unitcol">s</span>
+          <QuantityField id={`${session.deviceId}-monitor-hold`} label="Hold" value={running ? monitor!.hold_s : hold} unit="s" disabled={running} onSet={(value) => (hold = value)} onClear={() => (hold = 2)} />
         {/if}
       </div>
       <button class="quiet less" aria-expanded={more} onclick={() => (more = !more)}>More</button>

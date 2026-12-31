@@ -1,11 +1,12 @@
 <script lang="ts">
+  import QuantityField from "./QuantityField.svelte";
   import { frameStep } from "./lib/plot";
   import { cornerRows } from "./lib/readout";
   import { referenceLevelOf, tracks, deleteMarker, markerKindLabel, marker_kinds, markerSummary, nextMarkerId, setReference, setTrack, isRelative } from "./lib/markers";
   import { measureOfFrame, windowCentre, type MarkerKind, type MarkerSetting } from "./lib/measure";
   import { deltaMarker } from "./lib/menu";
   import { markerTraceNo, memoryName, setMarkerTrace, traceName } from "./lib/traces";
-  import { numberText, formatParts, formatSI, parseQuantity, errorMessage } from "./lib/format";
+  import { errorMessage } from "./lib/format";
   import { applies, dataKind } from "./lib/data_kind";
   import { measureOf } from "./lib/measure.svelte";
   import { markerActions as actionsOf, markerArguments, traceStreams, writableParameter } from "./lib/rendered";
@@ -40,7 +41,6 @@
   const xStep = $derived(frame === null ? 0 : frameStep(frame)); // the distance of two points
   const kind = $derived(dataKind(schema, streams.find((candidate) => candidate.id === stream), frameXUnit));
   const markerActions = $derived(applies.marker_actions.includes(kind) ? actionsOf(schema) : []);
-  const lineText = $derived(measure.displayLines[stream] === undefined ? "" : numberText(measure.displayLines[stream]));
   const rows = $derived(cornerRows(header?.markers ?? [], frameXUnit || "Hz", active, xStep));
   const readOf = $derived(new Map(rows.filter((row) => row.found).map((row) => [row.id, row])));
   const activeReadout = $derived(header?.markers.find((marker) => marker.id === active) ?? null);
@@ -48,12 +48,6 @@
   const centerParameter = $derived(writableParameter(schema, "spectrum.center", session.values));
   const refLevelParameter = $derived(writableParameter(schema, "spectrum.ref_level", session.values));
   let writeError = $state("");
-  let positionError = $state("");
-
-  function positionParts(x: number, unit: string): { mantissa: string; unit: string } {
-    return unit === "Hz" || unit === "s" ? formatSI(x, unit) : formatParts(x, unit);
-  }
-
   async function writeTo(parameter: SchemaParameter | undefined, value: number | undefined): Promise<void> {
     if (value === undefined || parameter === undefined) {
       return;
@@ -81,25 +75,6 @@
   function patchMarker(id: string, patch: Partial<MarkerSetting>): void {
     const markers = settings.markers.map((marker) => (marker.id === id ? { ...marker, ...patch } : marker));
     void measure.update(stream, { markers });
-  }
-
-  /** dB */
-  function setExcursion(text: string): void {
-    const parsed = Number.parseFloat(text.replace(",", "."));
-    if (Number.isFinite(parsed) && parsed >= 0) {
-      void measure.update(stream, { excursion: parsed });
-    }
-  }
-
-  /** Empty removes it; a text that is no level goes back. */
-  function setDisplayLine(field: HTMLInputElement): void {
-    const parsed = parseQuantity(field.value, levelUnit);
-    if (field.value.trim() === "") {
-      measure.setDisplayLine(stream, null);
-    } else if (parsed.ok) {
-      measure.setDisplayLine(stream, parsed.value);
-    }
-    field.value = lineText;
   }
 
   const places = $derived([
@@ -151,15 +126,9 @@
     </button>
     <label class="exc">
       Excursion
-      <input
-        class="box"
-        type="text"
-        inputmode="decimal"
-        aria-label="Peak excursion"
-        value={numberText(settings.excursion)}
-        onchange={(event) => setExcursion(event.currentTarget.value)}
-      />
-      dB
+      {#key stream}
+        <QuantityField id="{session.deviceId}-excursion" label="Peak excursion" value={settings.excursion} unit="dB" check={(value) => (value < 0 ? "negative" : "")} onSet={(excursion) => void measure.update(stream, { excursion })} />
+      {/key}
     </label>
     {#if centerParameter !== undefined && frameXUnit === "Hz"}
       <button
@@ -185,8 +154,9 @@
     <div class="bar">
       <label class="exc">
         Display line
-        <input class="box" type="text" inputmode="decimal" aria-label="Display line" placeholder="off" value={lineText} onchange={(event) => setDisplayLine(event.currentTarget)} />
-        {levelUnit}
+        {#key stream}
+          <QuantityField id="{session.deviceId}-display-line" label="Display line" value={measure.displayLines[stream]} unit={levelUnit} placeholder="off" onSet={(level) => measure.setDisplayLine(stream, level)} onClear={() => measure.setDisplayLine(stream, null)} />
+        {/key}
       </label>
       {#if centerParameter !== undefined && kind === "spectrum" && frameXUnit === "Hz"}
         <label class="exc track" title="The center follows the active marker">
@@ -264,24 +234,10 @@
             </select>
             {#if marker.kind === "x" || marker.kind === "noise"}
               {@const unit = frameXUnit || "Hz"}
-              {@const at = marker.x === undefined ? { mantissa: "", unit } : positionParts(marker.x, unit)}
               <div class="lab"><label for={`${session.deviceId}-marker-${marker.id}-x`}>Position</label></div>
-              <input
-                class="box"
-                type="text"
-                inputmode="decimal"
-                id={`${session.deviceId}-marker-${marker.id}-x`}
-                aria-label={`Position of ${marker.id}`}
-                value={at.mantissa}
-                onchange={(event) => {
-                  const parsed = parseQuantity(event.currentTarget.value, unit, at.unit);
-                  positionError = parsed.ok ? "" : parsed.reason;
-                  if (parsed.ok) {
-                    patchMarker(marker.id, { x: parsed.value });
-                  }
-                }}
-              />
-              <span class="unitcol">{at.unit}</span>
+              {#key stream}
+                <QuantityField id={`${session.deviceId}-marker-${marker.id}-x`} label={`Position of ${marker.id}`} value={marker.x} {unit} onSet={(x) => patchMarker(marker.id, { x })} />
+              {/key}
             {/if}
             {#if isRelative(marker.kind)}
               <div class="lab"><label for={`${session.deviceId}-marker-${marker.id}-of`}>Searches from</label></div>
@@ -325,21 +281,9 @@
             {/if}
             {#if marker.kind === "ndb"}
               <div class="lab"><label for={`${session.deviceId}-marker-${marker.id}-db`}>Distance</label></div>
-              <input
-                class="box"
-                type="text"
-                inputmode="decimal"
-                id={`${session.deviceId}-marker-${marker.id}-db`}
-                aria-label={`Distance of ${marker.id}`}
-                value={numberText(marker.db ?? 3)}
-                onchange={(event) => {
-                  const parsed = parseQuantity(event.currentTarget.value, "dB");
-                  if (parsed.ok) {
-                    patchMarker(marker.id, { db: parsed.value });
-                  }
-                  }}
-              />
-              <span class="unitcol">dB</span>
+              {#key stream}
+                <QuantityField id={`${session.deviceId}-marker-${marker.id}-db`} label={`Distance of ${marker.id}`} value={marker.db ?? 3} unit="dB" onSet={(db) => patchMarker(marker.id, { db })} />
+              {/key}
             {/if}
           </div>
           <div class="bar">
@@ -377,9 +321,6 @@
   {#if measure.error !== null}
     <p role="alert">{measure.error}</p>
   {/if}
-  {#if positionError !== ""}
-    <p role="alert">{positionError}</p>
-  {/if}
   {#if writeError !== ""}
     <p role="alert">{writeError}</p>
   {/if}
@@ -407,6 +348,7 @@
   }
   .exc {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 0.25rem;
     color: var(--text-dim);
@@ -414,7 +356,7 @@
   .track {
     margin-left: auto;
   }
-  .exc .box {
+  .exc :global(.box) {
     width: 4rem;
     text-align: right;
   }

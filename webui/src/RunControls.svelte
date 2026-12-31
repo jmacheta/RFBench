@@ -1,6 +1,7 @@
 <script lang="ts">
+  import QuantityField from "./QuantityField.svelte";
   import { downloadBlob } from "./lib/download";
-  import { errorMessage, formatSI, parseQuantity } from "./lib/format";
+  import { errorMessage } from "./lib/format";
   import type { Span, TableRow } from "./lib/measurement";
   import { continueSteps, customCopy, durationText, hzText, limitRows, parseProfile, pickProfile, profileText, rbwOf, remainingSteps, rowLimits, rowSteps, startParams, stepRows, underWay, withProfile, type Profile, type Rbw, type RunPlan } from "./lib/run";
   import type { DeviceSession } from "./lib/session.svelte";
@@ -43,31 +44,6 @@
 
   const set = (patch: Partial<RunPlan>): void => session.runs.setPlan({ ...plan, ...patch });
 
-  function shown(value: number | undefined): { text: string; unit: string } {
-    if (value === undefined) {
-      return { text: "", unit: "Hz" };
-    }
-    const parts = formatSI(value, "Hz");
-    return { text: parts.mantissa, unit: parts.unit };
-  }
-
-  /** An empty box is no value; anything else has to read as a frequency. */
-  function commit(input: HTMLInputElement, label: string, held: number | undefined, store: (value: number | undefined) => void): void {
-    message = "";
-    if (input.value.trim() === "") {
-      store(undefined);
-      return;
-    }
-    const parsed = parseQuantity(input.value, "Hz", shown(held).unit);
-    if (!parsed.ok) {
-      message = `${label}: ${parsed.reason}`;
-      return;
-    }
-    store(parsed.value);
-    const parts = formatSI(parsed.value, "Hz");
-    input.value = parts.mantissa;
-  }
-
   function setInput(id: string, value: number | string | undefined): void {
     const inputs = { ...plan.inputs };
     if (value === undefined) {
@@ -97,8 +73,7 @@
 
 {#snippet box(id: string, label: string, value: number | undefined, hint: string, store: (value: number | undefined) => void)}
   <div class="lab"><label for={`run-${session.deviceId}-${id}`}>{label}</label></div>
-  <input class="box" type="text" inputmode="decimal" id={`run-${session.deviceId}-${id}`} aria-label={`${label} of the run`} disabled={busy} value={shown(value).text} placeholder={hint} onchange={(event) => commit(event.currentTarget, label, value, store)} />
-  <span class="unitcol">{shown(value).unit}</span>
+  <QuantityField id={`run-${session.deviceId}-${id}`} label={`${label} of the run`} {value} unit="Hz" disabled={busy} placeholder={hint} onSet={store} onClear={() => store(undefined)} />
 {/snippet}
 
 <div class="pgrid">

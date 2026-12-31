@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { numberText } from "./lib/format";
+  import { fieldParts, parseQuantity } from "./lib/format";
   import Menu from "./Menu.svelte";
   import { tick } from "svelte";
   import { shiftRange, zoomRange, type Range } from "./lib/axis";
@@ -31,7 +31,9 @@
   let shown = $state(false);
   let low = $state("");
   let high = $state("");
-  let invalid = $state(false);
+  let lowUnit = $state("");
+  let highUnit = $state("");
+  let reason = $state("");
   let menu = $state<ReturnType<typeof Menu> | undefined>(undefined);
   let handle = $state<HTMLButtonElement | null>(null);
   let first = $state<HTMLInputElement | null>(null);
@@ -39,9 +41,9 @@
 
   export async function open(): Promise<void> {
     const range = read();
-    low = range === null ? "" : numberText(+range.min.toPrecision(6));
-    high = range === null ? "" : numberText(+range.max.toPrecision(6));
-    invalid = false;
+    const [min, max] = [range?.min, range?.max].map((value) => (value === undefined ? { mantissa: "", unit } : fieldParts(+value.toPrecision(6), unit)));
+    [low, lowUnit, high, highUnit] = [min.mantissa, min.unit, max.mantissa, max.unit];
+    reason = "";
     shown = true;
     await tick();
     first?.focus();
@@ -54,14 +56,17 @@
 
   function apply(event: SubmitEvent): void {
     event.preventDefault();
-    const number = (text: string): number => (text.trim() === "" ? NaN : Number(text.trim().replace(",", ".").replace("−", "-")));
-    const min = fromZero ? 0 : number(low);
-    const max = number(high);
-    if (!Number.isFinite(min) || !Number.isFinite(max) || min >= max) {
-      invalid = true;
+    const min = fromZero ? { ok: true as const, value: 0 } : parseQuantity(low, unit, lowUnit);
+    const max = parseQuantity(high, unit, highUnit);
+    if (!min.ok || !max.ok) {
+      reason = !min.ok ? `Min: ${min.reason}` : !max.ok ? `Max: ${max.reason}` : "";
       return;
     }
-    onSet({ min, max });
+    if (min.value >= max.value) {
+      reason = fromZero ? "not above 0" : "the lower end must be below the upper one";
+      return;
+    }
+    onSet({ min: min.value, max: max.value });
     close();
   }
 
@@ -169,13 +174,13 @@
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
   <form class="axis-fields {side}" style:--offset="{width}px" aria-label="{name} range" onsubmit={apply} onkeydown={onFieldsKeydown}>
     {#if !fromZero}
-      <label>Min <input bind:this={first} bind:value={low} inputmode="decimal" aria-invalid={invalid} /> <span>{unit}</span></label>
-      <label>Max <input bind:value={high} inputmode="decimal" aria-invalid={invalid} /> <span>{unit}</span></label>
+      <label>Min <input bind:this={first} bind:value={low} inputmode="decimal" aria-invalid={reason !== ""} /> <span>{lowUnit}</span></label>
+      <label>Max <input bind:value={high} inputmode="decimal" aria-invalid={reason !== ""} /> <span>{highUnit}</span></label>
     {:else}
-      <label>Max <input bind:this={first} bind:value={high} inputmode="decimal" aria-invalid={invalid} /> <span>{unit}</span></label>
+      <label>Max <input bind:this={first} bind:value={high} inputmode="decimal" aria-invalid={reason !== ""} /> <span>{highUnit}</span></label>
     {/if}
-    {#if invalid}
-      <small role="alert">{fromZero ? "A number above 0." : "Two numbers, the minimum below the maximum."}</small>
+    {#if reason !== ""}
+      <small role="alert">{reason}</small>
     {/if}
     <span class="row">
       <button type="submit">Set</button>

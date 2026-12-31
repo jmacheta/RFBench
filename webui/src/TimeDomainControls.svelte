@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { commitNumber, formatSI, numberText, parseQuantity } from "./lib/format";
+  import QuantityField from "./QuantityField.svelte";
+  import { formatSI, numberText } from "./lib/format";
   import { distanceOfSeconds, measureOfFrame, secondsOfDistance, time_defaults, type TimeDomainSetting, type TimeGateSetting } from "./lib/measure";
   import { measureOf } from "./lib/measure.svelte";
   import type { DeviceSession } from "./lib/session.svelte";
@@ -11,7 +12,6 @@
   const measure = $derived(measureOf(session));
   const settings = $derived(measure.of(stream));
   let open = $state(false);
-  let writeError = $state("");
   let timeGrid = $state<{ lo: number; hi: number; peakTime: number } | null>(null);
   let freqStep = $state(0);
   $effect(() => {
@@ -38,23 +38,10 @@
   const gate_defaults: TimeGateSetting = { on: false, start: 0, stop: 0, shape: "rect", type: "bandpass" };
   const time = $derived(settings.time_domain ?? time_defaults);
   const gate = $derived(time.gate ?? gate_defaults);
-  // The boxes take metres while the Time domain tile shows a distance; the server takes seconds.
   const shownTimeChannel = $derived(
     shownChannels(timeTile === undefined ? {} : { channel: timeTile.settings.channel }, channels, false, true)[0] ?? "",
   );
   const boxRule = $derived(timeBoxRule(timeTile?.settings.time_distance === true, shownTimeChannel));
-
-  function parseTimeBox(input: HTMLInputElement, held: number | undefined): { ok: true; value: number | undefined } | { ok: false; reason: string } {
-    if (input.value.trim() === "") {
-      return { ok: true, value: undefined };
-    }
-    if (boxRule.unit === "s") {
-      const parsed = parseQuantity(input.value, "s", boxUnit(held) || "s");
-      return parsed.ok ? { ok: true, value: parsed.value } : { ok: false, reason: parsed.reason };
-    }
-    const distance = parseQuantity(input.value, "m");
-    return distance.ok ? { ok: true, value: secondsOfDistance(distance.value, time.velocity_factor, boxRule.reflection) } : distance;
-  }
 
   const timeState = $derived.by(() => {
     if (time.mode === "off") {
@@ -68,7 +55,6 @@
   });
 
   function commitTime(patch: Partial<TimeDomainSetting>): void {
-    writeError = "";
     void measure.update(stream, { time_domain: { ...time, ...patch } });
   }
 
@@ -84,55 +70,17 @@
     return parts.unit === "" ? parts.mantissa : `${parts.mantissa} ${parts.unit}`;
   }
 
-  function boxText(value: number | undefined): string {
-    if (value === undefined) {
-      return "";
-    }
-    if (boxRule.unit === "m") {
-      return numberText(distanceOfSeconds(value, time.velocity_factor, boxRule.reflection));
-    }
-    return formatSI(value, "s").mantissa;
-  }
-
-  function boxUnit(value: number | undefined): string {
-    if (value === undefined) {
-      return "";
-    }
-    return boxRule.unit === "m" ? "m" : formatSI(value, "s").unit;
-  }
+  // The boxes take metres while the tile shows a distance; the server takes seconds.
+  const boxValue = (value: number | undefined): number | undefined =>
+    value === undefined || boxRule.unit === "s" ? value : distanceOfSeconds(value, time.velocity_factor, boxRule.reflection);
+  const seconds = (value: number | undefined): number | undefined =>
+    value === undefined || boxRule.unit === "s" ? value : secondsOfDistance(value, time.velocity_factor, boxRule.reflection);
 
   function placeholderText(value: number | undefined): string {
     if (value === undefined) {
       return "";
     }
-    const unit = boxUnit(value);
-    return unit === "" ? boxText(value) : `${boxText(value)} ${unit}`;
-  }
-
-  function commitTimeEdge(input: HTMLInputElement, edge: "start" | "stop"): void {
-    const parsed = parseTimeBox(input, time[edge] ?? (edge === "start" ? timeGrid?.lo : timeGrid?.hi));
-    if (!parsed.ok) {
-      writeError = parsed.reason;
-      return;
-    }
-    if (parsed.value === undefined) {
-      input.value = "";
-      commitTime(edge === "start" ? { start: undefined } : { stop: undefined });
-      return;
-    }
-    input.value = boxText(parsed.value);
-    commitTime(edge === "start" ? { start: parsed.value } : { stop: parsed.value });
-  }
-
-  function commitGateEdge(input: HTMLInputElement, edge: "start" | "stop"): void {
-    const parsed = parseTimeBox(input, gate[edge]);
-    if (!parsed.ok) {
-      writeError = parsed.reason;
-      return;
-    }
-    const value = parsed.value ?? 0;
-    input.value = boxText(value);
-    commitGate(edge === "start" ? { start: value } : { stop: value });
+    return boxRule.unit === "m" ? `${numberText(boxValue(value)!)} m` : timeText(value);
   }
 
   /** The server refuses an empty interval, so one is first set around the highest peak. */
@@ -183,6 +131,7 @@
   </div>
   {#if open}
     <div class="sbody">
+      {#key stream}
       <div class="pgrid">
         <div class="lab"><label for={`${session.deviceId}-time-mode`}>Mode</label></div>
         <select
@@ -213,80 +162,18 @@
           </select>
           {#if time.window === "kaiser"}
             <div class="lab"><label for={`${session.deviceId}-time-beta`}>Kaiser β</label></div>
-            <input
-              class="box"
-              type="text"
-              inputmode="decimal"
-              id={`${session.deviceId}-time-beta`}
-              aria-label="Kaiser beta"
-              value={numberText(time.kaiser_beta)}
-              onchange={(event) => (writeError = commitNumber(event.currentTarget, "Kaiser β", "", (value) => commitTime({ kaiser_beta: value })))}
-            />
-            <span class="unitcol"></span>
+            <QuantityField id={`${session.deviceId}-time-beta`} label="Kaiser beta" value={time.kaiser_beta} unit="" onSet={(kaiser_beta) => commitTime({ kaiser_beta })} />
           {/if}
           <div class="lab"><label for={`${session.deviceId}-time-start`}>Start</label></div>
-          <input
-            class="box"
-            type="text"
-            inputmode="decimal"
-            id={`${session.deviceId}-time-start`}
-            aria-label="Time domain start"
-            title="Empty = 0"
-            placeholder={placeholderText(timeGrid?.lo)}
-            value={boxText(time.start)}
-            onchange={(event) => commitTimeEdge(event.currentTarget, "start")}
-          />
-          <span class="unitcol">{boxUnit(time.start)}</span>
+          <QuantityField id={`${session.deviceId}-time-start`} label="Time domain start" value={boxValue(time.start)} unit={boxRule.unit} plain={boxRule.unit === "m"} emptyUnit="" title="Empty = 0" placeholder={placeholderText(timeGrid?.lo)} onSet={(value) => commitTime({ start: seconds(value) })} onClear={() => commitTime({ start: undefined })} />
           <div class="lab"><label for={`${session.deviceId}-time-stop`}>Stop</label></div>
-          <input
-            class="box"
-            type="text"
-            inputmode="decimal"
-            id={`${session.deviceId}-time-stop`}
-            aria-label="Time domain stop"
-            title="Empty = alias-free range"
-            placeholder={placeholderText(timeGrid?.hi)}
-            value={boxText(time.stop)}
-            onchange={(event) => commitTimeEdge(event.currentTarget, "stop")}
-          />
-          <span class="unitcol">{boxUnit(time.stop)}</span>
+          <QuantityField id={`${session.deviceId}-time-stop`} label="Time domain stop" value={boxValue(time.stop)} unit={boxRule.unit} plain={boxRule.unit === "m"} emptyUnit="" title="Empty = alias-free range" placeholder={placeholderText(timeGrid?.hi)} onSet={(value) => commitTime({ stop: seconds(value) })} onClear={() => commitTime({ stop: undefined })} />
           <div class="lab"><label for={`${session.deviceId}-time-points`}>Points</label></div>
-          <input
-            class="box"
-            type="text"
-            inputmode="decimal"
-            data-step="1"
-            id={`${session.deviceId}-time-points`}
-            aria-label="Time domain points"
-            title="2–10001"
-            value={numberText(time.points)}
-            onchange={(event) => (writeError = commitNumber(event.currentTarget, "Points", "", (value) => commitTime({ points: value })))}
-          />
-          <span class="unitcol"></span>
+          <QuantityField id={`${session.deviceId}-time-points`} label="Time domain points" value={time.points} unit="" step="1" title="2–10001" onSet={(value) => commitTime({ points: value })} />
           <div class="lab"><label for={`${session.deviceId}-time-vf`}>Velocity factor</label></div>
-          <input
-            class="box"
-            type="text"
-            inputmode="decimal"
-            id={`${session.deviceId}-time-vf`}
-            aria-label="Velocity factor"
-            title="0–1"
-            value={numberText(time.velocity_factor)}
-            onchange={(event) => (writeError = commitNumber(event.currentTarget, "Velocity factor", "", (value) => commitTime({ velocity_factor: value })))}
-          />
-          <span class="unitcol"></span>
+          <QuantityField id={`${session.deviceId}-time-vf`} label="Velocity factor" value={time.velocity_factor} unit="" title="0–1" onSet={(value) => commitTime({ velocity_factor: value })} />
           <div class="lab"><label for={`${session.deviceId}-time-dtf`}>DTF threshold</label></div>
-          <input
-            class="box"
-            type="text"
-            inputmode="decimal"
-            id={`${session.deviceId}-time-dtf`}
-            aria-label="Distance to fault threshold"
-            title="Lowest level listed as a fault, relative to full reflection"
-            value={numberText(time.dtf_threshold)}
-            onchange={(event) => (writeError = commitNumber(event.currentTarget, "DTF threshold", "dB", (value) => commitTime({ dtf_threshold: value })))}
-          />
-          <span class="unitcol">dB</span>
+          <QuantityField id={`${session.deviceId}-time-dtf`} label="Distance to fault threshold" value={time.dtf_threshold} unit="dB" title="Lowest level listed as a fault, relative to full reflection" onSet={(value) => commitTime({ dtf_threshold: value })} />
           <div class="lab"><label for={`${session.deviceId}-time-gate`}>Gate</label></div>
           <input
             class="box"
@@ -299,27 +186,9 @@
           <span class="unitcol"></span>
           {#if gate.on}
             <div class="lab"><label for={`${session.deviceId}-gate-start`}>Gate start</label></div>
-            <input
-              class="box"
-              type="text"
-              inputmode="decimal"
-              id={`${session.deviceId}-gate-start`}
-              aria-label="Time gate start"
-              value={boxText(gate.start)}
-              onchange={(event) => commitGateEdge(event.currentTarget, "start")}
-            />
-            <span class="unitcol">{boxUnit(gate.start)}</span>
+            <QuantityField id={`${session.deviceId}-gate-start`} label="Time gate start" value={boxValue(gate.start)} unit={boxRule.unit} plain={boxRule.unit === "m"} emptyUnit="" onSet={(value) => commitGate({ start: seconds(value)! })} onClear={() => commitGate({ start: 0 })} />
             <div class="lab"><label for={`${session.deviceId}-gate-stop`}>Gate stop</label></div>
-            <input
-              class="box"
-              type="text"
-              inputmode="decimal"
-              id={`${session.deviceId}-gate-stop`}
-              aria-label="Time gate stop"
-              value={boxText(gate.stop)}
-              onchange={(event) => commitGateEdge(event.currentTarget, "stop")}
-            />
-            <span class="unitcol">{boxUnit(gate.stop)}</span>
+            <QuantityField id={`${session.deviceId}-gate-stop`} label="Time gate stop" value={boxValue(gate.stop)} unit={boxRule.unit} plain={boxRule.unit === "m"} emptyUnit="" onSet={(value) => commitGate({ stop: seconds(value)! })} onClear={() => commitGate({ stop: 0 })} />
             <div class="lab"><label for={`${session.deviceId}-gate-shape`}>Gate shape</label></div>
             <select
               class="box wide"
@@ -346,9 +215,7 @@
           {/if}
         {/if}
       </div>
-      {#if writeError !== ""}
-        <p role="alert">{writeError}</p>
-      {/if}
+      {/key}
     </div>
   {/if}
 </div>
