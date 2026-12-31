@@ -80,7 +80,7 @@ using OpenOverStream =
  */
 inline void lose_the_connection_everywhere(std::filesystem::path const &recording, OpenOverStream const &open,
                                            std::function<device::Result<void>(device::Device &, device::Sink &)> const &use) {
-  constexpr std::chrono::seconds budget{10};
+  constexpr std::chrono::seconds budget{60}; // ends a hang only: a loaded machine replays slowly
   auto const lose_after = [&](std::size_t calls, std::atomic<bool> &over) {
     SCOPED_TRACE("lost after " + std::to_string(calls) + " calls");
     auto replayed = transport::replay(recording);
@@ -100,8 +100,8 @@ inline void lose_the_connection_everywhere(std::filesystem::path const &recordin
     ASSERT_FALSE(result.has_value()) << "the loss is hidden";
     EXPECT_EQ(result.error().code, device::Code::disconnected) << result.error().message;
   };
-  // A replay mostly waits for input that does not come.
-  constexpr std::size_t threads = 16;
+  // More threads are slower on Windows, whose debug heap has one lock.
+  constexpr std::size_t threads = 4;
   std::atomic<std::size_t> next{0};
   std::atomic<bool> over{false};
   std::vector<std::jthread> workers;
