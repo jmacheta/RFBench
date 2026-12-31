@@ -751,6 +751,22 @@ TEST(RunFinal, ANarrowSweepReadsTheHighestPointNearTheEmission) {
   EXPECT_EQ(final_level(trace, rules({.limit = flat(0, 100e3, -60)}), 50e3, {}).found->level, -30);
 }
 
+TEST(RunFinal, ALevelBesideAHoleFailsButDoesNotPass) {
+  auto trace = noise(-90);
+  trace.level[500] = nan;
+  auto const under = final_level(trace, rules({.limit = flat(0, 100e3, -60)}), 50e3, {});
+  EXPECT_FALSE(under.found.has_value());
+  EXPECT_EQ(under.warnings.size(), 1U);
+  trace.level[501] = -30;
+  auto const over = final_level(trace, rules({.limit = flat(0, 100e3, -60)}), 50e3, {});
+  ASSERT_TRUE(over.found.has_value());
+  EXPECT_EQ(over.found->level, -30);
+  trace.level[501] = -90;
+  trace.level[900] = nan; // far from the emission
+  trace.level[500] = -90;
+  EXPECT_TRUE(final_level(trace, rules({.limit = flat(0, 100e3, -60)}), 50e3, {}).found.has_value());
+}
+
 TEST(RunFinal, TheOccupiedBandwidthFitsTheChannelOrTheBand) {
   ProfileStep const width{.inside = "width"};
   ProfileStep const band{.inside = "band"};

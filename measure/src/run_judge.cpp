@@ -334,11 +334,21 @@ FinalLevel final_level(Trace const &trace, JudgeRules const &rules, double at_x,
   auto const judged = judge_trace(trace, here);
   double const near = std::max(rules.rbw, bandwidth.value_or(0) / 2);
   FinalLevel out;
+  bool holed = false;
   for(std::size_t point = 0; point < judged.x.size(); ++point) {
-    if(std::abs(judged.x[point] - at_x) <= near && !std::isnan(judged.margin[point]) && (!out.found || judged.margin[point] < out.found->margin)) {
+    if(std::abs(judged.x[point] - at_x) > near) {
+      continue;
+    }
+    holed = holed || (std::isnan(trace.level[point]) &&
+                      std::ranges::any_of(here.limits, [&](RunLimit const &limit) { return level_of(limit, rules.reference, trace.x[point]).has_value(); }));
+    if(!std::isnan(judged.margin[point]) && (!out.found || judged.margin[point] < out.found->margin)) {
       out.found = finding_at(judged, point);
       out.found->x = at_x;
     }
+  }
+  if(holed && (!out.found || out.found->passed())) {
+    out.found.reset();
+    out.warnings.emplace_back("no level at points beside the emission, a passing level is not decided");
   }
   return out;
 }
