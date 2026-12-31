@@ -377,6 +377,29 @@ TEST(Host, AResultBeyondTheMessageLimitEndsTheHostInsteadOfTheCallWaiting) {
   EXPECT_NO_CHILDREN();
 }
 
+TEST(Host, AHostThatGivesUpEndsItsSessionFirst) {
+  auto const file = fresh_file();
+  Listener listener;
+  auto driver = hostile();
+  auto device = driver.open("hostile:x?big=run&linger=" + file.string(), listener, listener);
+  ASSERT_TRUE(device.has_value()) << device.error().message;
+  EXPECT_FALSE((*device)->run("count", {}, listener).has_value());
+  device->reset();
+  EXPECT_TRUE(std::filesystem::exists(file));
+  std::filesystem::remove(file);
+}
+
+TEST(Host, AnExceptionOfTheJsonLibraryOutOfThePluginIsADeviceError) {
+  Listener listener;
+  auto driver = hostile();
+  auto device = driver.open("hostile:x?throw=json", listener, listener);
+  ASSERT_TRUE(device.has_value()) << device.error().message;
+  auto const results = (*device)->run("count", {}, listener);
+  ASSERT_FALSE(results.has_value());
+  EXPECT_EQ(results.error().code, device::Code::device_error) << results.error().message;
+  EXPECT_TRUE((*device)->read({}, listener).has_value()) << "the host goes on";
+}
+
 TEST(Host, TwoHostsRunAtOnceAndDiscoveryListsAsInProcess) {
   Server server;
   auto const found = server.call("devices.discover", json::object());
