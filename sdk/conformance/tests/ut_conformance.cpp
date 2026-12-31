@@ -227,6 +227,22 @@ private:
       out.actions.push_back(out.actions.front());
     } else if(is("two streams share an id")) {
       out.streams.push_back(out.streams.front());
+    } else if(is("auto of no parameter")) {
+      mode.auto_of = "colour";
+    } else if(is("auto on a number")) {
+      level.auto_of = "mode";
+    } else if(is("an argument without choices")) {
+      out.actions[0].arguments = {parameter("how", Type::choice)};
+    } else if(is("two results share an id")) {
+      out.actions[0].results = {parameter("n", Type::real), parameter("n", Type::real)};
+    } else if(is("a stream without channels")) {
+      out.streams[0].channels.clear();
+    } else if(is("two channels share an id")) {
+      out.streams[0].channels = {"c", "c"};
+    } else if(is("more labels than channels")) {
+      out.streams[0].channel_labels = {"one", "two"};
+    } else if(is("a source")) {
+      out.streams[0].source = "iq";
     } else if(is("go is not cancellable")) {
       out.actions[0].cancellable = false;
       out.actions[0].long_running = false;
@@ -393,6 +409,14 @@ TEST(Conformance, EveryCheckFailsOnADeviceThatBreaksItsRule) {
       {Check::schema, "action tag on another id", "its id is not one the tag table names"},
       {Check::schema, "two actions share an id", "action id go is not unique"},
       {Check::schema, "two streams share an id", "stream id s is not unique"},
+      {Check::schema, "auto of no parameter", "auto_of names no other parameter: colour"},
+      {Check::schema, "auto on a number", "auto_of on a parameter that is no boolean"},
+      {Check::schema, "an argument without choices", "a choice parameter without choices"},
+      {Check::schema, "two results share an id", "argument or result id n is not unique"},
+      {Check::schema, "a stream without channels", "a stream without channels"},
+      {Check::schema, "two channels share an id", "two channels share an id"},
+      {Check::schema, "more labels than channels", "not one label per channel"},
+      {Check::schema, "a source", "which only the server sets"},
       {Check::open_close, "open changes a setting", "open or close sent SET 0"},
       {Check::read, "read fails", "read of every value failed"},
       {Check::read, "read throws", "read threw: lost the port"},

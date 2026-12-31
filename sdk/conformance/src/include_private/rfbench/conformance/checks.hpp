@@ -21,9 +21,9 @@ void check_open_close(Fixture const &fixture);
 void check_read(Fixture const &fixture);
 /** 4: the safe writes read back, the settings sequence follows them, and the refused writes change nothing. */
 void check_write(Fixture const &fixture);
-/** 5: the frames carry the stream's channels, counts, units and settings sequence. */
+/** 5: the frames carry the stream's channels, counts, units and settings sequence, and follow a write. */
 void check_acquire(Fixture const &fixture);
-/** 6: idle, pause, close and cancel end their calls within the stop limit. */
+/** 6: idle, pause, close and cancel end their calls within the stop limit, and acquire asks for a stop that often. */
 void check_stop(Fixture const &fixture);
 /** 7: no exception leaves schema, read, write or run, and an unknown action is refused. */
 void check_errors(Fixture const &fixture);
