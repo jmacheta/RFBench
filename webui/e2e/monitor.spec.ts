@@ -162,7 +162,7 @@ test("the logs are listed with a download and are deleted", async () => {
 });
 
 test("a running monitor shows the settings it runs with, also after a reload", async () => {
-  await server.rpc("monitor.stop", {device});
+  await server.rpc("monitor.stop", {device}).catch(() => {}); // none may run
   await server.rpc("monitor.start", {device, stream : "spectrum", threshold : -60, hysteresis_db : 3, hold_s : 10});
   await page.reload();
   await page.goto(`/#/device/${device}`);

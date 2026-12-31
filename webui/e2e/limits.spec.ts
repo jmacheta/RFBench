@@ -160,6 +160,8 @@ test("a limit in degrees or as a linear magnitude is sent as typed", async ({ pa
   const sent: string[] = [];
   page.on("websocket", (socket) => socket.on("framesent", (frame) => sent.push(String(frame.payload))));
   await openLimits(page, "sim:vna");
+  // a line takes its unit from the frame's channel
+  await expect(page.locator(".plot-canvas").first()).toHaveAttribute("data-x-max", /\d/);
   await page.getByTestId("add-limit").click();
   await sect(page, "L1").locator(".shexpand").click();
   const y = page.getByLabel("L1 point 1 y");

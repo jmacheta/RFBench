@@ -76,7 +76,7 @@ test("DPX mode shows the persistence with its traces and markers and the spectro
   // The traces and markers chips know the trace stream only.
   await showRail(page);
   await openGroup(page, "Traces");
-  await expect(page.getByLabel("Traces stream")).toHaveCount(0);
+  await expect(page.getByLabel("Stream of the traces, markers and measurements")).toHaveCount(0);
 
   await setMode(page, "analyzer");
   await expect(view(1)).toHaveValue("spectrum|trace");

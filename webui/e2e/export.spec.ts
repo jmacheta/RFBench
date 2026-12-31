@@ -287,6 +287,7 @@ test("the export dialog saves the chosen plots of every tab and device at the ch
 
 test("an exported picture is named by the sweep it shows", async ({ page }) => {
   let later = false;
+  let renamed = 0;
   await page.routeWebSocket(/\/ws$/, (socket) => {
     const server = socket.connectToServer();
     server.onMessage((message) => {
@@ -300,6 +301,7 @@ test("an exported picture is named by the sweep it shows", async ({ page }) => {
       const prefix = Buffer.alloc(4);
       prefix.writeUInt32LE(head.length);
       socket.send(Buffer.concat([prefix, head, Buffer.alloc((4 - (head.length % 4)) % 4), message.subarray(4 + length + ((4 - (length % 4)) % 4))]));
+      ++renamed;
     });
   });
   await openDevice(page, "sim:analyzer");
@@ -308,7 +310,7 @@ test("an exported picture is named by the sweep it shows", async ({ page }) => {
   const dialog = page.getByRole("dialog", { name: "Export" });
   await expect(dialog.getByTestId("export-size")).toHaveText(/× \d/);
   later = true;
-  await page.waitForTimeout(1500);
+  await expect.poll(() => renamed).toBeGreaterThan(1); // a later sweep has arrived
   const [file] = await Promise.all([page.waitForEvent("download"), dialog.getByRole("button", { name: "Save PNG" }).click()]);
   expect(file.suggestedFilename()).not.toContain("2099");
 });

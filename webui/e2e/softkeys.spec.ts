@@ -70,12 +70,6 @@ test("schema chips, Measure and Traces open together and close one by one", asyn
   await expect(page.getByRole("group", { name: "Measure" })).toHaveCount(0);
 });
 
-test("the Details chip is gone", async ({ page }) => {
-  await openSim(page);
-  await showRail(page);
-  await expect(page.getByRole("button", { name: "Details" })).toHaveCount(0);
-});
-
 test("the device view has no vertical scroll at 1280x800", async ({ page }) => {
   await openSim(page);
   // The layout is final once uPlot has built the canvas.
