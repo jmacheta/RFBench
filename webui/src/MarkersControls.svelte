@@ -2,7 +2,7 @@
   import { frameStep } from "./lib/plot";
   import { cornerRows } from "./lib/readout";
   import { referenceLevelOf, tracks, deleteMarker, markerKindLabel, marker_kinds, markerSummary, nextMarkerId, setReference, setTrack, isRelative } from "./lib/markers";
-  import { measureOfFrame, windowCentre, type MarkerKind, type MarkerSetting, type MeasureHeader } from "./lib/measure";
+  import { measureOfFrame, windowCentre, type MarkerKind, type MarkerSetting } from "./lib/measure";
   import { deltaMarker } from "./lib/menu";
   import { markerTraceNo, memoryName, setMarkerTrace, traceName } from "./lib/traces";
   import { numberText, formatParts, formatSI, parseQuantity, errorMessage } from "./lib/format";
@@ -11,6 +11,7 @@
   import { markerActions as actionsOf, markerArguments, traceStreams, writableParameter } from "./lib/rendered";
   import { actionModel, type SchemaAction, type SchemaParameter } from "./lib/panel";
   import type { DeviceSession } from "./lib/session.svelte";
+  import type { DecodedFrame } from "./lib/protocol";
 
   let { session }: { session: DeviceSession } = $props();
 
@@ -24,24 +25,19 @@
   const active = $derived(measure.active(stream));
   let openSects = $state<Record<string, boolean>>({});
 
-  let header = $state<MeasureHeader | null>(null);
-  let frameXUnit = $state("");
-  let levelUnit = $state("");
-  let xStep = $state(0); // the distance of two points
+  let frame = $state.raw<DecodedFrame | null>(null);
   $effect(() => {
     const current = stream;
+    frame = null;
     if (current === "") {
-      header = null;
-      frameXUnit = "";
       return;
     }
-    return session.onFrame(current, (frame) => {
-      header = measureOfFrame(frame);
-      frameXUnit = frame.header.x.unit ?? "";
-      levelUnit = frame.channels[0]?.unit ?? "";
-      xStep = frameStep(frame);
-    });
+    return session.onFrame(current, (next) => (frame = next));
   });
+  const header = $derived(frame === null ? null : measureOfFrame(frame));
+  const frameXUnit = $derived(frame?.header.x.unit ?? "");
+  const levelUnit = $derived(frame?.channels[0]?.unit ?? "");
+  const xStep = $derived(frame === null ? 0 : frameStep(frame)); // the distance of two points
   const kind = $derived(dataKind(schema, streams.find((candidate) => candidate.id === stream), frameXUnit));
   const markerActions = $derived(applies.marker_actions.includes(kind) ? actionsOf(schema) : []);
   const lineText = $derived(measure.displayLines[stream] === undefined ? "" : numberText(measure.displayLines[stream]));

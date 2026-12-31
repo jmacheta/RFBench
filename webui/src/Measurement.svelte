@@ -1,7 +1,7 @@
 <script lang="ts">
   import { dataKind } from "./lib/data_kind";
   import { errorMessage, formatSI, numberText, parseQuantity } from "./lib/format";
-  import { measureOfFrame, type MeasureHeader } from "./lib/measure";
+  import { measureOfFrame } from "./lib/measure";
   import { noiseDetector } from "./lib/markers";
   import { measureOf } from "./lib/measure.svelte";
   import { fieldShown, measurementOf, measurementsFor, newSetting, headlineLimit, rowTexts, takenParts, unitOf, valueText, verdictOf, type Field, type FieldValue, type MeasurementMethod, type TableRow } from "./lib/measurement";
@@ -25,18 +25,14 @@
   const edgeUnit = $derived((schema?.parameters ?? []).find((parameter) => parameter.tag === "spectrum.start")?.unit ?? "Hz");
 
   let frame = $state.raw<DecodedFrame | null>(null);
-  let header = $state<MeasureHeader | null>(null);
+  const header = $derived(frame === null ? null : measureOfFrame(frame));
   $effect(() => {
     const current = stream;
     frame = null;
-    header = null;
     if (current === "") {
       return;
     }
-    return session.onFrame(current, (next) => {
-      frame = next;
-      header = measureOfFrame(next);
-    });
+    return session.onFrame(current, (next) => (frame = next));
   });
   // The edge unit until a frame arrives.
   const xUnit = $derived(frame?.header.x.unit ?? edgeUnit);

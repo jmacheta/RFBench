@@ -14,8 +14,10 @@
   let writeError = $state("");
   let timeGrid = $state<{ lo: number; hi: number; peakTime: number } | null>(null);
   let freqStep = $state(0);
-  $effect(() =>
-    session.onFrame(stream, (frame) => {
+  $effect(() => {
+    timeGrid = null;
+    freqStep = 0;
+    return session.onFrame(stream, (frame) => {
       const axis = frame.header.x;
       const count = axis.count ?? 0;
       freqStep = axis.start !== undefined && axis.stop !== undefined && count >= 2 ? (axis.stop - axis.start) / (count - 1) : 0;
@@ -30,8 +32,8 @@
       const levels = response.map((value) => (typeof value === "number" ? Math.abs(value) : -1));
       const peak = td.time[levels.indexOf(levels.reduce((a, b) => Math.max(a, b), -1))];
       timeGrid = { lo, hi, peakTime: typeof peak === "number" ? peak : lo };
-    }),
-  );
+    });
+  });
 
   const gate_defaults: TimeGateSetting = { on: false, start: 0, stop: 0, shape: "rect", type: "bandpass" };
   const time = $derived(settings.time_domain ?? time_defaults);

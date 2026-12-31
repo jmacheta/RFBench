@@ -506,3 +506,17 @@ test("the cursor's lines carry the values of both axes", async ({ page }) => {
   await page.mouse.move(2, 2);
   await expect(plot(page).locator(".cursor-tag.x")).toBeHidden();
 });
+
+test("another stream without a frame shows nothing of the stream before", async ({ page }) => {
+  const [device] = await server.open(address);
+  await writeSettings(server, device, [["mode", "iq"]]);
+  await page.goto(`/#/device/${device}`);
+  await openGroup(page, "Markers", card(page, address));
+  await markers(page).getByRole("button", { name: "Add marker" }).click();
+  await expect(sect(page, "M1").locator(".at")).toHaveCount(2);
+  // No tile shows this stream, so it has no frame.
+  await page.getByLabel("Stream of the traces, markers and measurements").selectOption("rx.time");
+  await markers(page).getByRole("button", { name: "Add marker" }).click();
+  await expect(sect(page, "M1")).toBeVisible();
+  await expect(sect(page, "M1").locator(".at")).toHaveCount(0);
+});
