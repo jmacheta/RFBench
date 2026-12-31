@@ -530,7 +530,7 @@ TEST_F(CalibrationTest, ShuttingDownRestoresTheModule) {
   ok("device.watch", {{"device", vna}});
   auto const after = fresh_frame();
   ASSERT_TRUE(after.has_value());
-  EXPECT_NEAR(distance(*after, "s11"), distance(*before, "s11"), 1e-6);
+  EXPECT_NEAR(distance(*after, "s11"), distance(*before, "s11"), 1e-3); // the noise is near 1e-5, a standard left in moves it by far more
 }
 
 TEST_F(CalibrationTest, ALostVnaEndsTheRunAndFreesTheModule) {
