@@ -642,6 +642,22 @@ TEST(TinySa, ATinySaScanShowsThePointsItHasPrinted) {
   EXPECT_TRUE(std::isnan(levels[2]));
 }
 
+// After a discarded trigger wait the empty block of the old scan stands in front of the new one.
+TEST(TinySa, ATinySaEmptyBlockAheadOfARunningScanIsSkipped) {
+  ScriptedSession session;
+  ASSERT_NE(session.device, nullptr);
+  session.stream->answers["mode low input"] = "mode low input\r\n";
+  session.stream->arrived = std::string{"scanraw 88000000 108000000 450\r\n{}{x\x80\x0Cx\xA0\x0C", 41};
+  session.progress.pause_after_frames(1);
+  session.progress.close_after_checks(100);
+  ASSERT_TRUE(session.device->acquire(session.progress).has_value());
+  auto const frames = session.progress.frames();
+  ASSERT_EQ(frames.size(), 1U);
+  auto const &levels = std::get<std::vector<float>>(frames[0]->channels[0].data);
+  EXPECT_FLOAT_EQ(levels[0], -74.0F);
+  EXPECT_FLOAT_EQ(levels[1], -73.0F);
+}
+
 TEST(TinySa, ATinySaWithAnImpossibleSweepIsRefused) {
   for(std::string const sweep :
       {"nan 108000000 450", "88000000 inf 450", "108000000 88000000 450", "88000000 108000000 0", "88000000 108000000 1e18"}) {
@@ -2543,6 +2559,37 @@ TEST(TinySa, ATinySaBasicScreenIs320By240) {
   auto const word = [&](std::size_t at) { return std::to_integer<int>(png[at]) * 256 + std::to_integer<int>(png[at + 1]); };
   EXPECT_EQ(word(18), 320); // the PNG's IHDR
   EXPECT_EQ(word(22), 240);
+}
+
+TEST(TinySa, ATinySaGeneratorOutputEndsWithItsMode) {
+  rfbench::test_support::QuietHost host{std::filesystem::temp_directory_path()};
+  TestProgress progress;
+  auto stream = std::make_unique<rfbench::tinysa_fake::FakeTinySa>();
+  auto *const fake = stream.get();
+  auto device = open_tinysa(std::move(stream), host, progress, quick);
+  ASSERT_TRUE(device.has_value()) << device.error().message;
+  auto const write = [&](char const *id, Value value) { ASSERT_TRUE((*device)->write({{Id{id}, std::move(value)}}, progress).has_value()); };
+  write("mode", std::string{"generator"});
+  write("generator.output", true);
+  write("mode", std::string{"analyzer"});
+  write("mode", std::string{"generator"});
+  EXPECT_FALSE(fake->emitting());
+  auto const read = (*device)->read(std::vector<Id>{"generator.output"}, progress);
+  ASSERT_TRUE(read.has_value());
+  EXPECT_FALSE(std::get<bool>(read->at(0).second));
+}
+
+TEST(TinySa, ATinySaSwitchOnAfterAModeTripWhoseReplyIsLostSendsOff) {
+  GeneratorSession session;
+  ASSERT_NE(session.device, nullptr);
+  session.set("mode", Value{std::string{"generator"}});
+  session.stream->answers["output on"] = "output on\r\n";
+  session.set("generator.output", Value{true});
+  session.set("mode", Value{std::string{"analyzer"}});
+  session.set("mode", Value{std::string{"generator"}});
+  session.stream->answers.erase("output on");
+  EXPECT_FALSE(session.device->write({{Id{"generator.output"}, Value{true}}}, session.progress).has_value());
+  EXPECT_EQ(session.stream->writes.back(), "output off\r");
 }
 
 } // namespace

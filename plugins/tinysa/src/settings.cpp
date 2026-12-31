@@ -107,6 +107,7 @@ void TinySaDevice::keep(Copy const &copy, Value const &sent) {
 }
 
 void TinySaDevice::forget_reset_settings() {
+  generator_output = false; // a change of the mode ends the emission
   for(Setting const &setting : settings()) {
     if(!setting.resets_with_mode) {
       continue;
