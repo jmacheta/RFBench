@@ -285,7 +285,7 @@ private:
     bool cancelled = false;
     auto deadline = steady_clock::now() + action_patience;
     session->resume();
-    auto const ended_here = [&] { return session->last_done().has_value() && session->last_done()->operation == mine; };
+    auto const ended_here = [&] { return session->end_of(mine) != nullptr; };
     auto const step = [&] { // after each pump: passes the progress on and the stop to the server
       if(auto const operation = session->take_operation(); operation.has_value() && operation->operation == mine) {
         progress.report(operation->fraction, operation->note);
@@ -306,14 +306,11 @@ private:
     if(!waited.has_value()) {
       return std::unexpected(waited.error());
     }
-    if(!ended_here()) {
+    json const *const end = session->end_of(mine);
+    if(end == nullptr) {
       return std::unexpected(session->mirror.gone.value_or(device::Error{}));
     }
-    auto const &last = session->last_done();
-    if(!last.has_value()) {
-      return std::unexpected(malformed("no end of the operation"));
-    }
-    json const &ended = last->params;
+    json const &ended = *end;
     if(auto const error = ended.find("error"); error != ended.end()) {
       return std::unexpected(decode_error(*error));
     }

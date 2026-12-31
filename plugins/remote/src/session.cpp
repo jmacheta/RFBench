@@ -13,6 +13,7 @@ using std::chrono::steady_clock;
 constexpr std::chrono::milliseconds wait_step{20};
 constexpr std::chrono::seconds busy_margin{30};
 constexpr std::chrono::minutes busy_without_end{10};
+constexpr std::size_t kept_ends = 16;
 
 } // namespace
 
@@ -92,7 +93,10 @@ void Session::take(json const &message, device::Progress &progress, device::Sink
   } else if(auto const *step = std::get_if<OperationNotice>(&*notice)) {
     operation = *step;
   } else if(auto *ended = std::get_if<DoneNotice>(&*notice)) {
-    done = std::move(*ended);
+    done.push_back(std::move(*ended));
+    if(done.size() > kept_ends) {
+      done.pop_front();
+    }
   }
 }
 

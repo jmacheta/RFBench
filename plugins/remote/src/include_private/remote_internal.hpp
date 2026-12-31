@@ -3,9 +3,12 @@
 
 // The remote server is untrusted input throughout.
 
+#include <algorithm>
 #include <chrono>
 #include <concepts>
+#include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <map>
 #include <memory>
 #include <optional>
@@ -176,10 +179,14 @@ public:
   [[nodiscard]] SteadyTime busy_end() const { return busy_floor; }
   // Before a new operation.
   void forget_operation() {
-    done.reset();
+    done.clear();
     operation.reset();
   }
-  [[nodiscard]] std::optional<DoneNotice> const &last_done() const { return done; }
+  // The "result" or "error" of an operation that ended; nullptr before.
+  [[nodiscard]] nlohmann::json const *end_of(std::string const &operation_id) const {
+    auto const found = std::ranges::find(done, operation_id, &DoneNotice::operation);
+    return found == done.end() ? nullptr : &found->params;
+  }
   [[nodiscard]] std::optional<OperationNotice> take_operation() { return std::exchange(operation, std::nullopt); }
   // Silence is counted from here.
   void resume();
@@ -202,7 +209,7 @@ private:
   std::int64_t awaited = 0;
   std::optional<nlohmann::json> answer;
   std::optional<std::string> broken;
-  std::optional<DoneNotice> done;           // the last finished operation
+  std::deque<DoneNotice> done;              // ended since forget_operation, the newest few
   std::optional<OperationNotice> operation; // the last progress of an operation
   SteadyTime busy_floor{};                  // the latest end the server ever announced
   SteadyTime resumed{};

@@ -1135,4 +1135,24 @@ TEST_F(Remote, ASingleSweepArmedBeforeTheWatchOutlivesACommandThatPausesIt) {
   EXPECT_EQ(runs, 2);
 }
 
+// The end of an operation that was given up can come behind the one waited for.
+TEST_F(Remote, TheEndOfAnotherOperationHidesNoResult) {
+  Script script;
+  script.instead = [](mg_connection *conn, std::string const &method, json const &id) {
+    if(method != "device.run") {
+      return false;
+    }
+    for(auto const *operation : {"2", "1"}) {
+      Script::text(conn, json{{"event", "operation.done"}, {"params", {{"operation", operation}, {"result", json::object()}}}}.dump());
+    }
+    Script::text(conn, json{{"id", id}, {"result", {{"operation", "2"}}}}.dump());
+    return true;
+  };
+  auto device = opened(script.address());
+  ASSERT_NE(device, nullptr);
+  progress.limit = Clock::now() + 5s;
+  auto const result = device->run("align", {}, progress);
+  EXPECT_TRUE(result.has_value()) << result.error().message;
+}
+
 } // namespace
