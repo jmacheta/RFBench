@@ -31,11 +31,11 @@ test.afterEach(async ({ page }) => {
   await server.stop();
 });
 
-async function openLimits(page: Page): Promise<string> {
-  const [device] = await server.open(address);
+async function openLimits(page: Page, opened = address): Promise<string> {
+  const [device] = await server.open(opened);
   await page.goto(`/#/device/${device}`);
   await showRail(page);
-  await card(page, address).getByRole("button", { name: "Measure", exact: true }).click();
+  await card(page, opened).getByRole("button", { name: "Measure", exact: true }).click();
   await expect(page.getByRole("group", { name: "Measure" })).toBeVisible();
   await page.getByTestId("limit-lines").locator(".shexpand").click();
   return device;
@@ -154,6 +154,24 @@ test("a limit point's x shows in SI units and reads back what was typed", async 
   await setPoint(page, "L1", 1, "x", "95M");
   await expect(x).toHaveValue("95");
   await expect(x.locator("xpath=following-sibling::span[1]")).toHaveText("MHz");
+});
+
+test("a limit in degrees or as a linear magnitude is sent as typed", async ({ page }) => {
+  const sent: string[] = [];
+  page.on("websocket", (socket) => socket.on("framesent", (frame) => sent.push(String(frame.payload))));
+  await openLimits(page, "sim:vna");
+  await page.getByTestId("add-limit").click();
+  await sect(page, "L1").locator(".shexpand").click();
+  const y = page.getByLabel("L1 point 1 y");
+  for (const [format, unit, first, second] of [["phase", "°", "0.5", "90"], ["mag", "", "0.35", "0.5"]]) {
+    await page.getByLabel("Format of L1").selectOption(format);
+    for (const text of [first, second]) {
+      await setPoint(page, "L1", 1, "y", text);
+      await expect(y).toHaveValue(text);
+      await expect.poll(() => sent.filter((message) => message.includes('"measure.set"')).at(-1)).toContain(`"y":${text}`);
+    }
+    await expect(y.locator("xpath=following-sibling::span[1]")).toHaveText(unit);
+  }
 });
 
 test("a line made relative to the reference level is taken by the server, with nothing typed for its unit", async ({ page }) => {
