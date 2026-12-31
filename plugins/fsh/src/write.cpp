@@ -239,24 +239,17 @@ void FshDevice::finalize_results(Values const &changes, WriteState &state, Windo
     }
   }
 }
-// The snapshots pair by id: a mode switch changes the id list itself.
-void FshDevice::report_write_changes(WriteReport &report, Values const &before, bool shapes_sent) {
-  bool shapes_changed = shapes_sent;
-  auto const after = snapshot();
-  for(auto const &[entry_index, value] : enumerate(after)) {
-    auto const found = std::ranges::find_if(before, [&](auto const &old) { return old.first == value.first; });
-    if(found == before.end() || !same_value(found->second, value.second)) {
-      report.changed.push_back(value);
-      shapes_changed = shapes_changed || shapes_id(value.first);
-      if(value.first == "mode") {
-        mode_unreported = false; // the report carries the mode; a read's unreported sync is superseded
-      }
-    }
-  }
-  if(shapes_changed) {
+void FshDevice::report_write_changes(WriteReport &report, bool shapes_sent) {
+  auto const before = sequence;
+  auto news = take_news();
+  if(shapes_sent && sequence == before) { // also when the values held are the old ones
     ++sequence;
+  }
+  if(sequence != before) {
     held_frame.reset();
   }
+  report.changed = std::move(news.values);
+  report.schema_changed = news.schema;
 }
 
 Result<WriteReport> FshDevice::write(Values const &changes, Progress &progress) {
@@ -275,7 +268,6 @@ Result<WriteReport> FshDevice::write(Values const &changes, Progress &progress) 
   Mode const target = target_mode_of(changes, mode);
   WriteState state;
   validate_entries(changes, state, state_write, target);
-  Values const before = snapshot();
   if(auto const dropped = drop_pending_measurement(state); !dropped.has_value()) {
     return std::unexpected(dropped.error());
   }
@@ -318,10 +310,7 @@ Result<WriteReport> FshDevice::write(Values const &changes, Progress &progress) 
     }
   }
   finalize_results(changes, state, window);
-  report_write_changes(report, before, state.shapes_sent);
-  Schema now = schema();
-  report.schema_changed = now != told_schema;
-  told_schema = std::move(now);
+  report_write_changes(report, state.shapes_sent);
   report.results = std::move(state.results);
   report.settings_sequence = sequence;
   return report;

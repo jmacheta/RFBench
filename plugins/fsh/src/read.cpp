@@ -78,7 +78,7 @@ Result<bool> FshDevice::sync_mode(std::vector<Id> &wanted, ReadPlan &plan) {
     return false;
   }
   mode = *found;
-  mode_unreported = true;
+  sweeping = false; // the sweep state belongs to the mode
   wanted = readable_ids();
   auto replanned = plan_read(wanted);
   if(!replanned.has_value()) {
@@ -137,7 +137,8 @@ Result<Values> FshDevice::read(std::span<Id const> ids, Progress &progress) {
     return std::unexpected(plan.error());
   }
   ReadPlan active = *plan;
-  Values const before = shapes_now();
+  Values const before = snapshot();
+  Schema const before_schema = schema();
   bool synced = false;
   if(active.mode) {
     auto const did_sync = sync_mode(wanted, active);
@@ -150,12 +151,9 @@ Result<Values> FshDevice::read(std::span<Id const> ids, Progress &progress) {
      !ok.has_value()) { // a synced read is the read of every id: the full transducer path
     return std::unexpected(ok.error());
   }
-  if(!synced &&
-     !std::ranges::equal(before, shapes_now(), [](auto const &first, auto const &second) { return same_value(first.second, second.second); })) {
-    ++sequence; // the position values are no shapes_data
-  }
-  if(schema() != told_schema) {
-    last_status = SteadyTime::clock::now() - options.status_interval; // the next acquire polls and tells
+  auto const same = [](auto const &first, auto const &second) { return same_value(first.second, second.second); };
+  if(synced || schema() != before_schema || !std::ranges::equal(before, snapshot(), same)) {
+    last_status = SteadyTime::clock::now() - options.status_interval; // the next acquire polls and tells, before a frame
   }
   Values out;
   for(Id const &id : wanted) {

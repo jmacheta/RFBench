@@ -72,9 +72,10 @@ Result<std::unique_ptr<Device>> FshDevice::open_device(std::unique_ptr<transport
   if(auto const ok = opened->query_values(plan, true); !ok.has_value()) {
     return std::unexpected(ok.error());
   }
-  opened->told_schema = opened->schema();
+  std::ignore = opened->take_news(); // what the open read is known
+  opened->sequence = 1;
   opened->last_status = std::chrono::steady_clock::now();
-  host.log(Level::info, "fsh: opened " + opened->told_schema.device_label);
+  host.log(Level::info, "fsh: opened " + opened->schema().device_label);
   return opened;
 }
 

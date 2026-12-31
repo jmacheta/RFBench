@@ -279,18 +279,6 @@ Values FshDevice::snapshot() const {
   return out;
 }
 
-// Without the position ones: the sequence rises for a shaping change only.
-Values FshDevice::shapes_now() const {
-  Schema const current_schema = schema_of(mode);
-  Values out;
-  for(Parameter const &parameter : current_schema.parameters) {
-    if(parameter.shapes_data && parameter.access != Access::write) {
-      out.emplace_back(parameter.id, value_of(parameter.id));
-    }
-  }
-  return out;
-}
-
 // With the five `device.position` values; one without a value carries `std::monostate`.
 Values FshDevice::provenance_now() const {
   Schema const current_schema = schema_of(mode);

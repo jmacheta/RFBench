@@ -407,7 +407,6 @@ private:
   [[nodiscard]] device::Value value_of_spectrum(device::Id const &id) const;
   [[nodiscard]] device::Value value_of_state(device::Id const &id) const;
   [[nodiscard]] device::Values snapshot() const;
-  [[nodiscard]] device::Values shapes_now() const;
   [[nodiscard]] device::Values provenance_now() const;
   [[nodiscard]] device::Schema schema_of(Mode in_mode) const;
   [[nodiscard]] device::Schema analyzer_schema() const;
@@ -430,12 +429,12 @@ private:
   void apply_continuous(device::Values const &changes, WriteState const &state);
   device::Result<void> reread_settings_after_write();
   void finalize_results(device::Values const &changes, WriteState &state, WindowPlan const &window) const;
-  void report_write_changes(device::WriteReport &report, device::Values const &before, bool shapes_sent);
+  void report_write_changes(device::WriteReport &report, bool shapes_sent);
+  [[nodiscard]] device::scpi::Told::News take_news();
 
   // acquire.cpp, trace_read.cpp
   device::Result<Step> check_mode(device::Sink &sink);
   device::Result<void> poll_status(device::Sink &sink);
-  void report_changes(device::Sink &sink, device::Values const &before);
   device::Result<void> start_measurement(device::Sink &sink);
   device::Result<Step> start_next_measurement(device::Sink &sink, bool mode_checked);
   device::Result<void> step_measurement(device::Sink &sink);
@@ -477,7 +476,7 @@ private:
   transport::Stream *raw_stream; // the stream scpi owns, for the block reads; declared before scpi so it is set first
   transport::Scpi scpi;
   device::Progress *current = nullptr;
-  device::Schema told_schema;
+  device::scpi::Told told;
   std::string model;
   std::string firmware;
   std::string options_text;
@@ -488,7 +487,6 @@ private:
   std::vector<FshTransducerFile> transducer_catalog;
   std::array<TransducerState, 2> transducers;
   Mode mode = Mode::analyzer;
-  bool mode_unreported = false; // a read synced the mode and left the change for the next acquire's mode check
   bool spectrum_unread = false; // opened in the network analyzer mode: transducers and GPS are read when the analyzer mode is first entered
   std::string power_source = "mains";
   std::optional<double> battery_percent;

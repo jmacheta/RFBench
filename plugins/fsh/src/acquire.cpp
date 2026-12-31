@@ -242,12 +242,10 @@ Result<Step> FshDevice::start_next_measurement(Sink &sink, bool mode_checked) {
 
 // One round trip; no settings or power query.
 Result<void> FshDevice::poll_continuous(Sink &sink) {
-  Values const before = snapshot();
   if(auto const ok = mode == Mode::network ? read_nan_poll() : read_poll(); !ok.has_value()) {
     return ok;
   }
   last_status = std::chrono::steady_clock::now();
-  report_changes(sink, before);
   tell_changes(sink);
   return {};
 }
@@ -301,17 +299,21 @@ Result<void> FshDevice::read_nan_poll() {
   return {};
 }
 
-// Also a change a read has synced, as the schema told is kept apart.
+device::scpi::Told::News FshDevice::take_news() { return told.take(snapshot(), schema(), sequence); }
+
+// Also what a read has synced, as what was told is kept apart.
 void FshDevice::tell_changes(Sink &sink) {
-  if(auto now = schema(); now != told_schema) {
-    told_schema = std::move(now);
+  auto news = take_news();
+  if(!news.values.empty()) {
+    sink.changed(std::move(news.values), sequence);
+  }
+  if(news.schema) {
     sink.schema_changed();
   }
 }
 
 // The GPS only in the spectrum analyzer mode.
 Result<void> FshDevice::poll_status(Sink &sink) {
-  Values const before = snapshot();
   bool const nan = mode == Mode::network;
   if(auto const ok = nan ? read_nan_settings() : read_settings(); !ok.has_value()) {
     return ok;
@@ -325,12 +327,11 @@ Result<void> FshDevice::poll_status(Sink &sink) {
     }
   }
   last_status = std::chrono::steady_clock::now();
-  report_changes(sink, before);
   tell_changes(sink);
   return {};
 }
 
-// Also reports a change that a read synced and left unreported; a third mode ends the call with its message.
+// A third mode ends the call with its message.
 Result<Step> FshDevice::check_mode(Sink &sink) {
   auto const reply = read_mode();
   if(!reply.has_value()) {
@@ -338,50 +339,21 @@ Result<Step> FshDevice::check_mode(Sink &sink) {
   }
   auto const found = mode_of(*reply);
   if(!found.has_value()) {
-    if(mode != Mode::other || mode_unreported) { // reported once: a retry in the same mode moves nothing
-      mode = Mode::other;
-      mode_unreported = false;
-      ++sequence;
-      sink.changed({{Id{"mode"}, Value{mode_id(mode)}}}, sequence);
-    }
+    mode = Mode::other;
+    tell_changes(sink); // once: a retry in the same mode moves nothing
     return std::unexpected(device_error(mode_message(*reply), "mode"));
   }
-  if(*found != mode || mode_unreported) {
+  if(*found != mode) {
     mode = *found;
-    mode_unreported = false;
     sweeping = false; // the sweep state belongs to the mode; the next watch sends INIT:CONT ON again
-    ++sequence;       // the mode is shapes_data
     auto const read = read_mode_values();
-    told_schema = schema();
-    sink.changed({{Id{"mode"}, Value{mode_id(mode)}}}, sequence);
-    sink.schema_changed();
+    tell_changes(sink);
     if(!read.has_value()) {
       return std::unexpected(read.error());
     }
     return Step::other_mode;
   }
   return Step::go_on;
-}
-
-// A shapes_data change raises the sequence.
-void FshDevice::report_changes(Sink &sink, Values const &before) {
-  Values changed;
-  bool shapes = false;
-  auto const after = snapshot();
-  RFBENCH_ASSERT(before.size() == after.size()); // compared by place
-  for(auto const &[entry_index, value] : enumerate(after)) {
-    auto const index = static_cast<std::size_t>(entry_index);
-    if(!same_value(before[index].second, value.second)) {
-      changed.push_back(value);
-      shapes = shapes || shapes_id(value.first);
-    }
-  }
-  if(!changed.empty()) {
-    if(shapes) {
-      ++sequence;
-    }
-    sink.changed(std::move(changed), sequence);
-  }
 }
 
 // The setup is written unchecked: an instrument that refuses one keeps its state, and the *CLS clears the queue entry.
@@ -466,9 +438,8 @@ Result<void> FshDevice::process_reply(Sink &sink) {
     return {};
   }
   if(kind == Await::cal) {
-    Values const before = snapshot();
     cal_status = trim(reply_text);
-    report_changes(sink, before); // calibration.active follows CAL:STAT? and is shapes_data
+    tell_changes(sink); // calibration.active follows CAL:STAT? and is shapes_data
     if(auto const sent = scpi.write("TRAC:DATA? TRACE1"); !sent.has_value()) {
       return std::unexpected(lift(sent.error()));
     }

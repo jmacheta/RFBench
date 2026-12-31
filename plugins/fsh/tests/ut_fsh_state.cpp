@@ -191,4 +191,27 @@ TEST(FshState, ARefusedWriteDuringASweepDoesNotEndIt) {
   EXPECT_EQ(sink.frames().size(), 1U);
 }
 
+TEST(FshState, AReadOfOneValueLeavesTheOtherChangesOfThePanelToBeTold) {
+  auto state = fake_state();
+  keep_settings(*state);
+  state->held["SAN"]["SWE:TIME"] = "0.001";
+  Session session{std::make_unique<FakeFsh>(state)};
+  ASSERT_TRUE(session.ok()) << session.message();
+  state->held["SAN"]["BAND"] = "1000";
+  state->held["SAN"]["FREQ:CENT"] = "200000000";
+  session.read({Id{"sweep.center"}});
+  auto sink = session.fresh_sink();
+  sink.idle_after_frames(1);
+  ASSERT_TRUE(session.device().acquire(sink).has_value());
+  Values told;
+  for(auto const &[values, sequence] : sink.changed()) {
+    told.append_range(values);
+  }
+  EXPECT_NE(find(told, "rbw"), nullptr);
+  EXPECT_NE(find(told, "sweep.center"), nullptr);
+  auto const frames = sink.frames();
+  ASSERT_EQ(frames.size(), 1U);
+  EXPECT_EQ(frames[0].settings_sequence, sink.changed().back().second);
+}
+
 } // namespace
