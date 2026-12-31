@@ -472,6 +472,33 @@ TEST(LibreVna, ARefusedSetIdleRejectsTheModeSwitchInASweep) {
   EXPECT_EQ(report->results.front().outcome, Outcome::rejected);
 }
 
+// The packets carry whole hertz, hundredths of a dB and microseconds.
+TEST(LibreVna, AValueIsHeldAsThePacketCarriesIt) {
+  Session session;
+  ASSERT_TRUE(session.open()) << session.error.message;
+  auto const check = [&](std::string const &id, double asked, double held) {
+    auto const report = session.write({{id, asked}});
+    ASSERT_TRUE(report.has_value());
+    EXPECT_EQ(report->results.front().outcome, Outcome::coerced) << id;
+    EXPECT_NEAR(std::get<double>(report->results.front().value), held, 1e-12) << id;
+  };
+  check("if_bandwidth", 1000.4, 1000);
+  check("generator.level", -12.344, -12.34);
+  EXPECT_EQ(session.write({{"generator.level", -12.29}})->results.front().outcome, Outcome::applied) << "the packet carries it";
+  write_ok(session, {{"mode", text("analyzer")}}, "the analyzer");
+  check("rbw", 13.4, 13);
+}
+
+TEST(LibreVna, FixedPowerAppliesWhereTheStimulusLevelIsOne) {
+  Session session;
+  ASSERT_TRUE(session.open()) << session.error.message;
+  auto const schema = session.device->schema();
+  auto const *const fixed = find_parameter(schema.parameters, "sweep.fixed_power");
+  ASSERT_NE(fixed, nullptr);
+  ASSERT_TRUE(fixed->applies_when.has_value());
+  EXPECT_EQ(fixed->applies_when->values, (std::vector<std::string>{"frequency", "segments"}));
+}
+
 // As the GUI derives them: fixed power when the two excitation levels are equal; DFT with the tracking generator off, a span and
 // an RBW of at most 3 kHz.
 TEST(LibreVna, ADerivedBitsGoOutAsTheGuiDerivesThem) {

@@ -396,7 +396,7 @@
         {
           "max": 6000000000.0,
           "min": 0.0,
-          "step": 0.0
+          "step": 1.0
         }
       ],
       "shapes_data": true,
@@ -420,7 +420,7 @@
         {
           "max": 6000000000.0,
           "min": 0.0,
-          "step": 0.0
+          "step": 1.0
         }
       ],
       "shapes_data": true,
@@ -443,7 +443,7 @@
         {
           "max": 6000000000.0,
           "min": 0.0,
-          "step": 0.0
+          "step": 1.0
         }
       ],
       "shapes_data": true,
@@ -514,7 +514,7 @@
         {
           "max": 111500.0,
           "min": 13.0,
-          "step": 0.0
+          "step": 1.0
         }
       ],
       "shapes_data": true,
@@ -821,7 +821,7 @@
         {
           "max": 0.0,
           "min": -40.0,
-          "step": 0.0
+          "step": 0.01
         }
       ],
       "shapes_data": true,
@@ -845,7 +845,7 @@
         {
           "max": 6000000000.0,
           "min": -6000000000.0,
-          "step": 0.0
+          "step": 1.0
         }
       ],
       "shapes_data": true,

@@ -51,7 +51,8 @@ constexpr std::array<Option, 3> sweep_types{{{.id = "frequency", .label = "Frequ
                                              {.id = "segments", .label = "Segments", .tag_value = ""}}};
 constexpr std::array<std::string_view, 1> window_sweeps{"frequency"};
 constexpr std::array<std::string_view, 1> power_sweeps{"power"};
-constexpr std::array<std::string_view, 2> whole_sweeps{"frequency", "power"}; // a segment has its own
+constexpr std::array<std::string_view, 2> whole_sweeps{"frequency", "power"};        // a segment has its own
+constexpr std::array<std::string_view, 2> one_level_sweeps{"frequency", "segments"}; // a power sweep walks the level
 constexpr std::array<Option, 2> ports{{{.id = "port1", .label = "Port 1", .tag_value = ""}, {.id = "port2", .label = "Port 2", .tag_value = ""}}};
 // `full` stays ahead of `reverse`: a calibration takes the first set that measures its ports.
 constexpr std::array<Option, 3> sparameter_sets{{{.id = "forward", .label = "S11, S21", .tag_value = "s11,s21"},
@@ -60,19 +61,19 @@ constexpr std::array<Option, 3> sparameter_sets{{{.id = "forward", .label = "S11
 
 Range points_range(DeviceInfo const &info) { return {.min = 2, .max = static_cast<double>(info.max_points), .step = 1}; }
 Range if_bandwidth_range(DeviceInfo const &info) {
-  return {.min = static_cast<double>(info.min_ifbw_hz), .max = static_cast<double>(info.max_ifbw_hz), .step = 0};
+  return {.min = static_cast<double>(info.min_ifbw_hz), .max = static_cast<double>(info.max_ifbw_hz), .step = 1};
 }
 Range rbw_range(DeviceInfo const &info) {
-  return {.min = static_cast<double>(info.min_rbw_hz), .max = static_cast<double>(info.max_rbw_hz), .step = 0};
+  return {.min = static_cast<double>(info.min_rbw_hz), .max = static_cast<double>(info.max_rbw_hz), .step = 1};
 }
 Range frequency_range(DeviceInfo const &info) {
-  return {.min = static_cast<double>(info.min_freq_hz), .max = static_cast<double>(info.max_freq_hz), .step = 0};
+  return {.min = static_cast<double>(info.min_freq_hz), .max = static_cast<double>(info.max_freq_hz), .step = 1};
 }
 Range offset_range(DeviceInfo const &info) {
-  return {.min = -static_cast<double>(info.max_freq_hz), .max = static_cast<double>(info.max_freq_hz), .step = 0};
+  return {.min = -static_cast<double>(info.max_freq_hz), .max = static_cast<double>(info.max_freq_hz), .step = 1};
 }
-Range level_range(DeviceInfo const &info) { return {.min = info.cdbm_min / 100.0, .max = info.cdbm_max / 100.0, .step = 0}; }
-Range dwell_range(DeviceInfo const &info) { return {.min = 0, .max = static_cast<double>(info.max_dwell_time_us) / 1e6, .step = 0}; }
+Range level_range(DeviceInfo const &info) { return {.min = info.cdbm_min / 100.0, .max = info.cdbm_max / 100.0, .step = 0.01}; }
+Range dwell_range(DeviceInfo const &info) { return {.min = 0, .max = static_cast<double>(info.max_dwell_time_us) / 1e6, .step = 1e-6}; }
 Range average_range(DeviceInfo const & /*info*/) { return {.min = 1, .max = static_cast<double>(max_average_count), .step = 1}; }
 
 constexpr std::array table{
@@ -141,7 +142,8 @@ constexpr std::array table{
             .label = "Fixed power",
             .member = &ModeSettings::fixed_power,
             .description = "The attenuator and source power stay across the sweep.",
-            .group = "sweep"},
+            .group = "sweep",
+            .only_in_sweep_types = one_level_sweeps},
     Setting{.modes = in_vna,
             .id = "sweep.suppress_peaks",
             .label = "Suppress peaks",
@@ -361,7 +363,10 @@ void hold_value(Setting const &setting, ModeSettings &held, Value const &value, 
   auto const clamped = [&](double number) {
     RFBENCH_ASSERT(setting.range != nullptr);
     Range const range = setting.range(info);
-    return std::clamp(number, range.min, range.max);
+    RFBENCH_ASSERT(range.step > 0 && range.step <= 1);
+    // The step is the packet's unit, 1/n of the parameter's.
+    double const per_unit = std::round(1 / range.step);
+    return std::clamp(std::round(number * per_unit) / per_unit, range.min, range.max);
   };
   // The write's check let only the listed choices through.
   auto const chosen = [&] {
