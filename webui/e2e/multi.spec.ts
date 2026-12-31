@@ -36,7 +36,7 @@ test.afterEach(async ({ page }) => {
 
 const tiles = (page: Page) => page.locator("section.tile");
 /** Without the General card. */
-const cards = (page: Page) => page.locator(".card:not(.general)");
+const cards = (page: Page) => page.locator(".card");
 const preset = applyPreset;
 const alerts = (page: Page) => page.locator('[role="alert"]');
 

@@ -5,7 +5,7 @@ import { card, limitColorsAt, openGroup, openSim, OwnServer, writeSettings } fro
 // A run over several steps on the sim: the tone at 100 MHz, −40 dBm, its harmonics 20 dB below. The step strip, Live and
 // Result, the limit line and the marks, the panel's table, stop, continue, repeat and reload.
 
-const server = new OwnServer(19280);
+const server = new OwnServer(19290);
 const address = "sim:analyzer";
 
 const profile = (sweeps: number) => ({

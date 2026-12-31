@@ -242,7 +242,11 @@ protected:
     for(auto const &[id, value] : changes) {
       list.push_back(nlohmann::json::array({id, value}));
     }
-    written = ok("device.write", {{"device", device_id}, {"changes", std::move(list)}}).value("settings_sequence", written);
+    auto const result = ok("device.write", {{"device", device_id}, {"changes", std::move(list)}});
+    for(auto const &one : result.value("results", nlohmann::json::array())) {
+      EXPECT_NE(one.value("outcome", std::string{}), "rejected") << one.dump();
+    }
+    written = result.value("settings_sequence", written);
   }
 
   // Read from the device.

@@ -202,6 +202,24 @@ struct Method {
 /** Returns why it is refused. */
 [[nodiscard]] std::optional<std::string> check_measurement(MeasurementSpec const &spec);
 
+/** One step of a response: what the generator gave and what the receiver read. */
+struct ResponseReading {
+  double x = 0;   // Hz or dBm
+  double in = 0;  // dBm
+  double out = 0; // in the unit of the output levels
+};
+
+/** @return `out - in` */
+[[nodiscard]] double response_gain(ResponseReading const &reading);
+
+/**
+ * The gain of a step above that of the reference at the same `x`, the reference interpolated between its steps.
+ *
+ * @param reference steps ascending by `x`
+ * @return dB, or nothing outside the reference
+ */
+[[nodiscard]] std::optional<double> gain_against(std::span<ResponseReading const> reference, ResponseReading const &reading);
+
 // Where the gain has fallen.
 struct Compression {
   double gain_db = 0; // for small signals

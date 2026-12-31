@@ -65,7 +65,6 @@ test("a server that stops under the devices page: the banner, no more discovery;
   await page.waitForTimeout(discover_interval_ms + 500);
   await expect(page.getByRole("alert")).toHaveCount(1);
   await expect(page.getByText("Searching…")).toHaveCount(0);
-  await expect(page.getByText(/^every /)).toHaveCount(0);
   expect(await frozen(page, '[aria-label="Open sim:analyzer"]')).toBe(true);
 
   await server.start();

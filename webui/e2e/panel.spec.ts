@@ -240,7 +240,8 @@ test("a network analyzer that becomes a spectrum analyzer gets the spectrum's vi
   become();
   await expect(tiles).toHaveCount(1);
   await expect(page.getByRole("combobox", { name: /^View of/ })).toHaveValue("spectrum|trace");
-  await rpc(page, "device.close", { device: page.url().split("#/device/")[1], force: true });
+  const open: { address: string; device: string }[] = (await rpc(page, "devices.list", {})).devices;
+  await rpc(page, "device.close", { device: open.find((entry) => entry.address === "sim:vna")!.device, force: true });
   expect(errors).toEqual([]);
 });
 

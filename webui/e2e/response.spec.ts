@@ -41,14 +41,18 @@ test("the response is measured, kept as a reference and exported; the level run 
   await expect(plot).toHaveAttribute("data-y-unit", "dBFS");
   await expect(plot).toHaveAttribute("data-x-max", "1");
 
+  // The run on screen keeps its levels, the next one is measured against it.
   await box.getByRole("button", { name: "Set as reference" }).click();
+  await expect(plot).toHaveAttribute("data-y-unit", "dBFS");
+  await box.getByRole("button", { name: "Start" }).click();
   await expect(plot).toHaveAttribute("data-y-unit", "dB");
+  await expect(box.getByRole("button", { name: "CSV" })).toBeEnabled();
   const download = page.waitForEvent("download");
   await box.getByRole("button", { name: "CSV" }).click();
   const lines = readFileSync(await (await download).path(), "utf8").trim().split("\n").filter((line) => !line.startsWith("#"));
   expect(lines).toHaveLength(6);
   expect(lines[0]).toBe("frequency_Hz,in_dBm,out_dBFS,against_reference_dB,flags");
-  expect(lines[1]).toMatch(/^100000000,-50,-\d+(\.\d+)?,0\.000,$/);
+  expect(lines[1]).toMatch(/^100000000,-50,-\d+(\.\d+)?,-?0\.\d{3},$/);
 
   // It outlasts the dialog.
   await box.getByRole("button", { name: "Close" }).click();

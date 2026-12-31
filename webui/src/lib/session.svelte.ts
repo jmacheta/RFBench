@@ -76,6 +76,7 @@ export interface ResponseRun {
   sweep: "frequency" | "level";
   logarithmic: boolean;
   points: ResponsePoint[];
+  against: boolean; // shown against the reference it was measured with
   done: DoneEvent | null;
   ended: string; // ISO 8601, "" while it runs
 }
@@ -633,11 +634,20 @@ export class DeviceSession {
     }
   }
 
+  /** The next run is measured against it; the one on screen goes back to its own levels. */
+  setResponseReference(reference: ResponseReference | null): void {
+    this.responseReference = reference;
+    if (this.responseRun !== null) {
+      this.responseRun.against = false;
+    }
+  }
+
   async startResponse(params: { sweep: "frequency" | "level"; log?: boolean } & Record<string, unknown>): Promise<void> {
-    this.responseRun = { operation: null, sweep: params.sweep, logarithmic: params.log === true, points: [], done: null, ended: "" };
+    const reference = this.responseReference?.sweep === params.sweep ? this.responseReference.points : undefined;
+    this.responseRun = { operation: null, sweep: params.sweep, logarithmic: params.log === true, points: [], against: reference !== undefined, done: null, ended: "" };
     this.operationStatus = null;
     try {
-      this.responseRun.operation = await this.startOperation("response.run", params, {
+      this.responseRun.operation = await this.startOperation("response.run", { ...params, reference }, {
         label: "Response",
         cancellable: true,
         done: (event) => {

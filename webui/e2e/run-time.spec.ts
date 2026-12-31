@@ -3,7 +3,7 @@ import { card, openGroup, openSim, OwnServer } from "./helpers";
 
 // The time of a run before its start, and the choice of one RBW throughout.
 
-const server = new OwnServer(19420);
+const server = new OwnServer(19430);
 const address = "sim:analyzer";
 
 const step = (id: string, start: number, stop: number) => ({ id, action: "sweep", start, stop, from: "zero", conditions: { rbw: 100e3, detector: "rms", trace_mode: "max_hold", sweeps: 10 } });

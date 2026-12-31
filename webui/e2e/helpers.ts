@@ -102,7 +102,10 @@ export async function rpc(page: Page, method: string, params: Record<string, unk
             socket.send(JSON.stringify({ id: 2, method: name, params: args }));
           } else if (message.id === 2) {
             socket.close();
-            resolve(message.result ?? message.error);
+            if (message.error !== undefined) {
+              reject(new Error(`${name}: ${message.error.code} ${message.error.message}`));
+            }
+            resolve(message.result);
           }
         };
       }),
@@ -163,7 +166,7 @@ export class OwnServer {
     await ended;
   }
 
-  /** Over a WebSocket of its own; the devices it opens stay open. */
+  /** Over a WebSocket of its own; the devices it opens stay open. A refusal is thrown. */
   rpc(method: string, params: Record<string, unknown> = {}): Promise<any> {
     return new Promise((resolve, reject) => {
       const socket = new WebSocket(`ws://127.0.0.1:${this.port}/ws`);
@@ -175,7 +178,10 @@ export class OwnServer {
           socket.send(JSON.stringify({ id: 2, method, params }));
         } else if (message.id === 2) {
           socket.close();
-          resolve(message.result ?? message.error);
+          if (message.error !== undefined) {
+            reject(new Error(`${method}: ${message.error.code} ${message.error.message}`));
+          }
+          resolve(message.result);
         }
       };
     });

@@ -36,11 +36,9 @@ namespace {
 using namespace server_test;
 
 TEST_F(Server, HelloMustComeFirst) {
-  ClientId const client = manager->connect();
-  manager->request(client, request(1, "devices.list"));
-  auto const before_hello = wait_answer(*manager, client, 1);
-  ASSERT_TRUE(before_hello.has_value());
-  EXPECT_EQ((*before_hello)["error"]["code"], "bad_request");
+  client = manager->connect();
+  auto const before_hello = call("devices.list");
+  EXPECT_EQ(before_hello["error"]["code"], "bad_request");
 
   manager->request(client, nlohmann::json{{"method", "devices.list"}});
   auto const without_id = next_message(*manager, client, std::chrono::milliseconds(500));
@@ -54,23 +52,19 @@ TEST_F(Server, HelloMustComeFirst) {
   EXPECT_TRUE(without_method->text["id"].is_null());
   EXPECT_EQ(without_method->text["error"]["code"], "bad_request");
 
-  manager->request(client, request(2, "hello", {{"protocol", 2}}));
-  auto const answer = wait_answer(*manager, client, 2);
-  ASSERT_TRUE(answer.has_value());
-  EXPECT_NE((*answer)["result"]["run"], "");
-  EXPECT_EQ((*answer)["result"]["protocol"], 2);
-  EXPECT_EQ((*answer)["result"]["server"].get<std::string>().rfind("rfbench ", 0), 0U);
+  auto const answer = call("hello", {{"protocol", 2}});
+  EXPECT_NE(answer["result"]["run"], "");
+  EXPECT_EQ(answer["result"]["protocol"], 2);
+  EXPECT_EQ(answer["result"]["server"].get<std::string>().rfind("rfbench ", 0), 0U);
 }
 
 TEST_F(Server, DiscoverListsTheSimAnalyzer) {
-  ClientId const client = hello();
-  manager->request(client, request(2, "devices.discover"));
-  auto const answer = wait_answer(*manager, client, 2);
-  ASSERT_TRUE(answer.has_value());
-  ASSERT_TRUE(answer->contains("result")) << answer->dump();
+  client = hello();
+  auto const answer = call("devices.discover");
+  ASSERT_TRUE(answer.contains("result")) << answer.dump();
   // Other modules in the directory may find real devices.
   bool found = false;
-  for(auto const &device : (*answer)["result"]["devices"]) {
+  for(auto const &device : answer["result"]["devices"]) {
     if(device["address"] != "sim:analyzer") {
       continue;
     }
@@ -83,35 +77,28 @@ TEST_F(Server, DiscoverListsTheSimAnalyzer) {
 }
 
 TEST_F(Server, DiscoverGivesACalibrationModuleItsRole) {
-  ClientId const client = hello();
+  client = hello();
   ASSERT_FALSE(open_device(client, "sim:ecal").empty()); // the sim lists the module while it is open
-  manager->request(client, request(2, "devices.discover"));
-  auto const answer = wait_answer(*manager, client, 2);
-  ASSERT_TRUE(answer.has_value());
+  auto const answer = call("devices.discover");
   std::map<std::string, std::string> roles;
-  for(auto const &device : (*answer)["result"]["devices"]) {
+  for(auto const &device : answer["result"]["devices"]) {
     roles[device["address"].get<std::string>()] = device.value("role", "");
   }
   EXPECT_EQ(roles["sim:ecal"], "calibration_module");
   EXPECT_EQ(roles["sim:analyzer"], "");
-  manager->request(client, request(3, "devices.list"));
-  auto const listed = wait_answer(*manager, client, 3);
-  ASSERT_TRUE(listed.has_value());
-  EXPECT_EQ((*listed)["result"]["devices"][0].value("role", ""), "calibration_module");
+  auto const listed = call("devices.list");
+  EXPECT_EQ(listed["result"]["devices"][0].value("role", ""), "calibration_module");
 }
 
 TEST_F(Server, DiscoverOrderIsSortedAndStable) {
-  ClientId const client = hello();
+  client = hello();
   std::vector<std::vector<std::string>> rounds;
   for(int round = 0; round < 5; ++round) {
-    int const id = ++next_id;
-    manager->request(client, request(id, "devices.discover"));
-    auto const answer = wait_answer(*manager, client, id);
-    ASSERT_TRUE(answer.has_value());
-    ASSERT_TRUE(answer->contains("result")) << answer->dump();
+    auto const answer = call("devices.discover");
+    ASSERT_TRUE(answer.contains("result")) << answer.dump();
     std::vector<std::tuple<std::string, std::string, std::string>> keys;
     std::vector<std::string> addresses;
-    for(auto const &device : (*answer)["result"]["devices"]) {
+    for(auto const &device : answer["result"]["devices"]) {
       auto const address = device["address"].get<std::string>();
       keys.emplace_back(address.substr(0, address.find(':')), device["label"].get<std::string>(), address);
       addresses.push_back(address);
@@ -125,15 +112,12 @@ TEST_F(Server, DiscoverOrderIsSortedAndStable) {
 }
 
 TEST_F(Server, DevicesListSaysWhatADeviceHasForAPage) {
-  ClientId const client = hello();
+  client = hello();
   ASSERT_FALSE(open_device(client, "sim:analyzer").empty());
   ASSERT_FALSE(open_device(client, "sim:ecal").empty());
-  int const id = ++next_id;
-  manager->request(client, request(id, "devices.list"));
-  auto const listed = wait_answer(*manager, client, id);
-  ASSERT_TRUE(listed.has_value());
+  auto const listed = call("devices.list");
   std::map<std::string, nlohmann::json> items;
-  for(auto const &device : (*listed)["result"]["devices"]) {
+  for(auto const &device : listed["result"]["devices"]) {
     items[device["address"].get<std::string>()] = device;
   }
   EXPECT_TRUE(items["sim:analyzer"].value("plots", false));
@@ -143,61 +127,51 @@ TEST_F(Server, DevicesListSaysWhatADeviceHasForAPage) {
 }
 
 TEST_F(Server, DevicesListIsSortedByAddressNotById) {
-  ClientId const client = hello();
+  client = hello();
   // In the reverse order of their addresses: the list follows the addresses, not the ids.
   std::string const second = open_device(client, "sim:analyzer?seed=2");
   std::string const first = open_device(client, "sim:analyzer?seed=1");
   ASSERT_FALSE(first.empty());
   ASSERT_FALSE(second.empty());
-  int const id = ++next_id;
-  manager->request(client, request(id, "devices.list"));
-  auto const listed = wait_answer(*manager, client, id);
-  ASSERT_TRUE(listed.has_value());
-  auto const &devices = (*listed)["result"]["devices"];
+  auto const listed = call("devices.list");
+  auto const &devices = listed["result"]["devices"];
   ASSERT_EQ(devices.size(), 2U);
   EXPECT_EQ(devices[0]["device"], first);
   EXPECT_EQ(devices[1]["device"], second);
 }
 
 TEST_F(Server, OpeningAnOpenAddressReturnsItsId) {
-  ClientId const client = hello();
+  client = hello();
   std::string const first = open_device(client, "sim:analyzer?speed=1000");
   ASSERT_FALSE(first.empty());
   // Without a discovery there is no serial, so the plugin's counter names the device.
   EXPECT_EQ(first, "sim_1");
 
-  manager->request(client, request(3, "device.open", {{"address", "sim:analyzer?speed=1000"}}));
-  auto const again = wait_answer(*manager, client, 3);
-  ASSERT_TRUE(again.has_value());
-  ASSERT_TRUE(again->contains("result")) << again->dump();
-  EXPECT_EQ((*again)["result"]["device"], first);
+  auto const again = call("device.open", {{"address", "sim:analyzer?speed=1000"}});
+  ASSERT_TRUE(again.contains("result")) << again.dump();
+  EXPECT_EQ(again["result"]["device"], first);
 
-  manager->request(client, request(4, "devices.list"));
-  auto const listed = wait_answer(*manager, client, 4);
-  ASSERT_TRUE(listed.has_value());
-  ASSERT_EQ((*listed)["result"]["devices"].size(), 1U);
-  EXPECT_EQ((*listed)["result"]["devices"][0]["device"], first);
+  auto const listed = call("devices.list");
+  ASSERT_EQ(listed["result"]["devices"].size(), 1U);
+  EXPECT_EQ(listed["result"]["devices"][0]["device"], first);
 }
 
 TEST_F(Server, DevicesListCarriesTheSerial) {
-  ClientId const client = hello();
+  client = hello();
   // Id 3 keeps clear of the id open_device takes from the fixture counter.
-  manager->request(client, request(3, "devices.discover"));
-  ASSERT_TRUE(wait_answer(*manager, client, 3).has_value());
+  call("devices.discover");
   std::string const device = open_device(client, "sim:analyzer");
   ASSERT_FALSE(device.empty());
 
-  manager->request(client, request(4, "devices.list"));
-  auto const listed = wait_answer(*manager, client, 4);
-  ASSERT_TRUE(listed.has_value());
-  ASSERT_EQ((*listed)["result"]["devices"].size(), 1U);
-  EXPECT_EQ((*listed)["result"]["devices"][0]["device"], device);
-  EXPECT_EQ((*listed)["result"]["devices"][0]["label"], "Simulated analyzer");
-  EXPECT_EQ((*listed)["result"]["devices"][0]["serial"], "sim-1");
+  auto const listed = call("devices.list");
+  ASSERT_EQ(listed["result"]["devices"].size(), 1U);
+  EXPECT_EQ(listed["result"]["devices"][0]["device"], device);
+  EXPECT_EQ(listed["result"]["devices"][0]["label"], "Simulated analyzer");
+  EXPECT_EQ(listed["result"]["devices"][0]["serial"], "sim-1");
 }
 
 TEST_F(Server, WatchSendsTheSchemaAndAllValues) {
-  ClientId const client = hello();
+  client = hello();
   std::string const device = open_device(client, "sim:analyzer?speed=1000");
   ASSERT_FALSE(device.empty());
   watch(client, device);
@@ -232,7 +206,7 @@ std::int64_t epoch_seconds(std::string const &text) {
 std::int64_t epoch_now() { return std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count(); }
 
 TEST_F(Server, AWatcherGetsTheSpectrumWhenTheDeviceSwitchesToAnalyzerMode) {
-  ClientId const client = hello();
+  client = hello();
   std::string const device = open_device(client, "sim:analyzer?speed=1000");
   ASSERT_FALSE(device.empty());
   auto const set_mode = [&](int id, std::string const &mode) {
@@ -253,29 +227,23 @@ TEST_F(Server, AWatcherGetsTheSpectrumWhenTheDeviceSwitchesToAnalyzerMode) {
 }
 
 TEST_F(Server, TheCacheDropsTheValuesOfTheModeTheDeviceLeft) {
-  ClientId const client = hello();
+  client = hello();
   std::string const device = open_device(client, "sim:analyzer?speed=1000");
   ASSERT_FALSE(device.empty());
-  manager->request(
-      client, request(6, "device.write", {{"device", device}, {"changes", nlohmann::json::array({nlohmann::json::array({"mode", "generator"})})}}));
-  ASSERT_TRUE(wait_answer(*manager, client, 6).has_value());
+  call("device.write", {{"device", device}, {"changes", nlohmann::json::array({nlohmann::json::array({"mode", "generator"})})}});
 
   ClientId const reader = hello(); // a read without refresh is answered from the cache
-  manager->request(reader, request(7, "device.read", {{"device", device}}));
-  auto const cached = wait_answer(*manager, reader, 7);
-  ASSERT_TRUE(cached.has_value());
-  ASSERT_TRUE(cached->contains("result")) << cached->dump();
-  EXPECT_TRUE((*cached)["result"]["values"].contains("generator.frequency")) << cached->dump();
-  EXPECT_FALSE((*cached)["result"]["values"].contains("rbw")) << "a value of the analyzer mode stayed: " << cached->dump();
+  auto const cached = call("device.read", {{"device", device}}, reader);
+  ASSERT_TRUE(cached.contains("result")) << cached.dump();
+  EXPECT_TRUE(cached["result"]["values"].contains("generator.frequency")) << cached.dump();
+  EXPECT_FALSE(cached["result"]["values"].contains("rbw")) << "a value of the analyzer mode stayed: " << cached.dump();
 }
 
 TEST_F(Server, AWatcherGetsTheTwoDimensionalFramesOfDpxMode) {
-  ClientId const client = hello();
+  client = hello();
   std::string const device = open_device(client, "sim:analyzer?speed=1000");
   ASSERT_FALSE(device.empty());
-  manager->request(client,
-                   request(6, "device.write", {{"device", device}, {"changes", nlohmann::json::array({nlohmann::json::array({"mode", "dpx"})})}}));
-  ASSERT_TRUE(wait_answer(*manager, client, 6).has_value());
+  call("device.write", {{"device", device}, {"changes", nlohmann::json::array({nlohmann::json::array({"mode", "dpx"})})}});
   watch(client, device);
   std::shared_ptr<std::string const> persistence;
   auto const end = std::chrono::steady_clock::now() + limit;
@@ -294,7 +262,7 @@ TEST_F(Server, AWatcherGetsTheTwoDimensionalFramesOfDpxMode) {
 
 TEST_F(Server, TheFrameHeaderCarriesTheInputWarning) {
   // The sim's maximum is +20 dBm.
-  ClientId const client = hello();
+  client = hello();
   std::string const device = open_device(client, "sim:analyzer?speed=1000");
   ASSERT_FALSE(device.empty());
   watch(client, device);
@@ -304,17 +272,15 @@ TEST_F(Server, TheFrameHeaderCarriesTheInputWarning) {
   ASSERT_TRUE(clean.has_value());
   EXPECT_FALSE(clean->contains("input_warning"));
 
-  auto const write = [&](int id, double tone_dbm) {
-    manager->request(client, request(id, "device.write",
-                                     {{"device", device}, {"changes", nlohmann::json::array({nlohmann::json::array({"tone.level", tone_dbm})})}}));
-    ASSERT_TRUE(wait_answer(*manager, client, id).has_value());
+  auto const write = [&](double tone_dbm) {
+    call("device.write", {{"device", device}, {"changes", nlohmann::json::array({nlohmann::json::array({"tone.level", tone_dbm})})}});
   };
   auto const with_state = [](std::string const &state) {
     return [state](nlohmann::json const &header) { return header.contains("input_warning") && header["input_warning"]["state"] == state; };
   };
 
   // 5 dB below the maximum.
-  write(6, 15.0);
+  write(15.0);
   auto const near = wait_frame_header(*manager, client, with_state("near"));
   ASSERT_TRUE(near.has_value()) << "no near-warning frame arrived";
   EXPECT_DOUBLE_EQ((*near)["input_warning"]["max"], 20.0);
@@ -322,7 +288,7 @@ TEST_F(Server, TheFrameHeaderCarriesTheInputWarning) {
   EXPECT_GE(level, 10.0);
   EXPECT_LT(level, 20.0);
 
-  write(7, 30.0);
+  write(30.0);
   auto const over = wait_frame_header(*manager, client, with_state("over"));
   ASSERT_TRUE(over.has_value()) << "no over-warning frame arrived";
   EXPECT_GE((*over)["input_warning"]["level"].get<double>(), 20.0);
@@ -397,10 +363,8 @@ TEST_F(Server, AClientClosingADeviceAnotherUsesTellsTheOtherWhy) {
   EXPECT_EQ((*other)["reason"]["message"], "closed by another client");
   EXPECT_EQ((*other)["reason"]["code"], "cancelled");
 
-  manager->request(user, request(91, "device.write", {{"device", device}, {"changes", nlohmann::json::array()}}));
-  auto const answer = wait_answer(*manager, user, 91);
-  ASSERT_TRUE(answer.has_value());
-  EXPECT_EQ((*answer)["error"]["code"], "no_such_device") << answer->dump();
+  auto const answer = call("device.write", {{"device", device}, {"changes", nlohmann::json::array()}}, user);
+  EXPECT_EQ(answer["error"]["code"], "no_such_device") << answer.dump();
 }
 
 TEST_F(SimAnalyzer, NoFrameFollowsTheAnswerToUnwatchOrDeviceClosed) {
@@ -457,7 +421,7 @@ TEST_F(Server, TwoClientsGetOneFrameAtTheSameAddress) {
 }
 
 TEST_F(Server, ASlowClientGetsOnlyTheNewestFrameAndEveryTextMessage) {
-  ClientId const client = hello();
+  client = hello();
   std::string const device = open_device(client, "sim:analyzer?speed=1000");
   ASSERT_FALSE(device.empty());
   watch(client, device);
@@ -506,12 +470,10 @@ TEST_F(Server, ASlowClientGetsOnlyTheNewestFrameAndEveryTextMessage) {
 }
 
 TEST_F(Server, AWatchDuringALongSweepGetsTheBusyState) {
-  ClientId const client = hello();
+  client = hello();
   std::string const device = open_device(client, "sim:analyzer?speed=1");
   ASSERT_FALSE(device.empty());
-  manager->request(
-      client, request(6, "device.write", {{"device", device}, {"changes", nlohmann::json::array({nlohmann::json::array({"sweep_time", 600.0})})}}));
-  ASSERT_TRUE(wait_answer(*manager, client, 6).has_value());
+  call("device.write", {{"device", device}, {"changes", nlohmann::json::array({nlohmann::json::array({"sweep_time", 600.0})})}});
   watch(client, device);
 
   auto const busy = wait_event(*manager, client, "device.busy");
@@ -547,18 +509,14 @@ TEST_F(Server, AResponseForADisconnectedClientIsDropped) {
   manager->disconnect(leaving);
 
   // The device reads in order: the answer to this refresh comes after the read of the client that left.
-  manager->request(staying, request(2, "device.read", {{"device", device}, {"refresh", true}}));
-  auto const answer = wait_answer(*manager, staying, 2);
-  ASSERT_TRUE(answer.has_value());
-  ASSERT_TRUE(answer->contains("result")) << answer->dump();
-  manager->request(staying, request(3, "devices.list"));
-  auto const listed = wait_answer(*manager, staying, 3);
-  ASSERT_TRUE(listed.has_value());
-  EXPECT_EQ((*listed)["result"]["devices"].size(), 1U);
+  auto const answer = call("device.read", {{"device", device}, {"refresh", true}}, staying);
+  ASSERT_TRUE(answer.contains("result")) << answer.dump();
+  auto const listed = call("devices.list", nlohmann::json::object(), staying);
+  EXPECT_EQ(listed["result"]["devices"].size(), 1U);
 }
 
 TEST_F(Server, ADeviceThatDisconnectsIsRemoved) {
-  ClientId const client = hello();
+  client = hello();
   std::string const device = open_device(client, "sim:analyzer?speed=1000&disconnect_after=3");
   ASSERT_FALSE(device.empty());
   watch(client, device);
@@ -585,23 +543,19 @@ TEST_F(Server, ADeviceThatDisconnectsIsRemoved) {
   ASSERT_TRUE(closed.has_value());
   EXPECT_EQ((*closed)["reason"]["code"], "disconnected");
 
-  manager->request(client, request(9, "devices.list"));
-  auto const listed = wait_answer(*manager, client, 9);
-  ASSERT_TRUE(listed.has_value());
-  EXPECT_EQ((*listed)["result"]["devices"].size(), 0U);
+  auto const listed = call("devices.list");
+  EXPECT_EQ(listed["result"]["devices"].size(), 0U);
 }
 
 TEST_F(Server, ClosingADeviceSendsClosedOnceAndRemovesIt) {
-  ClientId const client = hello();
+  client = hello();
   std::string const device = open_device(client, "sim:analyzer?speed=1000");
   ASSERT_FALSE(device.empty());
   watch(client, device);
   ASSERT_TRUE(wait_event(*manager, client, "device.schema").has_value());
 
-  manager->request(client, request(9, "device.close", {{"device", device}}));
-  auto const answer = wait_answer(*manager, client, 9);
-  ASSERT_TRUE(answer.has_value());
-  ASSERT_TRUE(answer->contains("result")) << answer->dump();
+  auto const answer = call("device.close", {{"device", device}});
+  ASSERT_TRUE(answer.contains("result")) << answer.dump();
 
   auto const closed = wait_event(*manager, client, "device.closed");
   ASSERT_TRUE(closed.has_value());
@@ -609,10 +563,8 @@ TEST_F(Server, ClosingADeviceSendsClosedOnceAndRemovesIt) {
   EXPECT_TRUE((*closed)["reason"].is_null());
   EXPECT_FALSE(wait_event(*manager, client, "device.closed", std::chrono::milliseconds(300)).has_value());
 
-  manager->request(client, request(10, "devices.list"));
-  auto const listed = wait_answer(*manager, client, 10);
-  ASSERT_TRUE(listed.has_value());
-  EXPECT_EQ((*listed)["result"]["devices"].size(), 0U);
+  auto const listed = call("devices.list");
+  EXPECT_EQ(listed["result"]["devices"].size(), 0U);
 }
 
 TEST_F(Server, AReopenAfterACloseKeepsTheIdAndFramesFlowAfterTheNewWatch) {
@@ -645,9 +597,8 @@ TEST_F(Server, AReopenAfterACloseKeepsTheIdAndFramesFlowAfterTheNewWatch) {
 }
 
 TEST_F(Server, DestroyingTheManagerWithOpenDevicesReturns) {
-  ClientId const client = manager->connect();
-  manager->request(client, request(1, "hello", {{"protocol", 2}}));
-  ASSERT_TRUE(wait_answer(*manager, client, 1).has_value());
+  client = manager->connect();
+  call("hello", {{"protocol", 2}});
   std::string const device = open_device(client, "sim:analyzer?speed=1000");
   ASSERT_FALSE(device.empty());
   watch(client, device);
@@ -655,17 +606,13 @@ TEST_F(Server, DestroyingTheManagerWithOpenDevicesReturns) {
 }
 
 TEST_F(Server, AnOpenThatFailsAtStartAnswersWithTheError) {
-  ClientId const client = hello();
-  manager->request(client, request(2, "device.open", {{"address", "sim:analyzer?speed=1000&fail_open=1"}}));
-  auto const answer = wait_answer(*manager, client, 2);
-  ASSERT_TRUE(answer.has_value());
-  ASSERT_TRUE(answer->contains("error")) << answer->dump();
-  EXPECT_EQ((*answer)["error"]["code"], "io_error");
+  client = hello();
+  auto const answer = call("device.open", {{"address", "sim:analyzer?speed=1000&fail_open=1"}});
+  ASSERT_TRUE(answer.contains("error")) << answer.dump();
+  EXPECT_EQ(answer["error"]["code"], "io_error");
 
-  manager->request(client, request(3, "devices.list"));
-  auto const listed = wait_answer(*manager, client, 3);
-  ASSERT_TRUE(listed.has_value());
-  EXPECT_EQ((*listed)["result"]["devices"].size(), 0U);
+  auto const listed = call("devices.list");
+  EXPECT_EQ(listed["result"]["devices"].size(), 0U);
 }
 
 TEST(ServerLogging, FrameStatisticsAreLoggedForAWatchedDevice) {

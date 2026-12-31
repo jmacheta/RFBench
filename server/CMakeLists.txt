@@ -170,7 +170,7 @@ if (RFBENCH_TESTS)
   # setups: librevna_thru, librevna_librecal, tinysa_lime_<dB>db, fsh_input_10db with RFBENCH_FSH_HOST
   add_executable(rfbench_hw_measure tests/hw_measure.cpp)
   target_link_libraries(rfbench_hw_measure PRIVATE rfbench_server rfbench_measure rfbench_test_support GTest::gtest_main)
-  target_compile_definitions(rfbench_hw_measure PRIVATE RFBENCH_HW_MEASURE_PLUGINS="$<TARGET_FILE_DIR:rfbench_plugin_librevna>")
+  target_compile_definitions(rfbench_hw_measure PRIVATE RFBENCH_UT_SERVER_PLUGINS="$<TARGET_FILE_DIR:rfbench_plugin_librevna>")
   add_dependencies(rfbench_hw_measure rfbench_plugin_librevna rfbench_plugin_fsh rfbench_plugin_librecal rfbench_plugin_tinysa)
   if (TARGET rfbench_plugin_soapy)
     add_dependencies(rfbench_hw_measure rfbench_plugin_soapy)

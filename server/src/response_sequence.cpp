@@ -32,10 +32,33 @@ struct ResponseRequest {
   double fixed = 0; // dBm or Hz
   std::size_t points = 0;
   std::chrono::milliseconds settle{0};
+  std::vector<measure::ResponseReading> reference; // ascending by x, empty without one
 };
 
+constexpr std::size_t most_points = 1001;
+
+std::optional<std::vector<measure::ResponseReading>> parse_reference(nlohmann::json const &points) {
+  if(points.is_null()) {
+    return std::vector<measure::ResponseReading>{};
+  }
+  if(!points.is_array() || points.size() > most_points) {
+    return std::nullopt;
+  }
+  std::vector<measure::ResponseReading> out;
+  for(auto const &point : points) {
+    auto const has = [&point](char const *key) { return point.contains(key) && point[key].is_number(); };
+    if(!has("x") || !has("in") || !has("out")) {
+      return std::nullopt;
+    }
+    out.push_back({.x = point["x"].get<double>(), .in = point["in"].get<double>(), .out = point["out"].get<double>()});
+  }
+  if(!std::ranges::is_sorted(out, {}, &measure::ResponseReading::x)) {
+    return std::nullopt;
+  }
+  return out;
+}
+
 std::expected<ResponseRequest, std::string> parse_response_request(nlohmann::json const &params) {
-  constexpr double most_points = 1001;
   constexpr double default_points = 51;
   constexpr double longest_settle_ms = 10000;
   ResponseRequest out;
@@ -70,11 +93,16 @@ std::expected<ResponseRequest, std::string> parse_response_request(nlohmann::jso
     return std::unexpected("start is not below stop");
   }
   if(points < 2 || points > most_points) {
-    return std::unexpected(std::format("points is not within 2-{:g}", most_points));
+    return std::unexpected(std::format("points is not within 2-{}", most_points));
   }
   if(settle < 0 || settle > longest_settle_ms) {
     return std::unexpected("settle_ms is out of range");
   }
+  auto reference = parse_reference(params.value("reference", nlohmann::json()));
+  if(!reference.has_value()) {
+    return std::unexpected("reference is not a list of points, ascending by x");
+  }
+  out.reference = std::move(*reference);
   out.points = static_cast<std::size_t>(points);
   out.settle = std::chrono::milliseconds{static_cast<int>(settle)};
   return out;
@@ -97,7 +125,7 @@ class DeviceManager::Impl::ResponseSequence {
 public:
   ResponseSequence(DeviceManager::Impl &manager, std::shared_ptr<Job> run, JobCalls::Entry receiving, JobCalls::Entry generating, LevelReceiver with,
                    ResponseRequest request)
-      : tone(manager, std::move(run), std::move(receiving), std::move(generating), std::move(with), request.settle), request(request) {}
+      : tone(manager, std::move(run), std::move(receiving), std::move(generating), std::move(with), request.settle), request(std::move(request)) {}
 
   void operator()() {
     auto result = JobCalls::guarded([this] { return sweep(); });
@@ -216,7 +244,12 @@ private:
     } else {
       levels.emplace_back(*level, heard->level);
     }
-    nlohmann::json point{{"x", request.levels ? *level : *freq_hz}, {"in", *level}, {"out", heard->level}, {"flags", std::move(flags)}};
+    measure::ResponseReading const reading{.x = request.levels ? *level : *freq_hz, .in = *level, .out = heard->level};
+    nlohmann::json point{
+        {"x", reading.x}, {"in", reading.in}, {"out", reading.out}, {"gain", measure::response_gain(reading)}, {"flags", std::move(flags)}};
+    if(auto const above = measure::gain_against(request.reference, reading); above.has_value()) {
+      point["against"] = *above;
+    }
     points.push_back(point);
     std::string const note = request.levels ? std::format("{:g} dBm", *level) : std::format("{:g} MHz", *freq_hz / 1e6);
     tone.calls.tell_client("operation.progress", {{"operation", tone.calls.run->operation},

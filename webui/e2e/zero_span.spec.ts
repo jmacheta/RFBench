@@ -58,6 +58,6 @@ test("the sim analyzer in zero span shows a time axis and a marker reads seconds
   await page.getByRole("button", { name: "Add marker" }).click();
   // The mantissa in its cell, the SI unit in the column beside it.
   const corner = page.getByTestId("readout-corner").first();
-  await expect(corner.locator('[data-marker="M1"] .x')).toHaveText(/^(0|[1-9]\d*(,\d+)?)$/);
+  await expect(corner.locator('[data-marker="M1"] .x')).toHaveText(/^(0|[1-9]\d*(\.\d+)?)$/);
   await expect(corner.locator('[data-marker="M1"] .u').first()).toHaveText(/^(ms|µs|ns|s)$/);
 });

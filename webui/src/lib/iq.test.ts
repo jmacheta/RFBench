@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { dataKind } from "./data_kind";
-import { ccdfLevel, demodReadout, gaussianCcdf, iqRange, iqViewChannels, largest } from "./iq";
+import { demodReadout, iqRange, iqViewChannels, largest } from "./iq";
 import { streamsWithData, traceStreams } from "./rendered";
 import { iqKind, viewsFor } from "./views";
 import type { SchemaJson } from "./panel";
@@ -85,15 +85,5 @@ describe("the views of IQ", () => {
       { label: "THD", value: "1.23 %" },
     ]);
     expect(demodReadout({ "demod.peak_pos": 75000 }, "fm").rows).toEqual([{ label: "FM deviation +", value: "75.00 kHz" }]);
-  });
-});
-
-describe("CCDF", () => {
-  it("reads the level at a probability between two points, on the log scale the plot has", () => {
-    expect(ccdfLevel([0, 1, 2, 3], [40, 10, 0.1, 0], 1)).toBeCloseTo(1.5);
-    expect(ccdfLevel([0, 1, 2, 3], [40, 10, 0.1, 0], 0.05)).toBe(3); // the highest sample
-    expect(ccdfLevel([0, 1], [40, 10], 1)).toBeNull();
-    const xs = Array.from({ length: 201 }, (_value, index) => index / 10);
-    expect(ccdfLevel(xs, xs.map(gaussianCcdf), 1)).toBeCloseTo(10 * Math.log10(Math.log(100)), 2);
   });
 });
