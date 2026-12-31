@@ -134,7 +134,7 @@ after closing and reopening.
 | --- | --- |
 | `device.schema` | `{"device", "schema", "jobs"}`: the whole schema and what the device can do, after watch and on every change |
 | `device.values` | `{"device", "values": {id: value}, "settings_sequence"}`: changed values; all of them after a schema or a failed write |
-| `device.busy` | `{"device", "busy", "until": time or null, "note"}` |
+| `device.busy` | `{"device", "busy", "until": time or null, "seconds": what is left of it or null, "note"}` |
 | `device.opening` | `{"address", "until", "fraction", "note"}`: to those who asked to open |
 | `device.unresponsive` | `{"device", "since": time or null when it answers again}` |
 | `device.recording` | `{"device", "name", "active", "bytes", "seconds", "gaps", "reason", "limit_seconds" or "limit_bytes"}` |

@@ -233,8 +233,11 @@ void DeviceManager::Impl::on_busy(DeviceEntry &entry, std::optional<steady_time>
   device::Lock const lock{mutex};
   entry.cache.busy_until = until;
   entry.cache.busy_note = std::move(note);
-  push_to_watchers(entry, event("device.busy",
-                                {{"device", entry.id}, {"busy", until.has_value()}, {"until", until_json(until)}, {"note", entry.cache.busy_note}}));
+  push_to_watchers(entry, event("device.busy", {{"device", entry.id},
+                                                {"busy", until.has_value()},
+                                                {"until", until_json(until)},
+                                                {"seconds", seconds_until(until)},
+                                                {"note", entry.cache.busy_note}}));
 }
 
 void DeviceManager::Impl::on_unresponsive(DeviceEntry &entry, std::optional<steady_time> since) {

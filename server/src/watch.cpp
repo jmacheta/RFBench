@@ -52,6 +52,13 @@ nlohmann::json DeviceManager::Impl::until_json(std::optional<steady_time> until)
   return device::format_iso_utc(system_base + span); // as UTC
 }
 
+nlohmann::json DeviceManager::Impl::seconds_until(std::optional<steady_time> until) const {
+  if(!until || *until == steady_time::max()) {
+    return nullptr;
+  }
+  return std::max(0.0, std::chrono::duration<double>(*until - clock.now()).count());
+}
+
 namespace {
 
 std::optional<Delivery> delivery_of(std::string_view text) {
@@ -105,8 +112,11 @@ nlohmann::json schema_event(DeviceEntry const &entry) {
 
 void DeviceManager::Impl::push_state(DeviceEntry const &entry, SendQueue &queue) const {
   if(entry.cache.busy_until.has_value()) {
-    queue.push_text(
-        event("device.busy", {{"device", entry.id}, {"busy", true}, {"until", until_json(entry.cache.busy_until)}, {"note", entry.cache.busy_note}}));
+    queue.push_text(event("device.busy", {{"device", entry.id},
+                                          {"busy", true},
+                                          {"until", until_json(entry.cache.busy_until)},
+                                          {"seconds", seconds_until(entry.cache.busy_until)},
+                                          {"note", entry.cache.busy_note}}));
   }
   if(entry.cache.unresponsive_since.has_value()) {
     queue.push_text(event("device.unresponsive", {{"device", entry.id}, {"since", until_json(entry.cache.unresponsive_since)}}));

@@ -337,6 +337,8 @@ public:
   QueuedAnswer do_watch(MethodCall const &call, std::shared_ptr<DeviceEntry> const &found) RFBENCH_REQUIRES(mutex);
   Answer do_unwatch(ClientId const &client, std::shared_ptr<DeviceEntry> const &entry, nlohmann::json const &params) RFBENCH_REQUIRES(mutex);
   [[nodiscard]] nlohmann::json until_json(std::optional<steady_time> until) const;
+  // What is left of it, for a reader whose clock is another one.
+  [[nodiscard]] nlohmann::json seconds_until(std::optional<steady_time> until) const;
   void on_schema(DeviceEntry &entry, device::Schema schema, device::Values values, std::uint64_t sequence);
   void on_values(DeviceEntry &entry, device::Values values, std::uint64_t sequence);
   void on_acquire_started(DeviceEntry &entry);
