@@ -87,7 +87,7 @@ protected:
 
   void switch_outputs_off() {
     auto const schema = device->schema();
-    if(find_parameter(schema, "generator.output") != nullptr) {
+    if(find_parameter(schema.parameters, "generator.output") != nullptr) {
       auto const report = device->write({{"generator.output", false}}, sink);
       EXPECT_TRUE(report.has_value());
     }
@@ -333,9 +333,9 @@ TEST_F(LibreVnaHardware, ALibreVnaSwitchesModes) {
     ASSERT_TRUE(values.has_value());
     EXPECT_EQ(std::get<std::string>(values.value().front().second), mode);
     auto const schema = device->schema();
-    EXPECT_EQ(find_parameter(schema, "rbw") != nullptr, std::string_view{mode} == "analyzer");
-    EXPECT_EQ(find_parameter(schema, "if_bandwidth") != nullptr, std::string_view{mode} == "network_analyzer");
-    EXPECT_EQ(find_parameter(schema, "generator.frequency") != nullptr, std::string_view{mode} == "generator");
+    EXPECT_EQ(find_parameter(schema.parameters, "rbw") != nullptr, std::string_view{mode} == "analyzer");
+    EXPECT_EQ(find_parameter(schema.parameters, "if_bandwidth") != nullptr, std::string_view{mode} == "network_analyzer");
+    EXPECT_EQ(find_parameter(schema.parameters, "generator.frequency") != nullptr, std::string_view{mode} == "generator");
   }
   EXPECT_FALSE(read_bool("generator.output")); // the enable is reset with the mode
 }

@@ -27,9 +27,11 @@
 #include "rfbench/plugins/librecal/librecal_device.hpp"
 #include "rfbench/test_support/lossy_stream.hpp"
 #include "rfbench/transport/serial_port.hpp"
+#include "rfbench/test_support/quiet_host.hpp"
 
 namespace {
 
+using rfbench::test_support::QuietHost;
 using namespace rfbench;
 using namespace rfbench::device;
 using namespace rfbench::plugins::librecal;
@@ -45,12 +47,6 @@ public:
   void schema_changed() override {}
   StopReason stop = StopReason::none;
   std::vector<Values> changes;
-};
-
-class QuietHost final : public Host {
-public:
-  void log(Level /*level*/, std::string /*message*/) override {}
-  [[nodiscard]] std::filesystem::path data_directory() const override { return std::filesystem::temp_directory_path(); }
 };
 
 struct Session {

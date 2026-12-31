@@ -97,6 +97,7 @@ public:
   std::complex<double> reference{1.0, 0.0}; // carries all the port bits
   float sa_level = 1.0F;                    // linear, where 1.0 = 0 dBm
   std::optional<float> second_pass_level;   // of the second and later passes
+  std::optional<std::complex<double>> second_pass_p1;
   std::int64_t step_us = 1000;              // between points in zero span
 
   std::optional<std::uint16_t> skip_point_at; // never sent; a middle point
@@ -530,6 +531,7 @@ private:
       ++gen_next; // the scripted loss
     }
     auto const point = gen_next;
+    auto const pass = gen_pass;
     ++gen_next;
     ++generated;
     if(gen_next >= points) {
@@ -552,7 +554,7 @@ private:
     if(points_until_status >= 0 && --points_until_status == 0) {
       responses.push_back(Packet{.type = PacketType::DeviceStatus, .payload = build_device_status()});
     }
-    return kind == Kind::vna ? vna_point(point) : sa_point(point);
+    return kind == Kind::vna ? vna_point(point, pass) : sa_point(point, pass);
   }
 
   // FW VNA.cpp:59, SpectrumAnalyzer.cpp:458
@@ -572,7 +574,8 @@ private:
     return static_cast<std::int64_t>(f_start) + span * static_cast<std::int64_t>(point) / steps;
   }
 
-  Packet vna_point(std::uint16_t point) {
+  Packet vna_point(std::uint16_t point, std::int64_t pass) {
+    auto const first = pass >= 1 && second_pass_p1.has_value() ? *second_pass_p1 : p1;
     std::vector<std::uint8_t> payload;
     fake_detail::put<std::int64_t>(payload, point_frequency(point));
     // FW VNA.cpp:226
@@ -586,7 +589,9 @@ private:
     std::vector<float> imags;
     std::vector<std::uint8_t> descr;
     for(std::int64_t stage = 0; stage < stage_count; ++stage) {
-      for(auto const &[value, mask] : {std::pair{p1, std::uint8_t{0x01}}, {p2, std::uint8_t{0x02}}, {reference, std::uint8_t{0x13}}}) {
+      auto const factor = static_cast<double>(1 + (2 * stage)); // each stage its own values
+      for(auto const &[value, mask] :
+          {std::pair{first * factor, std::uint8_t{0x01}}, {p2 * factor, std::uint8_t{0x02}}, {reference, std::uint8_t{0x13}}}) {
         reals.push_back(static_cast<float>(value.real()));
         imags.push_back(static_cast<float>(value.imag()));
         descr.push_back(static_cast<std::uint8_t>((static_cast<std::uint8_t>(stage) << 5) | mask));
@@ -602,9 +607,9 @@ private:
     return Packet{.type = PacketType::VNADatapoint, .payload = std::move(payload)};
   }
 
-  Packet sa_point(std::uint16_t point) {
+  Packet sa_point(std::uint16_t point, std::int64_t pass) {
     std::vector<std::uint8_t> payload;
-    auto const level = gen_pass >= 1 && second_pass_level.has_value() ? *second_pass_level : sa_level;
+    auto const level = pass >= 1 && second_pass_level.has_value() ? *second_pass_level : sa_level;
     fake_detail::put<float>(payload, level);     // port 1, trace[1]
     fake_detail::put<float>(payload, sa_level2); // port 2, trace[2]
     fake_detail::put<float>(payload, 0.0F);

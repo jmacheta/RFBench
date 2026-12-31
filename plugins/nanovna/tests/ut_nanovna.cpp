@@ -14,9 +14,11 @@
 #include "rfbench/device/helpers.hpp"
 #include "rfbench/device/plugin.hpp"
 #include "rfbench/plugins/nanovna/nanovna_device.hpp"
+#include "rfbench/test_support/quiet_host.hpp"
 
 namespace {
 
+using rfbench::test_support::QuietHost;
 using namespace rfbench;
 using namespace rfbench::device;
 using namespace rfbench::plugins::nanovna;
@@ -25,12 +27,6 @@ using fake_nanovna::RegisterStream;
 using fake_nanovna::ShellState;
 using fake_nanovna::ShellStream;
 using fake_nanovna::truth;
-
-class QuietHost final : public Host {
-public:
-  void log(Level /*level*/, std::string /*message*/) override {}
-  [[nodiscard]] std::filesystem::path data_directory() const override { return std::filesystem::temp_directory_path(); }
-};
 
 class TestSink final : public Sink {
 public:

@@ -86,9 +86,15 @@ TEST(LibreVna, ANetworkSweepMeansThePassesOfItsCount) {
   Session session;
   ASSERT_TRUE(session.open()) << session.error.message;
   write_ok(session, {{"sweep.points", std::int64_t{11}}, {"if_bandwidth", 10e3}, {"trace[1].average_count", std::int64_t{2}}}, "the sweep");
+  session.fake->second_pass_p1 = 0.1;
   session.sink.request_after_frames(1, StopReason::pause);
   ASSERT_TRUE(session.device->acquire(session.sink).has_value());
   EXPECT_EQ(session.fake->generated_points(), 22);
+  auto const frames = session.sink.received_frames();
+  ASSERT_EQ(frames.size(), 1U);
+  auto const &s11 = std::get<std::vector<std::complex<float>>>(frames.front().channels.front().data);
+  EXPECT_FLOAT_EQ(s11.front().real(), 0.3F); // (0.5 + 0.1) / 2
+  EXPECT_FLOAT_EQ(s11.back().real(), 0.3F);
 }
 
 TEST(LibreVna, TheAnalyzersAverageModeMeansThePowerOfItsSweeps) {
