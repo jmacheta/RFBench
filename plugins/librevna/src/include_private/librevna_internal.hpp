@@ -248,8 +248,8 @@ private:
   // librevna_device.cpp
   device::Result<void> read_identity();
   device::Result<void> observe();
-  // While rbw.auto is on.
-  void couple_rbw();
+  // The rules between settings, after every write: rbw.auto, the tracking offset's range, a log sweep's start.
+  void couple();
 
   // settings.cpp
   [[nodiscard]] ModeSettings &active();

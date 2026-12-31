@@ -417,14 +417,23 @@ ModeSettings start_settings(Mode mode) {
   return {};
 }
 
-void LibreVnaDevice::couple_rbw() {
-  ModeSettings &held = settings.at(static_cast<std::size_t>(Mode::sa));
-  if(!held.rbw_auto) {
-    return;
+void LibreVnaDevice::couple() {
+  auto const low = static_cast<double>(info.min_freq_hz);
+  auto const high = static_cast<double>(info.max_freq_hz);
+  ModeSettings &analyzer = settings.at(static_cast<std::size_t>(Mode::sa));
+  if(analyzer.rbw_auto) {
+    double const span = analyzer.stop_hz - analyzer.start_hz;
+    double const wanted = span > 0 ? std::max(span / rbw_span_ratio, rbw_auto_floor_hz) : sa_rbw_hz;
+    analyzer.rbw_hz = std::clamp(std::round(wanted), static_cast<double>(info.min_rbw_hz), static_cast<double>(info.max_rbw_hz));
   }
-  double const span = held.stop_hz - held.start_hz;
-  double const wanted = span > 0 ? std::max(span / rbw_span_ratio, rbw_auto_floor_hz) : sa_rbw_hz;
-  held.rbw_hz = std::clamp(std::round(wanted), static_cast<double>(info.min_rbw_hz), static_cast<double>(info.max_rbw_hz));
+  // Outside the range the firmware leaves the tracking generator on its last frequency (FW SpectrumAnalyzer.cpp, StartNextSample).
+  analyzer.tracking_offset_hz = std::clamp(analyzer.tracking_offset_hz, low - analyzer.start_hz, high - analyzer.stop_hz);
+  // The firmware multiplies from point to point (FW VNA.cpp, getPointFrequency): a log sweep from 0 Hz has no frequencies.
+  ModeSettings &network = settings.at(static_cast<std::size_t>(Mode::vna));
+  if(network.log_spacing && network.sweeps(SweepType::frequency)) {
+    network.start_hz = std::max(network.start_hz, 1.0);
+    network.stop_hz = std::max(network.stop_hz, network.start_hz);
+  }
 }
 
 std::uint16_t LibreVnaDevice::stages_word() const {

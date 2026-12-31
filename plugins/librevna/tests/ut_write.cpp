@@ -86,7 +86,7 @@ TEST(LibreVna, ALibreVnaWriteClampsEverySetting) {
   auto const sa_back = session.read({"rbw", "generator.offset", "trace[1].average_count"});
   ASSERT_TRUE(sa_back.has_value());
   EXPECT_DOUBLE_EQ(std::get<double>(*find_value(sa_back.value(), "rbw")), 13.0);
-  EXPECT_DOUBLE_EQ(std::get<double>(*find_value(sa_back.value(), "generator.offset")), 6e9);
+  EXPECT_DOUBLE_EQ(std::get<double>(*find_value(sa_back.value(), "generator.offset")), 4.95e9); // 6 GHz less the stop
   EXPECT_EQ(std::get<std::int64_t>(*find_value(sa_back.value(), "trace[1].average_count")), 1);
 }
 
@@ -399,6 +399,41 @@ TEST(LibreVna, AnAnsweredStatusGivesOnlyTheCpuTemperature) {
   EXPECT_FALSE(std::get<bool>(read_one(session, "status.adc_overload")));
   EXPECT_FALSE(std::get<bool>(read_one(session, "status.pll_unlocked")));
   EXPECT_DOUBLE_EQ(std::get<double>(read_one(session, "temperature.source")), 30.0);
+}
+
+// Outside the device's range the firmware leaves the source where it was, on.
+TEST(LibreVna, TheTrackingOffsetStaysInsideTheDevicesRange) {
+  Session session;
+  ASSERT_TRUE(session.open()) << session.error.message;
+  write_ok(session, {{"mode", text("analyzer")}, {"sweep.start", 5e9}, {"sweep.stop", 5.5e9}}, "the window");
+  auto const report = session.write({{"generator.offset", 1e9}});
+  ASSERT_TRUE(report.has_value());
+  EXPECT_EQ(report->results.front().outcome, Outcome::coerced);
+  EXPECT_DOUBLE_EQ(std::get<double>(report->results.front().value), 500e6);
+  auto const moved = session.write({{"sweep.start", 5.2e9}, {"sweep.stop", 5.7e9}});
+  ASSERT_TRUE(moved.has_value());
+  auto const *const told = find_value(moved->changed, "generator.offset");
+  ASSERT_NE(told, nullptr);
+  EXPECT_DOUBLE_EQ(std::get<double>(*told), 300e6);
+  write_ok(session, {{"sweep.start", 1e9}, {"sweep.stop", 2e9}}, "a low window");
+  auto const below = session.write({{"generator.offset", -2e9}});
+  ASSERT_TRUE(below.has_value());
+  EXPECT_DOUBLE_EQ(std::get<double>(below->results.front().value), -1e9);
+}
+
+// The firmware multiplies from point to point, so a log sweep from 0 Hz has no frequencies.
+TEST(LibreVna, ALogSweepStartsAtOneHertzAtLeast) {
+  for(bool const spacing_first : {true, false}) {
+    Session session;
+    ASSERT_TRUE(session.open()) << session.error.message;
+    write_ok(session, spacing_first ? Values{{"sweep.spacing", text("log")}} : Values{{"sweep.start", 0.0}}, "the first write");
+    auto const report = session.write(spacing_first ? Values{{"sweep.start", 0.0}} : Values{{"sweep.spacing", text("log")}});
+    ASSERT_TRUE(report.has_value());
+    EXPECT_EQ(report->results.front().outcome, spacing_first ? Outcome::coerced : Outcome::applied) << spacing_first;
+    EXPECT_DOUBLE_EQ(std::get<double>(read_one(session, "sweep.start")), 1.0) << spacing_first;
+    write_ok(session, {{"sweep.stop", 0.0}}, "no span");
+    EXPECT_DOUBLE_EQ(std::get<double>(read_one(session, "sweep.stop")), 1.0) << spacing_first;
+  }
 }
 
 // As the GUI derives them: fixed power when the two excitation levels are equal; DFT with the tracking generator off, a span and

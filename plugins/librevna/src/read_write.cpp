@@ -216,7 +216,6 @@ void LibreVnaDevice::apply_window(WriteState &state) {
   active().start_hz = plan.start_hz;
   active().stop_hz = plan.stop_hz;
   state.window_collapsed = plan.collapsed;
-  couple_rbw();
 }
 
 Result<void> LibreVnaDevice::send_setting_packet(Packet const &packet, WriteState &state, std::span<Entry *const> entries) {
@@ -244,8 +243,6 @@ std::vector<LibreVnaDevice::Entry *> LibreVnaDevice::hold_settings(WriteState &s
       hold_value(setting, active(), *entry->wanted, info);
       if(setting.id == "rbw") {
         active().rbw_auto = false; // a written RBW stays
-      } else if(setting.id == "rbw.auto") {
-        couple_rbw();
       }
       if(mode == Mode::gen && setting.id.starts_with("generator.")) {
         generator_entries.push_back(entry); // one packet carries all four values
@@ -269,6 +266,7 @@ Result<void> LibreVnaDevice::apply_entries(WriteState &state) {
   if(!state.of("sweep.segments").empty()) {
     active().segments = state.segments;
   }
+  couple();
   // The reference is the device's, not a mode's; one Reference packet carries both.
   for(auto const &[id, copy] : {std::pair{"clock.source", &clock_source}, std::pair{"reference.output", &reference_output}}) {
     for(auto *const entry : state.of(id)) {

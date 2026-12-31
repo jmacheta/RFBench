@@ -242,7 +242,7 @@ Result<void> LibreVnaDevice::open(Progress &progress) {
     return seen;
   }
   told = flags; // the client reads them first
-  couple_rbw(); // the device's RBW limits are known now
+  couple(); // the device's limits are known now
   current_schema = build_schema(mode);
   host.log(Level::info, "librevna: opened " + current_schema.device_label + " in the " + std::string{mode_id(mode)} + " mode");
   return {};
