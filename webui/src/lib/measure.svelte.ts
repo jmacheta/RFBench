@@ -139,7 +139,7 @@ export class MeasureState {
         delete held[stream];
       }
     }
-    this.memory.all = {};
+    this.memory.forget();
     this.restored.clear();
     this.error = null;
   }
@@ -148,7 +148,7 @@ export class MeasureState {
     this.track("");
     this.displayLines = {};
     for (const stream of new Set([...Object.keys(this.streams), ...Object.keys(this.memory.all)])) {
-      await this.memory.clear(stream, this.memory.of(stream));
+      await this.memory.clear(stream, this.memory.held(stream));
       const held = this.of(stream);
       const setup = Object.fromEntries(setup_keys.map((key) => [key, held[key]]));
       for (const kept of [this.hidden, this.hiddenLines, this.picked]) {
