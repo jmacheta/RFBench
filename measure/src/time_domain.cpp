@@ -295,6 +295,13 @@ std::expected<GridInfo, std::string> check_grid(device::Axis const &axis, TimeDo
   if(lowpass && std::abs(f_start - grid.delta_f) > lowpass_start_tolerance * grid.delta_f) {
     return std::unexpected("low-pass needs start equal to the frequency step");
   }
+  double weight = 0;
+  for(auto const index : iota(std::size_t{0}, axis_count)) {
+    weight += window_value(spec.window, static_cast<double>(index) / static_cast<double>(axis_count - 1), spec.kaiser_beta);
+  }
+  if(!lowpass && !(weight > 0)) {
+    return std::unexpected("too few points"); // a Hann window of two points is all zeros
+  }
   grid.alias_free = 1.0 / grid.delta_f;
   grid.wrapped = std::min(0.5, dtf_wrap_guard * grid.delta_f / grid.span);
   grid.start = spec.start.value_or(0.0);
@@ -462,10 +469,20 @@ ChannelTransform transform_channel(std::vector<std::complex<float>> const &point
     step_of(time_response, wrapped > 2 ? wrapped - 2 : 0, fft_response);
   }
   out.response.resize(points);
+  // An impulse response is periodic: past the last bin comes the first. A step is not.
+  bool const periodic = spec.mode != TimeMode::lowpass_step;
+  if(periodic) {
+    fft_time.push_back(grid.alias_free);
+    fft_response.push_back(fft_response.front());
+  }
   for(auto index : iota(std::size_t{0}, points)) {
     // A negative time reads the grid's other end: the response is periodic with the alias-free range.
     double const time = time_grid[index] < 0.0 ? time_grid[index] + grid.alias_free : time_grid[index];
     out.response[index] = interpolate(fft_time, fft_response, time);
+  }
+  if(periodic) {
+    fft_time.pop_back();
+    fft_response.pop_back();
   }
   if(bandpass && is_reflection_id(channel_id)) {
     // The wrapped t≈0 response sits in the last dtf_wrap_guard resolution cells before 1/Δf.

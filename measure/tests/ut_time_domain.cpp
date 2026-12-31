@@ -262,6 +262,28 @@ TEST(Measure, ANonHarmonicGridIsRefusedForLowpassButAcceptedForBandpass) {
   EXPECT_FALSE(accepted->time_domain->values.empty());
 }
 
+TEST(Measure, AnImpulseResponseIsReadAcrossTheWrap) {
+  // Real samples give an even response: half a bin before 0 reads as half a bin after it.
+  rfbench::measure::TimeDomainSpec spec;
+  spec.mode = rfbench::measure::TimeMode::lowpass_impulse;
+  spec.points = 2;
+  spec.start = -seconds_of(0.5);
+  spec.stop = seconds_of(0.5);
+  auto const result = run_time_domain(spec, sweep_frame());
+  ASSERT_TRUE(result.has_value() && result->time_domain.has_value());
+  auto const &values = result->time_domain->values.at(0);
+  EXPECT_NEAR(values.at(0), values.at(1), 1e-9);
+}
+
+TEST(Measure, AHannWindowOverTwoPointsIsRefused) {
+  rfbench::measure::TimeDomainSpec spec;
+  spec.mode = rfbench::measure::TimeMode::bandpass;
+  spec.window = rfbench::measure::TimeWindow::hann;
+  auto const result = run_time_domain(spec, harmonic_frame({{1, 0}, {1, 0}}, 1e7, "s21"));
+  ASSERT_TRUE(result.has_value() && result->time_domain.has_value());
+  EXPECT_EQ(result->time_domain->reason, "too few points");
+}
+
 TEST(Measure, ATimeBeyondTheAliasFreeRangeIsRefused) {
   // The alias-free range is 1/Δf = 100 ns.
   auto const delta_f = 1e7;
