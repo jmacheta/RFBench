@@ -155,7 +155,7 @@
       <label class="exc">
         Display line
         {#key stream}
-          <QuantityField id="{session.deviceId}-display-line" label="Display line" value={measure.displayLines[stream]} unit={levelUnit} placeholder="off" onSet={(level) => measure.setDisplayLine(stream, level)} onClear={() => measure.setDisplayLine(stream, null)} />
+          <QuantityField id="{session.deviceId}-display-line" label="Display line" value={measure.displayLine(stream, levelUnit)} unit={levelUnit} placeholder="off" onSet={(level) => measure.setDisplayLine(stream, level, levelUnit)} onClear={() => measure.setDisplayLine(stream, null)} />
         {/key}
       </label>
       {#if centerParameter !== undefined && kind === "spectrum" && frameXUnit === "Hz"}

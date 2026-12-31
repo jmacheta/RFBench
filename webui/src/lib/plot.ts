@@ -1,7 +1,7 @@
 import { pictureScale, pixelRatio } from "./picture_mode";
 import type uPlot from "uplot";
 import { levelRange, niceRange, type Range } from "./axis";
-import { display_digits, formatQuantity, formatValue, numberText, pointSpacing } from "./format";
+import { display_digits, formatQuantity, formatValue, isLog, numberText, pointSpacing } from "./format";
 import type { Readout } from "./measure";
 import type { MeasurementArt } from "./measurement";
 import type { Axis, DecodedChannel, DecodedFrame } from "./protocol";
@@ -60,7 +60,7 @@ const quantity_names: [RegExp, string][] = [
   [/^[mµnp]?s$/, "Time"],
   [/^[mc]?m$/, "Distance"],
   [/^°$/, "Phase"],
-  [/^(dB|V|W|FS|[mµ][VW])/, "Level"],
+  [/^(dB|FS|[mµnp]?[VWA]$)/, "Level"],
 ];
 
 /** `Frequency (MHz)` */
@@ -207,15 +207,23 @@ const length_scales: { factor: number; unit: string }[] = [
   { factor: 1e-3, unit: "mm" },
 ];
 
+const linear_scales = ["", "m", "µ", "n", "p"].map((prefix, at) => ({ factor: 10 ** (-3 * at), prefix }));
+
 /** The ticks read `20 ns`; uPlot would round 0.00000002 s to `0`. The values stay in the raw unit. */
 export function axisScale(values: Float64Array | number[], unit: string): { factor: number; unit: string } {
-  const table = unit === "s" ? time_scales : unit === "m" ? length_scales : null;
+  const linear = unit === "V" || unit === "W" || unit === "A";
+  const table = unit === "s" ? time_scales : unit === "m" ? length_scales : linear ? linear_scales.map(({ factor, prefix }) => ({ factor, unit: prefix + unit })) : null;
   if (table === null) {
     return { factor: 1, unit };
   }
   let max = 0;
   for (const value of values) {
-    max = Math.max(max, Math.abs(value));
+    if (Number.isFinite(value)) {
+      max = Math.max(max, Math.abs(value));
+    }
+  }
+  if (linear && max === 0) {
+    return { factor: 1, unit };
   }
   let chosen = table[table.length - 1]; // below every prefix's reach, the smallest unit reads best
   for (const scale of table) {
@@ -307,21 +315,35 @@ function levelNumber(value: JsonValue | undefined): number | null {
   return typeof value === "number" && Number.isFinite(value) ? value : null;
 }
 
-/** Found by tag, never by id. */
+/** Found by tag, never by id. A linear reference level spans from 0, the display range being in dB. */
 export function levelAxis(values: Record<string, JsonValue | undefined>, schema: SchemaJson): { min: number; max: number } | null {
   let ref: number | null = null;
   let range: number | null = null;
+  let unit = "";
   for (const parameter of schema.parameters ?? []) {
     if (parameter.tag === "spectrum.ref_level") {
       ref = levelNumber(values[parameter.id]);
+      unit = parameter.unit ?? "";
     } else if (parameter.tag === "spectrum.display_range") {
       range = levelNumber(values[parameter.id]);
     }
+  }
+  if (ref !== null && unit !== "" && !isLog(unit)) {
+    return ref > 0 ? { min: 0, max: ref } : null;
   }
   if (ref === null || range === null) {
     return null;
   }
   return { min: ref - range, max: ref };
+}
+
+/** The levels of an axis `db` higher. */
+export function raisedAxis(axis: { min: number; max: number }, db: number, unit: string): { min: number; max: number } {
+  if (isLog(unit) || unit === "") {
+    return { min: axis.min + db, max: axis.max + db };
+  }
+  const factor = 10 ** (db / (unit === "W" ? 10 : 20));
+  return { min: axis.min * factor, max: axis.max * factor };
 }
 
 /** null when no value is finite. */
@@ -415,8 +437,8 @@ export function drawFailing(ctx: CanvasRenderingContext2D, at: (index: number) =
 /** With the decimals the step needs, so neighbouring ticks never read the same. */
 export function tickTexts(splits: number[], step: number): string[] {
   let decimals = 0;
-  // The tolerance absorbs the binary rounding of 0.1.
-  while (decimals < 12 && Math.abs(step * 10 ** decimals - Math.round(step * 10 ** decimals)) > 1e-6) {
+  // The tolerance, relative to the step, absorbs the binary rounding of 0.1.
+  while (decimals < 12 && Math.abs(step * 10 ** decimals - Math.round(step * 10 ** decimals)) > 1e-6 * step * 10 ** decimals) {
     ++decimals;
   }
   return splits.map((value) => numberText(value.toFixed(decimals)));

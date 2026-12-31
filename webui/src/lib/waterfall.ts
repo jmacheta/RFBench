@@ -40,24 +40,17 @@ export function paletteCss(name: string): string {
 }
 
 interface WaterfallSettings {
-  follow: boolean; // colour scale from the level axis; floor and ceiling apply when false
-  floor: number;
-  ceiling: number;
+  follow: boolean; // colour scale from the level axis; `ranges.colour` applies when false
   palette: string;
   rows: number;
 }
 
 export const rows_limits = { min: 20, max: 2000 };
 
-/** A ceiling not above the floor is lifted. */
 export function waterfallSettings(raw: Record<string, unknown>): WaterfallSettings {
   const number = (value: unknown, fallback: number): number => (typeof value === "number" && Number.isFinite(value) ? value : fallback);
-  const floor = number(raw.floor, -120);
-  const ceiling = number(raw.ceiling, -20);
   return {
     follow: raw.follow !== false,
-    floor,
-    ceiling: ceiling > floor ? ceiling : floor + 1,
     palette: typeof raw.palette === "string" && raw.palette in palettes ? raw.palette : "turbo",
     rows: Math.round(Math.max(rows_limits.min, Math.min(rows_limits.max, number(raw.rows, waterfall_rows)))),
   };

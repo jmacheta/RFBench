@@ -157,17 +157,38 @@ export function numberText(value: number | string): string {
   return String(value).replace(/^-(?=0(\.0*)?(?![\d.]))/, "").replace(/^-/, "−");
 }
 
-/** 2 for a ratio in dB, 1 for an absolute level such as dBm. */
-function levelDecimals(unit: string): number {
-  return /^dB(\/|$)/i.test(unit) ? 2 : 1;
+/** dBm, dB, dBc/Hz: every other unit of a level is linear. */
+export const isLog = (unit: string): boolean => /^dB/i.test(unit);
+
+/** `digits` significant ones, zeros kept: a value that changes with every sweep keeps its width. */
+export function fixedParts(value: number, unit: string, digits: number): ValueParts {
+  const parts = formatParts(value, unit, digits);
+  if (!Number.isFinite(value) || value === 0) {
+    return parts;
+  }
+  const factor = display_prefixes.find((prefix) => prefix.symbol + unit === parts.unit)?.factor ?? 1;
+  const mantissa = Number((value / factor).toPrecision(digits));
+  const decimals = Math.max(0, digits - 1 - Math.floor(Math.log10(Math.abs(mantissa))));
+  // below the smallest prefix the zeros would fill the column
+  return { mantissa: numberText(decimals > 9 ? mantissa.toExponential(digits - 1) : mantissa.toFixed(decimals)), unit: parts.unit };
 }
 
-export function levelNumber(value: number, unit: string): string {
-  return numberText(value.toFixed(levelDecimals(unit)));
+export const joined = (parts: ValueParts): string => (parts.unit === "" ? parts.mantissa : `${parts.mantissa} ${parts.unit}`);
+
+/** A level as every view writes it: 1 decimal of dBm, 2 of a ratio in dB, a linear one with its prefix. */
+export function levelParts(value: number, unit: string): ValueParts {
+  if (isLog(unit) && Number.isFinite(value)) {
+    return { mantissa: numberText(value.toFixed(/^dB(\/|$)/i.test(unit) ? 2 : 1)), unit };
+  }
+  return fixedParts(value, unit, display_digits);
 }
 
-export function levelText(value: number, unit: string): string {
-  return unit.toLowerCase().includes("db") && Number.isFinite(value) ? `${levelNumber(value, unit)} ${unit}` : formatQuantity(value, unit, display_digits);
+export const levelText = (value: number, unit: string): string => joined(levelParts(value, unit));
+
+/** For a column headed by `unit`: the number alone, unless it took a prefix. */
+export function levelCell(value: number, unit: string): string {
+  const parts = levelParts(value, unit);
+  return parts.unit === unit ? parts.mantissa : joined(parts);
 }
 
 /** 20 kHz resolves to 10 kHz, which is 4. */

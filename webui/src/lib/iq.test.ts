@@ -69,7 +69,7 @@ describe("the views of IQ", () => {
     expect(demodReadout(info, "pm")).toEqual({
       rows: [
         { label: "PM deviation ½ p-p", value: "1.000 rad (57.3°)" },
-        { label: "Modulation rate", value: "1 kHz" },
+        { label: "Modulation rate", value: "1.0000 kHz" },
         { label: "Carrier power", value: "−6.0 dBFS" },
       ],
       warnings: ["no carrier", "overload"],
@@ -80,11 +80,11 @@ describe("the views of IQ", () => {
       { label: "AM depth +", value: "50.00 %" },
       { label: "AM depth −", value: "49.50 %" },
       { label: "AM depth RMS", value: "35.00 %" },
-      { label: "Carrier offset", value: "12.5 Hz" },
+      { label: "Carrier offset", value: "12.50 Hz" },
       { label: "SINAD", value: "40.04 dB" },
       { label: "THD", value: "1.23 %" },
     ]);
-    expect(demodReadout({ "demod.peak_pos": 75000 }, "fm").rows).toEqual([{ label: "FM deviation +", value: "75 kHz" }]);
+    expect(demodReadout({ "demod.peak_pos": 75000 }, "fm").rows).toEqual([{ label: "FM deviation +", value: "75.00 kHz" }]);
   });
 });
 

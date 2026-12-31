@@ -60,7 +60,7 @@
   let heldLevels: { key: string; range: Range | null } = { key: "", range: null };
   const provenanceText = $derived(frame === null ? "" : plotProvenance(frame.header.provenance, schema));
   const limitCorner = $derived(worstLimits(measureOfFrame(frame)?.limits));
-  const measurementCorner = $derived(headlineOf(measurementOf(measureOfFrame(frame)), frameStep(frame)));
+  const measurementCorner = $derived(headlineOf(measurementOf(measureOfFrame(frame)), frameStep(frame), frameXUnit));
   const deviceLevel = $derived(levelAxis(values, schema));
 
   const measure = $derived(measureOf(session));
@@ -115,7 +115,7 @@
       run,
       logFrequency: canLog && logFrequency,
       peakTables,
-      displayLine: applies.display_line.includes(dataKind(schema, stream, frameXUnit)) ? measure.displayLines[streamId] : undefined,
+      displayLine: applies.display_line.includes(dataKind(schema, stream, frameXUnit)) ? measure.displayLine(streamId, frame?.channels[0]?.unit ?? "") : undefined,
       lineShown: (id) => measure.lineShown(streamId, id),
       levelOffset: session.levelOffset,
       deviceLevel,
@@ -200,7 +200,7 @@
       return [];
     }
     return [
-      ...(level === null ? [] : [{ label: "Display line here", run: () => measure.setDisplayLine(streamId, level) }]),
+      ...(level === null ? [] : [{ label: "Display line here", run: () => measure.setDisplayLine(streamId, level, frame?.channels[0]?.unit ?? "") }]),
       ...(measure.displayLines[streamId] === undefined ? [] : [{ label: "Remove display line", run: () => measure.setDisplayLine(streamId, null) }]),
     ];
   }

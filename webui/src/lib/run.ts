@@ -2,7 +2,7 @@
 
 import type { Range } from "./axis";
 import { fileStamp } from "./export";
-import { formatSI, levelNumber, levelText, numberText, csvCell, safePart } from "./format";
+import { formatSI, levelCell, levelText, numberText, csvCell, safePart } from "./format";
 import { columnApplies, type Field, type MeasurementArt, type TableRow } from "./measurement";
 import type { LimitState, PlotPoint } from "./plot";
 import type { DecodedFrame } from "./protocol";
@@ -278,8 +278,8 @@ export const runCsvName = (device: string, time: string): string => `${safePart(
 
 export const emissionText = (emission: Emission, unit: string): { x: string; level: string; margin: string; note: string } => ({
   x: hzText(emission.x),
-  level: levelNumber(emission.level, unit),
-  margin: levelNumber(emission.margin, "dB"),
+  level: levelCell(emission.level, unit),
+  margin: levelCell(emission.margin, "dB"),
   note: emission.harmonic === 0 ? "" : `${numberText(emission.harmonic)}×`,
 });
 

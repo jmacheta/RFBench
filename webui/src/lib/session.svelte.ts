@@ -6,7 +6,7 @@ import { levelOffset, levelView, type LevelPoint, type LevelState } from "./leve
 import type { MonitorStatus } from "./monitor";
 import type { ResponsePoint, ResponseReference } from "./response";
 import { Profiles, RunState } from "./run.svelte";
-import { formatQuantity, levelNumber, display_digits, errorMessage, formatValue, clockText } from "./format";
+import { formatQuantity, levelText, display_digits, errorMessage, formatValue, clockText } from "./format";
 import { chips, runParameterOf } from "./groups";
 import { displayName } from "./name";
 import { actionModel, type ActionModel, type Jobs, type JsonValue, type SchemaJson, type SchemaParameter } from "./panel";
@@ -687,7 +687,7 @@ export class DeviceSession {
         return "no signal found, nothing changed";
       }
       this.setUpFor(result);
-      return `${formatQuantity(result.frequency, "Hz", 6)}, ${levelNumber(result.level, result.unit)} ${result.unit}`;
+      return `${formatQuantity(result.frequency, "Hz", 6)}, ${levelText(result.level, result.unit)}`;
     };
     try {
       await this.startOperation("device.autoset", {}, { label: "Auto set", cancellable: true, done });

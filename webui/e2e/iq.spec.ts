@@ -121,7 +121,7 @@ test("an FM tone demodulates: deviation and rate read out, the spectrum stands o
   await expect(chip.getByLabel("De-emphasis")).toBeVisible();
   const result = (name: string) => tile(page).locator(`[data-result="${name}"]`);
   await expect(result("FM deviation ½ p-p")).toContainText(/^.*(4.99|5) kHz/);
-  await expect(result("Modulation rate")).toContainText("1 kHz");
+  await expect(result("Modulation rate")).toContainText("1.0000 kHz");
   // A marker's readout joins the results in their box, it does not lie over them.
   await plot(page).click({ button: "right", position: { x: 300, y: 100 } });
   await page.getByRole("menuitem", { name: "Add marker here" }).click();

@@ -73,7 +73,7 @@ export class MeasureState {
   chosen = $state(""); // the stream the keys work on, shared per session
   hidden = $state<Record<string, number[]>>({}); // the traces the tiles do not draw, per stream
   hiddenLines = $state<Record<string, string[]>>({}); // the limit lines the plots do not draw, per stream
-  displayLines = $state<Record<string, number>>({}); // the level of the display line, in the plot's unit
+  displayLines = $state<Record<string, { level: number; unit: string }>>({});
   tracked = $state(""); // the stream whose active marker the centre follows
   private stopTracking: () => void = () => undefined;
 
@@ -321,12 +321,18 @@ export class MeasureState {
     this.hiddenLines[stream] = hidden.includes(id) ? hidden.filter((other) => other !== id) : [...hidden, id];
   }
 
-  setDisplayLine(stream: string, level: number | null): void {
+  setDisplayLine(stream: string, level: number | null, unit = ""): void {
     if (level === null) {
       delete this.displayLines[stream];
     } else {
-      this.displayLines[stream] = level;
+      this.displayLines[stream] = { level, unit };
     }
+  }
+
+  /** A line set in another unit does not show. */
+  displayLine(stream: string, unit: string): number | undefined {
+    const line = this.displayLines[stream];
+    return line?.unit === unit ? line.level : undefined;
   }
 
   /** "" ends it. A marker that finds no signal by itself becomes a peak marker. */

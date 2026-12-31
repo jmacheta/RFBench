@@ -240,7 +240,7 @@ describe("the read-outs", () => {
     expect([windowText(9e3, "Hz", 108e6), windowText(2.41234e9, "Hz", 10e3), windowText(0, "Hz", 1e6), windowText(0.00015, "GHz", 1)]).toEqual(["9 kHz", "2.41234 GHz", "0 Hz", "150 kHz"]);
   });
   it("round a level by its unit: a ratio to 0.01 dB, an absolute level to 0.1", () => {
-    expect([levelText(-3.456, "dB"), levelText(-40.14, "dBm"), levelText(-80.06, "dBc/Hz"), levelText(1.514, "dB/m"), levelText(0.5, "V")]).toEqual(["−3.46 dB", "−40.1 dBm", "−80.1 dBc/Hz", "1.51 dB/m", "500 mV"]);
+    expect([levelText(-3.456, "dB"), levelText(-40.14, "dBm"), levelText(-80.06, "dBc/Hz"), levelText(1.514, "dB/m"), levelText(0.5, "V")]).toEqual(["−3.46 dB", "−40.1 dBm", "−80.1 dBc/Hz", "1.51 dB/m", "500.0 mV"]);
   });
   it("round to the decade of a step, without float noise", () => {
     expect([roundTo(0.123456, 0.002), roundTo(2412345678, 2000), roundTo(5, 0), pointSpacing([1, 2, 5]), pointSpacing([1])]).toEqual([0.123, 2412346000, 5, 2, 0]);

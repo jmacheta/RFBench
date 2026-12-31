@@ -96,17 +96,16 @@ describe("windowKey", () => {
 });
 
 describe("waterfallSettings", () => {
-  it("defaults: follow the level axis, floor -120, ceiling -20, turbo, 300 rows", () => {
-    expect(waterfallSettings({})).toEqual({ follow: true, floor: -120, ceiling: -20, palette: "turbo", rows: 300 });
+  it("defaults: follow the level axis, turbo, 300 rows", () => {
+    expect(waterfallSettings({})).toEqual({ follow: true, palette: "turbo", rows: 300 });
   });
   it("reads what is set and clamps the rows", () => {
-    const set = waterfallSettings({ follow: false, floor: -90, ceiling: -10, palette: "gray", rows: 5000 });
-    expect(set).toEqual({ follow: false, floor: -90, ceiling: -10, palette: "gray", rows: rows_limits.max });
+    const set = waterfallSettings({ follow: false, palette: "gray", rows: 5000 });
+    expect(set).toEqual({ follow: false, palette: "gray", rows: rows_limits.max });
     expect(waterfallSettings({ rows: 1 }).rows).toBe(rows_limits.min);
   });
-  it("ignores wrong types, an unknown palette and a ceiling not above the floor", () => {
-    expect(waterfallSettings({ floor: "x", palette: "nope", rows: "many" })).toMatchObject({ floor: -120, palette: "turbo", rows: 300 });
-    expect(waterfallSettings({ floor: -10, ceiling: -30 }).ceiling).toBe(-9);
+  it("ignores wrong types and an unknown palette", () => {
+    expect(waterfallSettings({ palette: "nope", rows: "many" })).toMatchObject({ palette: "turbo", rows: 300 });
   });
 });
 

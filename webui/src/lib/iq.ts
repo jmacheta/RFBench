@@ -1,5 +1,5 @@
 import { niceRange, type Range } from "./axis";
-import { formatQuantity, levelText, numberText } from "./format";
+import { fixedParts, joined, levelText, numberText } from "./format";
 import type { JsonValue } from "./panel";
 
 export function iqViewChannels(view: string, settings: Record<string, JsonValue>): string[] {
@@ -91,8 +91,8 @@ export const demod_results: Record<string, { label: (swing: string) => string; t
   peak_neg: { label: (swing) => `${swing} −`, text: swingText },
   half_peak: { label: (swing) => `${swing} ½ p-p`, text: swingText },
   rms: { label: (swing) => `${swing} RMS`, text: swingText },
-  rate: { label: () => "Modulation rate", text: (value) => formatQuantity(value, "Hz", 5) },
-  carrier_error: { label: () => "Carrier offset", text: (value) => formatQuantity(value, "Hz", 4) },
+  rate: { label: () => "Modulation rate", text: (value) => joined(fixedParts(value, "Hz", 5)) },
+  carrier_error: { label: () => "Carrier offset", text: (value) => joined(fixedParts(value, "Hz", 4)) },
   carrier_power: { label: () => "Carrier power", text: (value, _kind, unit) => levelText(value, unit) },
   sinad: { label: () => "SINAD", text: (value) => levelText(value, "dB") },
   thd: { label: () => "THD", text: (value) => `${numberText(value.toFixed(2))} %` },
@@ -105,7 +105,7 @@ function swingText(value: number, kind: string): string {
   if (kind === "pm") {
     return `${numberText(value.toFixed(3))} rad (${numberText(((value * 180) / Math.PI).toFixed(1))}°)`;
   }
-  return formatQuantity(value, "Hz", 4);
+  return joined(fixedParts(value, "Hz", 4));
 }
 
 export function demodReadout(info: Record<string, JsonValue>, kind: string): { rows: { label: string; value: string }[]; warnings: string[] } {

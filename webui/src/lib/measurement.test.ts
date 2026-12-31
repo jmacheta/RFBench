@@ -63,9 +63,9 @@ const table: Record<string, Row> = {
   filter: { value: "301.538462 MHz", headline: "Bandpass bandwidth|301.538462|MHz|", rows: ["Lower||299.230769 MHz", "Upper||600.769231 MHz", "Center||450 MHz", "Q||1.492", "Insertion loss||1.00 dB"], art: [0, 2, 0, 0, ""] },
   compression: { value: "−5.0 dBm", headline: "Compression|−5.0|dBm|", rows: ["Gain||10.00 dB", "Output||4.0 dBm"] },
   cable_loss: { value: "1.00 dB", headline: "Cable loss|1.00|dB|", rows: ["Loss at start||0.50 dB", "Loss at stop||1.50 dB", "Loss per metre||0.10 dB/m"] },
-  burst: { value: "−20.0 dBm", headline: "Burst|−20.0|dBm|", rows: ["Threshold||−23.0 dBm", "Off level||−60.0 dBm", "Rise||800 µs", "Fall||800 µs", "Width||19.9977 ms", "Period||100 ms", "Rep. frequency||10 Hz", "Duty cycle||20 %"], art: [10, 0, 1, 0, ",,,"], x: "s" },
+  burst: { value: "−20.0 dBm", headline: "Burst|−20.0|dBm|", rows: ["Threshold||−23.0 dBm", "Off level||−60.0 dBm", "Rise||800 µs", "Fall||800 µs", "Width||19.9977 ms", "Period||100 ms", "Rep. frequency||10.00 Hz", "Duty cycle||20.0 %"], art: [10, 0, 1, 0, ",,,"], x: "s" },
   gate: { value: "−20.0 dBm", headline: "Gate|−20.0|dBm|", rows: ["Peak||−20.0 dBm", "Min||−20.0 dBm"], art: [1, 2, 0, 0, ""], x: "s" },
-  am: { value: "50 %", headline: "AM depth|50.0|%|", rows: ["Modulation frequency||10 Hz", "Vmax||3.5 dBm", "Vmin||−6.0 dBm"], art: [0, 0, 2, 0, ""], x: "s" },
+  am: { value: "50.0 %", headline: "AM depth|50.0|%|", rows: ["Modulation frequency||10.00 Hz", "Vmax||3.5 dBm", "Vmin||−6.0 dBm"], art: [0, 0, 2, 0, ""], x: "s" },
 };
 
 const nonsense = /[-−]0(\.0+)?(?![\d.])|NaN|undefined|Infinity|null/;
@@ -73,7 +73,7 @@ const read = (raw: unknown): Measurement => measurementOf({ measurement: raw as 
 const joined = (measurement: Measurement, x: string): string[] => rowTexts(measurement, x).map((row) => [row.label, row.x, row.value, row.limit, row.margin, row.verdict].join("|").replace(/\|+$/, ""));
 
 function said(measurement: Measurement, x: string): string {
-  return JSON.stringify([valueText(measurement, x), headlineOf(measurement), joined(measurement, x)]);
+  return JSON.stringify([valueText(measurement, x), headlineOf(measurement, 0, x), joined(measurement, x)]);
 }
 
 it("has a row for every method the server lists", () => {
@@ -86,7 +86,7 @@ describe.each(methods)("$id", ({ id }) => {
   const x = row.x ?? "Hz";
 
   it("says the server's result", () => {
-    const headline = headlineOf(measurement)!;
+    const headline = headlineOf(measurement, 0, x)!;
     const art = artOf(measurement)!;
     expect(valueText(measurement, x)).toBe(row.value);
     expect(`${headline.label}|${headline.value}|${headline.unit}|${headline.verdict?.text ?? ""}`).toBe(row.headline);
@@ -143,7 +143,14 @@ it("writes a value of the frame's x unit with the decimals of its point spacing"
   const measurement = read({ id: "x", label: "L", unit: "Hz", value: 100e6, warnings: [], art: {}, rows: [{ id: "a", label: "A", unit: "Hz", reason: "", x: 100e6, x_unit: "Hz", value: 100e6 }] });
   expect(valueText(measurement, "Hz", 1000)).toBe("100.000 MHz");
   expect(rowTexts(measurement, "Hz", 1000)[0]).toMatchObject({ x: "100.000 MHz", value: "100.000 MHz" });
-  expect(headlineOf(measurement, 1000)).toMatchObject({ value: "100.000", unit: "MHz" });
+  expect(headlineOf(measurement, 1000, "Hz")).toMatchObject({ value: "100.000", unit: "MHz" });
+});
+
+it("keeps the digits of a result that changes with every sweep, the same in the corner", () => {
+  const of = (value: number, unit: string): Measurement => read({ id: "x", label: "L", unit, value, warnings: [], art: {}, rows: [] });
+  expect([5000, 5001.2, 4998.7].map((value) => valueText(of(value, "Hz"), "s"))).toEqual(["5.000 kHz", "5.001 kHz", "4.999 kHz"]);
+  expect([valueText(of(0.04, "%"), "Hz"), headlineOf(of(0.04, "%"))!.value]).toEqual(["0.0400 %", "0.0400"]);
+  expect([valueText(of(2e-9, "W"), "Hz"), headlineOf(of(2e-9, "W"))]).toMatchObject(["2.000 nW", { value: "2.000", unit: "nW" }]);
 });
 
 it("joins the limits of rows with an x", () => {
