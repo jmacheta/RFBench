@@ -508,7 +508,7 @@ Result<void> FshDevice::process_reply(Sink &sink) {
   return {};
 }
 
-// On an error bit the queue is read; a reply that is no number is an error too.
+// An error bit is also set by an error already read; only one still queued counts. A reply that is no number is an error.
 Result<bool> FshDevice::operation_ended(std::string const &reply_text) {
   unsigned bits = 0;
   auto const text = trim(reply_text);
@@ -516,9 +516,9 @@ Result<bool> FshDevice::operation_ended(std::string const &reply_text) {
     return std::unexpected(device_error("*ESR? answers '" + reply_text + "'"));
   }
   if((bits & error_bits) != 0) {
-    auto const queue = scpi.check_errors();
-    return std::unexpected(device_error("the FSH reports an error during the measurement (event status " + reply_text + ")" +
-                                        (queue.has_value() ? "" : ": " + queue.error().message)));
+    if(auto const queue = scpi.check_errors(); !queue.has_value()) {
+      return std::unexpected(lift(queue.error()));
+    }
   }
   return (bits & 1U) != 0;
 }

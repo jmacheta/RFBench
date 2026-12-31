@@ -167,4 +167,28 @@ TEST(FshState, APresetForgetsTheTraceFormatAndTheArmedSweep) {
   EXPECT_EQ(session.log().count_writes("*CLS;:INIT;*OPC\n", "", mark), 0);
 }
 
+
+TEST(FshState, ARefusedWriteDuringASweepDoesNotEndIt) {
+  auto state = fake_state();
+  keep_settings(*state);
+  state->held["SAN"]["SWE:TIME"] = "0.001";
+  state->held["SAN"]["*ESR"] = "0";
+  Session session{std::make_unique<FakeFsh>(state)};
+  ASSERT_TRUE(session.ok()) << session.message();
+  session.write({{Id{"continuous"}, Value{false}}});
+  ASSERT_TRUE(session.device().run("single_sweep", {}, session.sink()).has_value());
+  auto started = session.fresh_sink();
+  started.stop_after("*ESR?\n", 1, StopReason::pause);
+  ASSERT_TRUE(session.device().acquire(started).has_value());
+  state->refuses.insert("DISP:TRAC:Y:RPOS");
+  auto const report = session.write({{Id{"display.ref_position"}, Value{std::int64_t{1}}}});
+  ASSERT_EQ(report.results.size(), 1U);
+  EXPECT_EQ(report.results[0].outcome, Outcome::rejected);
+  state->held["SAN"]["*ESR"] = "1";
+  auto sink = session.fresh_sink();
+  auto const done = session.device().acquire(sink);
+  ASSERT_TRUE(done.has_value()) << done.error().message;
+  EXPECT_EQ(sink.frames().size(), 1U);
+}
+
 } // namespace

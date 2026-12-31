@@ -625,6 +625,20 @@ TEST_F(Esr, ABlockLongerThanAnyScanIsRefusedAtItsHeader) {
   EXPECT_TRUE(ended.error().message.contains("too long")) << ended.error().message;
 }
 
+TEST_F(Esr, ARefusedQueryOrCommandDuringAScanDoesNotEndIt) {
+  two_ranges();
+  instrument->measurement = 200ms;
+  instrument->refuses.insert("SYST:SPE:VOL");
+  open();
+  ASSERT_TRUE(device->run("single_sweep", {}, sink).has_value());
+  sink.done = [this](TestSink const &) { return instrument->count_of("*ESR?") > 0; };
+  EXPECT_TRUE(device->acquire(sink).has_value());
+  EXPECT_TRUE(device->read({}, sink).has_value()); // the lists of a search not made are refused
+  EXPECT_EQ(write("receiver.volume", 0.2).outcome, Outcome::rejected);
+  EXPECT_EQ(levels_of(watch("scan"), 0).size(), 6U);
+  EXPECT_EQ(instrument->count_of("ABOR"), 0U);
+}
+
 TEST_F(Esr, AnErrorDuringAMeasurementAbortsIt) {
   instrument->measurement = 1h;
   open();

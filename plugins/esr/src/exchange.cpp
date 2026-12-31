@@ -147,11 +147,10 @@ Result<bool> EsrDevice::measurement_ended() {
     return fail(Code::device_error, std::format("it answers '{}' to *ESR?", *reply));
   }
   auto const bits = static_cast<unsigned>(*number);
-  if((bits & error_bits) != 0) {
+  if((bits & error_bits) != 0) { // also of an error already read; only one still queued counts
     if(auto const checked = scpi.check_errors(); !checked.has_value()) {
       return std::unexpected(to_device_error(checked.error()));
     }
-    return fail(Code::device_error, std::format("the measurement failed (event status {})", bits));
   }
   return (bits & 1U) != 0;
 }

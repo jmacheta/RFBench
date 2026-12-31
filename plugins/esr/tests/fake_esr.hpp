@@ -121,8 +121,15 @@ private:
   std::optional<Clock::time_point> ends;
   bool complete = false;
   bool binary = false;
+  unsigned events = 0; // the error bits of *ESR?
 
-  void refuse(std::string_view why) { errors.push_back(std::format("-113,\"{}\"", why)); }
+  void refuse(std::string_view why) {
+    errors.push_back(std::format("-113,\"{}\"", why));
+    events |= 0x10U;
+  }
+
+  /** A continuous measurement never ends. */
+  [[nodiscard]] bool continuous() { return table()[mode == "REC" ? "INIT2:CONT" : "INIT:CONT"] == "1"; }
 
   std::optional<std::string> query(std::string const &name) {
     if(name == "*IDN") {
@@ -139,7 +146,7 @@ private:
         ends.reset();
         complete = true;
       }
-      return std::exchange(complete, false) ? "1" : "0";
+      return std::to_string((std::exchange(complete, false) ? 1U : 0U) | std::exchange(events, 0U));
     }
     if(name == "SYST:ERR") {
       if(errors.empty()) {
@@ -253,6 +260,7 @@ private:
   void set(std::string const &name, std::string value) {
     if(name == "*CLS") {
       errors.clear();
+      events = 0;
       complete = false;
     } else if(name == "INIT" || name == "INIT2" || name == "INIT2:FME") {
       ends = Clock::now() + measurement;
