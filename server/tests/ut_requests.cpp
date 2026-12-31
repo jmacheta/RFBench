@@ -417,13 +417,14 @@ TEST_F(Server, DeviceWatchRefusesBadStreams) {
   }
 }
 
-TEST_F(Server, DeviceReadRefusesBadIds) {
+TEST_F(Server, DeviceReadRefusesBadParameters) {
   ClientId const client = hello();
   std::string const device = open_device(client, "sim:analyzer?speed=1000");
   ASSERT_FALSE(device.empty());
   std::vector<std::pair<nlohmann::json, std::string>> const refused{
       {nlohmann::json{{"ids", 5}}, "ids is not an array"},
       {nlohmann::json{{"ids", nlohmann::json::array({5})}}, "an entry of ids is not a string"},
+      {nlohmann::json{{"refresh", 1}}, "refresh is not a boolean"},
   };
   int id = 1;
   for(auto const &[extra, message] : refused) {
