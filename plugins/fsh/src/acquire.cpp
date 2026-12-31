@@ -304,7 +304,11 @@ Result<void> FshDevice::read_nan_poll() {
   return {};
 }
 
-device::scpi::Told::News FshDevice::take_news() { return told.take(snapshot(), schema(), sequence); }
+device::scpi::Told::News FshDevice::take_news() {
+  auto news = told.take(snapshot(), schema());
+  sequence += news.shapes_data ? 1 : 0;
+  return news;
+}
 
 // Also what a read has synced, as what was told is kept apart.
 void FshDevice::tell_changes(Sink &sink) {
