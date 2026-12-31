@@ -4,7 +4,6 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
-#include <filesystem>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -17,18 +16,14 @@
 #include "rfbench/device/device.hpp"
 #include "rfbench/device/helpers.hpp"
 #include "rfbench/plugins/librevna/librevna_device.hpp"
+#include "rfbench/test_support/quiet_host.hpp"
 
 namespace rfbench::librevna_test {
 
 using namespace rfbench::device;
 using namespace rfbench::plugins::librevna;
 using namespace std::chrono_literals;
-
-class QuietHost final : public Host {
-public:
-  void log([[maybe_unused]] Level level, [[maybe_unused]] std::string message) override {}
-  [[nodiscard]] std::filesystem::path data_directory() const override { return std::filesystem::temp_directory_path(); }
-};
+using rfbench::test_support::QuietHost;
 
 class TestSink final : public Sink {
 public:
@@ -139,11 +134,6 @@ inline std::vector<Packet> sent_of_type(Session const &session, PacketType type)
     }
   }
   return found;
-}
-
-inline Parameter const *find_parameter(Schema const &schema, std::string_view id) {
-  auto const found = std::ranges::find(schema.parameters, id, &Parameter::id);
-  return found == schema.parameters.end() ? nullptr : &*found;
 }
 
 inline Value read_one(Session &session, std::string const &id) {

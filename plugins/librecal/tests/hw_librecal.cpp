@@ -16,9 +16,11 @@
 #include "rfbench/transport/usb_serial.hpp"
 
 #include "rfbench/plugins/librecal/librecal_device.hpp"
+#include "rfbench/test_support/quiet_host.hpp"
 
 namespace {
 
+using rfbench::test_support::QuietHost;
 using namespace rfbench;
 using namespace rfbench::device;
 using namespace rfbench::plugins::librecal;
@@ -33,12 +35,6 @@ public:
   void changed(Values values, std::uint64_t /*settings_sequence*/) override { changes.push_back(std::move(values)); }
   void schema_changed() override {}
   std::vector<Values> changes;
-};
-
-class QuietHost final : public Host {
-public:
-  void log(Level /*level*/, std::string /*message*/) override {}
-  [[nodiscard]] std::filesystem::path data_directory() const override { return std::filesystem::temp_directory_path(); }
 };
 
 Id port_id(int port) { return "port[" + std::to_string(port) + "].standard"; }

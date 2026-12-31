@@ -86,9 +86,15 @@ TEST(LibreVna, ANetworkSweepMeansThePassesOfItsCount) {
   Session session;
   ASSERT_TRUE(session.open()) << session.error.message;
   write_ok(session, {{"sweep.points", std::int64_t{11}}, {"if_bandwidth", 10e3}, {"trace[1].average_count", std::int64_t{2}}}, "the sweep");
+  session.fake->second_pass_p1 = 0.1;
   session.sink.request_after_frames(1, StopReason::pause);
   ASSERT_TRUE(session.device->acquire(session.sink).has_value());
   EXPECT_EQ(session.fake->generated_points(), 22);
+  auto const frames = session.sink.received_frames();
+  ASSERT_EQ(frames.size(), 1U);
+  auto const &s11 = std::get<std::vector<std::complex<float>>>(frames.front().channels.front().data);
+  EXPECT_FLOAT_EQ(s11.front().real(), 0.3F); // (0.5 + 0.1) / 2
+  EXPECT_FLOAT_EQ(s11.back().real(), 0.3F);
 }
 
 TEST(LibreVna, TheAnalyzersAverageModeMeansThePowerOfItsSweeps) {
@@ -122,7 +128,6 @@ TEST(LibreVna, ALibreVnaSingleSweepDeliversOneFrame) {
   ASSERT_TRUE(session.device->acquire(session.sink).has_value());
   EXPECT_EQ(session.sink.received_frames().size(), 1U);
   // No standby bit, no InitiateSweep: the bench rejected the firmware's standby flow.
-  EXPECT_FALSE(session.fake->standby);
   EXPECT_TRUE(sent_of_type(session, PacketType::InitiateSweep).empty());
   EXPECT_EQ(sent_of_type(session, PacketType::SetIdle).size(), 1U);
   EXPECT_FALSE(std::get<bool>(read_one(session, "sweeping")));
@@ -182,6 +187,30 @@ TEST(LibreVna, ALibreVnaStallTimesOut) {
   EXPECT_FALSE(std::get<bool>(read_one(session, "sweeping")));
 }
 
+// An idle LibreVNA sends a status a second: that is no sign of a sweep.
+TEST(LibreVna, ASweepThatOnlyStatusesAnswerStalls) {
+  Session session;
+  ASSERT_TRUE(session.open(test_options(150ms))) << session.error.message;
+  write_ok(session, {{"sweep.points", std::int64_t{11}}}, "the sweep");
+  session.fake->silent = true;
+  session.fake->status_every_reads = 3;
+  std::atomic<bool> done{false};
+  std::optional<Result<void>> outcome;
+  std::thread acquiring{[&] {
+    outcome = session.device->acquire(session.sink);
+    done = true;
+  }};
+  for(int attempt = 0; attempt < 1000 && !done; ++attempt) {
+    std::this_thread::sleep_for(5ms);
+  }
+  session.sink.request(StopReason::cancel); // ends a wait that never stalls
+  acquiring.join();
+  ASSERT_TRUE(outcome.has_value());
+  ASSERT_FALSE(outcome->has_value());
+  EXPECT_EQ(outcome->error().code, Code::timeout);
+  EXPECT_FALSE(sent_of_type(session, PacketType::SetIdle).empty());
+}
+
 TEST(LibreVna, ALibreVnaStatusChangeReachesTheSink) {
   Session session;
   ASSERT_TRUE(session.open()) << session.error.message;
@@ -196,6 +225,20 @@ TEST(LibreVna, ALibreVnaStatusChangeReachesTheSink) {
   });
   EXPECT_TRUE(saw_overload);
   EXPECT_TRUE(std::get<bool>(read_one(session, "status.adc_overload")));
+}
+
+// The bit covers the time since the status before it only.
+TEST(LibreVna, AnOverloadAnywhereInTheSweepMarksItsFrame) {
+  Session session;
+  ASSERT_TRUE(session.open()) << session.error.message;
+  write_ok(session, {{"sweep.points", std::int64_t{11}}, {"if_bandwidth", 10e3}}, "the sweep");
+  session.fake->overload_at = 3;
+  session.sink.request_after_frames(2, StopReason::pause);
+  ASSERT_TRUE(session.device->acquire(session.sink).has_value());
+  auto const frames = session.sink.received_frames();
+  ASSERT_EQ(frames.size(), 2U);
+  EXPECT_TRUE(frames.front().overload);
+  EXPECT_FALSE(frames.back().overload);
 }
 
 TEST(LibreVna, AFlagThatFlipsDuringAReadIsStillAnnounced) {

@@ -417,14 +417,23 @@ ModeSettings start_settings(Mode mode) {
   return {};
 }
 
-void LibreVnaDevice::couple_rbw() {
-  ModeSettings &held = settings.at(static_cast<std::size_t>(Mode::sa));
-  if(!held.rbw_auto) {
-    return;
+void LibreVnaDevice::couple() {
+  auto const low = static_cast<double>(info.min_freq_hz);
+  auto const high = static_cast<double>(info.max_freq_hz);
+  ModeSettings &analyzer = settings.at(static_cast<std::size_t>(Mode::sa));
+  if(analyzer.rbw_auto) {
+    double const span = analyzer.stop_hz - analyzer.start_hz;
+    double const wanted = span > 0 ? std::max(span / rbw_span_ratio, rbw_auto_floor_hz) : sa_rbw_hz;
+    analyzer.rbw_hz = std::clamp(std::round(wanted), static_cast<double>(info.min_rbw_hz), static_cast<double>(info.max_rbw_hz));
   }
-  double const span = held.stop_hz - held.start_hz;
-  double const wanted = span > 0 ? std::max(span / rbw_span_ratio, rbw_auto_floor_hz) : sa_rbw_hz;
-  held.rbw_hz = std::clamp(std::round(wanted), static_cast<double>(info.min_rbw_hz), static_cast<double>(info.max_rbw_hz));
+  // Outside the range the firmware leaves the tracking generator on its last frequency (FW SpectrumAnalyzer.cpp, StartNextSample).
+  analyzer.tracking_offset_hz = std::clamp(analyzer.tracking_offset_hz, low - analyzer.start_hz, high - analyzer.stop_hz);
+  // The firmware multiplies from point to point (FW VNA.cpp, getPointFrequency): a log sweep from 0 Hz has no frequencies.
+  ModeSettings &network = settings.at(static_cast<std::size_t>(Mode::vna));
+  if(network.log_spacing && network.sweeps(SweepType::frequency)) {
+    network.start_hz = std::max(network.start_hz, 1.0);
+    network.stop_hz = std::max(network.stop_hz, network.start_hz);
+  }
 }
 
 std::uint16_t LibreVnaDevice::stages_word() const {
@@ -483,8 +492,10 @@ Packet LibreVnaDevice::sweep_packet(std::size_t segment) const {
   settings.window = static_cast<std::uint8_t>(dft_windows.at(static_cast<std::size_t>(held.dft_window)).code);
   settings.detector = static_cast<std::uint8_t>(detectors.at(static_cast<std::size_t>(held.detector)).code);
   settings.signal_id = held.signal_id;
-  // As the GUI derives it (GUI librevnadriver.cpp:568).
-  settings.use_dft = held.dft_mode && !held.output && held.rbw_hz <= dft_rbw_limit_hz && held.start_hz != held.stop_hz;
+  // As the GUI derives it (GUI librevnadriver.cpp:568). The firmware's DFT counts its points from the spacing in whole Hz and sends
+  // no result with one of 0 (FW SpectrumAnalyzer.cpp, SA::Setup); 2 Hz a point keeps it above with an RBW of 13 Hz or more.
+  settings.use_dft =
+      held.dft_mode && !held.output && held.rbw_hz <= dft_rbw_limit_hz && held.stop_hz - held.start_hz >= 2 * static_cast<double>(held.points);
   settings.apply_receiver_correction = held.arc;
   settings.apply_source_correction = held.asc;
   settings.tracking_generator = held.output;
@@ -515,7 +526,6 @@ Packet LibreVnaDevice::generator_packet() const {
   settings.frequency = static_cast<std::uint64_t>(std::llround(held.frequency_hz));
   settings.cdbm_level = static_cast<std::int16_t>(std::llround(held.level_dbm * 100));
   settings.active_port = held.output ? static_cast<std::uint8_t>(held.port) : 0; // 0 is off
-  settings.apply_amplitude_correction = true;                                    // the device adds its source correction
   return Packet{.type = PacketType::Generator, .payload = build_generator(settings)};
 }
 
@@ -524,11 +534,11 @@ void LibreVnaDevice::apply_status(DeviceStatus const &status) {
   temp_source_c = static_cast<double>(status.temp_source);
   temp_lo_c = static_cast<double>(status.temp_lo);
   temp_cpu_c = static_cast<double>(status.temp_mcu);
-  // GUI librevnadriver.cpp:305. The firmware can send both the lock bit and the temperature of a PLL it has not read yet as 0 for a
-  // whole session of good sweeps: that says nothing about the lock.
-  flags.pll_unlocked = (!status.source_locked && status.temp_source != 0) || (!status.lo_locked && status.temp_lo != 0);
+  // GUI librevnadriver.cpp:305.
+  flags.pll_unlocked = !status.source_locked || !status.lo_locked;
   flags.level_error = status.unlevel;
   flags.adc_overload = status.adc_overload;
+  overload_seen = overload_seen || status.adc_overload;
 }
 
 } // namespace rfbench::plugins::librevna

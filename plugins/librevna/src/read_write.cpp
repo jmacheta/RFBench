@@ -78,7 +78,7 @@ std::optional<std::string> LibreVnaDevice::reject_reason(Id const &id, Value con
 }
 
 Result<Values> LibreVnaDevice::read(std::span<Id const> ids, Progress &progress) {
-  Current const guard{*this, &progress};
+  Commander::Call const call{commander, &progress};
   std::vector<Id> wanted{ids.begin(), ids.end()};
   bool const everything = wanted.empty();
   if(everything) {
@@ -97,7 +97,7 @@ Result<Values> LibreVnaDevice::read(std::span<Id const> ids, Progress &progress)
       everything || std::ranges::any_of(wanted, [](Id const &id) { return id.starts_with("status.") || id.starts_with("temperature."); });
   if(asks_status) {
     // A pending sweep stays pending: datapoints that arrive during the read join it.
-    auto const answer = request(PacketType::RequestDeviceStatus, PacketType::DeviceStatus);
+    auto const answer = commander.request(PacketType::RequestDeviceStatus, PacketType::DeviceStatus);
     if(!answer.has_value()) {
       return std::unexpected{answer.error()};
     }
@@ -105,7 +105,7 @@ Result<Values> LibreVnaDevice::read(std::span<Id const> ids, Progress &progress)
     if(!status.has_value()) {
       return std::unexpected{status.error()};
     }
-    apply_status(status.value());
+    temp_cpu_c = static_cast<double>(status->temp_mcu); // the other fields are not filled in
   }
   // The stored values cannot change in a session: a read of everything fetches them once, one by name again.
   auto const due = [&](char const *id, bool held) { return std::ranges::contains(ids, Id{id}) || (everything && !held); };
@@ -120,7 +120,7 @@ Result<Values> LibreVnaDevice::read(std::span<Id const> ids, Progress &progress)
     }
   }
   if(due("frequency.correction", frequency_correction.has_value())) {
-    auto const answer = request(PacketType::RequestFrequencyCorrection, PacketType::FrequencyCorrection);
+    auto const answer = commander.request(PacketType::RequestFrequencyCorrection, PacketType::FrequencyCorrection);
     if(!answer.has_value()) {
       return std::unexpected{answer.error()};
     }
@@ -138,7 +138,7 @@ Result<Values> LibreVnaDevice::read(std::span<Id const> ids, Progress &progress)
 }
 
 Result<void> LibreVnaDevice::fetch_table(std::optional<device::Table> &slot, PacketType request_type, PacketType point_type) {
-  auto const rows = read_cal_points(request_type, point_type);
+  auto const rows = commander.read_cal_points(request_type, point_type);
   if(!rows.has_value()) {
     return std::unexpected{rows.error()};
   }
@@ -150,7 +150,7 @@ Result<void> LibreVnaDevice::drop_pending() {
   if(!pending.has_value() && !flags.sweeping) {
     return {};
   }
-  link->discard_input();
+  commander.discard_input();
   pending.reset();
   return set_idle();
 }
@@ -182,6 +182,7 @@ Result<void> LibreVnaDevice::apply_mode(WriteState &state) {
     }
     return {};
   }
+  armed = false;        // an arm was for a sweep of the old mode
   frames_delivered = 0; // the acquisition limit's count starts over with the mode
   mode = target.value();
   active().output = false; // the outputs reset with the mode
@@ -216,11 +217,10 @@ void LibreVnaDevice::apply_window(WriteState &state) {
   active().start_hz = plan.start_hz;
   active().stop_hz = plan.stop_hz;
   state.window_collapsed = plan.collapsed;
-  couple_rbw();
 }
 
 Result<void> LibreVnaDevice::send_setting_packet(Packet const &packet, WriteState &state, std::span<Entry *const> entries) {
-  auto const done = command(packet);
+  auto const done = commander.command(packet);
   if(!done.has_value()) {
     if(done.error().code != Code::device_error) {
       return done;
@@ -244,8 +244,6 @@ std::vector<LibreVnaDevice::Entry *> LibreVnaDevice::hold_settings(WriteState &s
       hold_value(setting, active(), *entry->wanted, info);
       if(setting.id == "rbw") {
         active().rbw_auto = false; // a written RBW stays
-      } else if(setting.id == "rbw.auto") {
-        couple_rbw();
       }
       if(mode == Mode::gen && setting.id.starts_with("generator.")) {
         generator_entries.push_back(entry); // one packet carries all four values
@@ -269,6 +267,7 @@ Result<void> LibreVnaDevice::apply_entries(WriteState &state) {
   if(!state.of("sweep.segments").empty()) {
     active().segments = state.segments;
   }
+  couple();
   // The reference is the device's, not a mode's; one Reference packet carries both.
   for(auto const &[id, copy] : {std::pair{"clock.source", &clock_source}, std::pair{"reference.output", &reference_output}}) {
     for(auto *const entry : state.of(id)) {
@@ -361,6 +360,9 @@ Result<void> LibreVnaDevice::write_entries(WriteState &state) {
   if(auto const done = apply_mode(state); !done.has_value()) {
     return done;
   }
+  if(std::ranges::all_of(state.entries, [](Entry const &entry) { return entry.refused.has_value(); })) {
+    return {}; // a refused mode switch leaves nothing to do, and no SetIdle to send again
+  }
   if(state.shaping) {
     // SetIdle when the device is not idle.
     if(auto const dropped = drop_pending(); !dropped.has_value()) {
@@ -405,7 +407,7 @@ void LibreVnaDevice::count_settings(WriteState const &state) {
 }
 
 Result<WriteReport> LibreVnaDevice::write(Values const &changes, Progress &progress) {
-  Current const guard{*this, &progress};
+  Commander::Call const call{commander, &progress};
   WriteState state{.entries = {}, .before = snapshot(), .provenance_before = provenance_now(), .segments = {}};
   for(auto const &[id, value] : changes) {
     state.entries.push_back({.id = &id, .wanted = &value, .refused = {}});
@@ -421,7 +423,7 @@ Result<WriteReport> LibreVnaDevice::write(Values const &changes, Progress &progr
   report.changed = changed_since(state.before, snapshot());
   report.settings_sequence = settings_sequence;
   report.schema_changed = state.schema_changed;
-  auto const tells = [&](char const *id, bool Flags::*flag) { // the report's receiver knows these now
+  auto const tells = [&](char const *id, auto Flags::*flag) { // the report's receiver knows these now
     if(std::ranges::contains(report.changed, Id{id}, &Values::value_type::first)) {
       told.*flag = flags.*flag;
     }
@@ -434,7 +436,7 @@ Result<WriteReport> LibreVnaDevice::write(Values const &changes, Progress &progr
 }
 
 Result<Values> LibreVnaDevice::run(Id const &action, [[maybe_unused]] Values const &arguments, Progress &progress) {
-  Current const guard{*this, &progress};
+  Commander::Call const call{commander, &progress};
   if(action != "single_sweep" || mode == Mode::gen) {
     return std::unexpected{Error{.code = Code::invalid_argument, .message = "librevna: unknown action " + action, .id = action}};
   }

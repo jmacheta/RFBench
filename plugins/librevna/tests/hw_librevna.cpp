@@ -87,7 +87,7 @@ protected:
 
   void switch_outputs_off() {
     auto const schema = device->schema();
-    if(find_parameter(schema, "generator.output") != nullptr) {
+    if(find_parameter(schema.parameters, "generator.output") != nullptr) {
       auto const report = device->write({{"generator.output", false}}, sink);
       EXPECT_TRUE(report.has_value());
     }
@@ -109,7 +109,16 @@ protected:
       return false;
     }
     device = std::move(opened.value());
-    return true;
+    // An idle device sends its status once a second; lock, overload and the PLL temperatures have no value before it.
+    for(int attempt = 0; attempt < 30; ++attempt) {
+      auto const values = device->read({"status.adc_overload"}, sink);
+      if(values.has_value() && std::holds_alternative<bool>(values->front().second)) {
+        return true;
+      }
+      std::this_thread::sleep_for(std::chrono::milliseconds{100});
+    }
+    ADD_FAILURE() << "no status from the device within 3 s";
+    return false;
   }
 
   void write_ok(Values const &changes, char const *what) {
@@ -324,9 +333,9 @@ TEST_F(LibreVnaHardware, ALibreVnaSwitchesModes) {
     ASSERT_TRUE(values.has_value());
     EXPECT_EQ(std::get<std::string>(values.value().front().second), mode);
     auto const schema = device->schema();
-    EXPECT_EQ(find_parameter(schema, "rbw") != nullptr, std::string_view{mode} == "analyzer");
-    EXPECT_EQ(find_parameter(schema, "if_bandwidth") != nullptr, std::string_view{mode} == "network_analyzer");
-    EXPECT_EQ(find_parameter(schema, "generator.frequency") != nullptr, std::string_view{mode} == "generator");
+    EXPECT_EQ(find_parameter(schema.parameters, "rbw") != nullptr, std::string_view{mode} == "analyzer");
+    EXPECT_EQ(find_parameter(schema.parameters, "if_bandwidth") != nullptr, std::string_view{mode} == "network_analyzer");
+    EXPECT_EQ(find_parameter(schema.parameters, "generator.frequency") != nullptr, std::string_view{mode} == "generator");
   }
   EXPECT_FALSE(read_bool("generator.output")); // the enable is reset with the mode
 }
@@ -687,7 +696,7 @@ TEST_F(LibreVnaHardware, ALibreVnaReadsTemperaturesAndCorrectionAndTables) {
     auto const temperature = std::get<double>(*found);
     std::println("[M] {} = {:.1f} °C", id, temperature);
     EXPECT_GT(temperature, 0.0) << id;
-    EXPECT_LT(temperature, 100.0) << id;
+    EXPECT_LT(temperature, 80.0) << id; // an unpowered PLL reads 95
   }
   auto const *correction = find_value(values.value(), "frequency.correction");
   ASSERT_NE(correction, nullptr);

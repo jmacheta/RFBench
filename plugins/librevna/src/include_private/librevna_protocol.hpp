@@ -246,7 +246,6 @@ struct SweepSettings {
   std::uint32_t if_bandwidth = 0;
   std::int16_t cdbm_excitation_start = 0; // 1/100 dBm
   std::int16_t cdbm_excitation_stop = 0;
-  bool standby = false;
   bool suppress_peaks = true;
   bool fixed_power = true;
   bool log_sweep = false;
@@ -326,7 +325,6 @@ struct GeneratorSettings {
   std::uint64_t frequency = 0;
   std::int16_t cdbm_level = 0;  // 1/100 dBm
   std::uint8_t active_port = 0; // 0 off, 1 port 1, 2 port 2
-  bool apply_amplitude_correction = true;
 };
 
 [[nodiscard]] std::vector<std::uint8_t> build_generator(GeneratorSettings const &settings);

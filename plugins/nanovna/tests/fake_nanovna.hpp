@@ -171,6 +171,9 @@ private:
     if(fails || start > stop || start < 1) {
       return "frequency range is invalid\r\n";
     }
+    if(words.size() != 5 || words.at(4) != "6") { // the mask of the two measured values, without the frequency
+      return "usage: scan {start(Hz)} {stop(Hz)} [points] [outmask]\r\n";
+    }
     if(points < 2 || points > 101) {
       return "sweep points exceeds range 101\r\n";
     }

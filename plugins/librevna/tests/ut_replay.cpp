@@ -121,6 +121,13 @@ TEST(LibreVna, ARecordedNetworkSweepOfTheBenchGivesAWholeFrame) {
   EXPECT_EQ(grid->count, 101U);
   EXPECT_NEAR(grid->start, 400e6, 1.0);
   EXPECT_NEAR(grid->stop, 500e6, 1.0);
+  // Point 50 of the recording, P1 and P2 over the reference, worked out by hand.
+  auto const s11 = std::get<std::vector<std::complex<float>>>(frame->channels.at(0).data).at(50);
+  auto const s21 = std::get<std::vector<std::complex<float>>>(frame->channels.at(1).data).at(50);
+  EXPECT_NEAR(s11.real(), -0.0031257F, 1e-6);
+  EXPECT_NEAR(s11.imag(), 0.0469696F, 1e-6);
+  EXPECT_NEAR(s21.real(), 0.2361868F, 1e-6);
+  EXPECT_NEAR(s21.imag(), -0.5010474F, 1e-6);
 }
 
 TEST(LibreVna, ARecordedLogSweepOfTheBenchGivesItsFrequencyList) {

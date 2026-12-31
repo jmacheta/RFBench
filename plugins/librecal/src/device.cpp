@@ -25,8 +25,10 @@ namespace {
 constexpr auto reply_timeout = std::chrono::milliseconds(2000); // per reply line
 constexpr auto drain_gap = std::chrono::milliseconds(300);      // a stale reply has ended after this silence
 constexpr auto longest_drain = std::chrono::milliseconds(10000);
-constexpr std::size_t max_ports = 4;                   // the port numbers of a through name are one digit
-constexpr std::size_t max_file_size = 4U << 20U;       // bounds a reply that never ends
+constexpr std::size_t max_ports = 4;             // the port numbers of a through name are one digit
+constexpr std::size_t max_file_size = 4U << 20U; // bounds a reply that never ends
+constexpr unsigned char last_ascii = 0x7f;
+constexpr std::size_t max_set_name = 46;               // the module builds "0:/<name>" in 50 bytes
 constexpr std::array<int, 3> oldest_firmware{0, 2, 1}; // the first with the whole-file read
 
 constexpr std::string_view all_ports = "ports.standard";
@@ -143,8 +145,13 @@ Result<std::optional<Table>> LibreCalDevice::fetch(std::string const &name, Prog
     if(!reply.has_value()) {
       return std::unexpected(reply.error());
     }
-    if(*reply == "END") {
-      break;
+    // The firmware sends END straight behind the file, whatever its last byte is (FW Touchstone.cpp, PrintFile).
+    if(reply->ends_with("END")) {
+      std::string_view const before{reply->data(), reply->size() - 3};
+      if(!before.substr(before.rfind('\n') + 1).starts_with('!')) { // a comment may end in END
+        text += before;
+        break;
+      }
     }
     if(*reply == "ERROR") {
       return device_error("the file " + file + " cannot be read");
@@ -265,7 +272,11 @@ Result<void> LibreCalDevice::open(Host &host, Progress &progress) {
     return std::unexpected(list.error());
   }
   auto sets = split(*list, ',');
-  std::erase_if(sets, [](std::string const &name) { return name.empty() || name.contains(' '); }); // no command can name them
+  // No command can name one with a space or no ASCII, and a longer one overruns the module's path buffer (FW Touchstone.cpp).
+  std::erase_if(sets, [](std::string const &name) {
+    return name.empty() || name.size() > max_set_name || name.contains(' ') ||
+           std::ranges::any_of(name, [](char byte) { return static_cast<unsigned char>(byte) > last_ascii; });
+  });
   if(sets.empty() || sets.front() != "FACTORY") {
     return device_error(":COEFF:LIST? answered '" + *list + "'");
   }

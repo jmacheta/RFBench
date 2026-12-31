@@ -26,10 +26,12 @@
 #include "rfbench/device/plugin.hpp"
 #include "rfbench/plugins/librecal/librecal_device.hpp"
 #include "rfbench/test_support/lossy_stream.hpp"
+#include "rfbench/test_support/quiet_host.hpp"
 #include "rfbench/transport/serial_port.hpp"
 
 namespace {
 
+using rfbench::test_support::QuietHost;
 using namespace rfbench;
 using namespace rfbench::device;
 using namespace rfbench::plugins::librecal;
@@ -45,12 +47,6 @@ public:
   void schema_changed() override {}
   StopReason stop = StopReason::none;
   std::vector<Values> changes;
-};
-
-class QuietHost final : public Host {
-public:
-  void log(Level /*level*/, std::string /*message*/) override {}
-  [[nodiscard]] std::filesystem::path data_directory() const override { return std::filesystem::temp_directory_path(); }
 };
 
 struct Session {
@@ -86,10 +82,10 @@ std::filesystem::path recorded(char const *name) { return std::filesystem::path{
 using Exchange = std::pair<std::string, std::string>; // without the line ends
 
 // The open of a module with all ports at none, then `more`. An empty command is a reply that arrives without one.
-std::filesystem::path scripted(std::vector<Exchange> const &more, std::string const &firmware = "0.3.0") {
+std::filesystem::path scripted(std::vector<Exchange> const &more, std::string const &firmware = "0.3.0", std::string const &sets = "FACTORY,MINE") {
   std::vector<Exchange> exchanges{{"*IDN?", "LibreCAL,LibreCAL,TEST," + firmware},
                                   {":PORTS?", "4"},
-                                  {":COEFF:LIST?", "FACTORY,MINE"},
+                                  {":COEFF:LIST?", sets},
                                   {":PORT? 1", "NONE"},
                                   {":PORT? 2", "NONE"},
                                   {":PORT? 3", "NONE"},
@@ -354,6 +350,31 @@ TEST(LibreCal, ALibreCalMalformedOrMissingCoefficientReplyIsAnErrorAndNoValue) {
     ASSERT_FALSE(values.has_value()) << message;
     EXPECT_TRUE(values.error().message.contains(message)) << values.error().message;
   }
+}
+
+// A user's file on the module's drive: END follows its last byte, whatever its line ends are.
+TEST(LibreCal, ACoefficientFileWithOtherLineEndsIsRead) {
+  for(char const *file : {"! END\r\n# GHz S RI R 50.0\r\n1 0 1\r\n2 0.1 0.2END", "! made\n# GHz S RI R 50.0\n1 0 1\n2 0.1 0.2\nEND",
+                          "! made\n# GHz S RI R 50.0\n1 0 1\n2 0.1 0.2END"}) {
+    Session session{scripted({{":COEFF:NUM? FACTORY P1_OPEN", "2"}, {":COEFF:GET? FACTORY P1_OPEN", "START"}, {"", file}})};
+    ASSERT_NE(session.device, nullptr) << session.error;
+    auto const value = session.read("coefficients.p1_open");
+    ASSERT_TRUE(std::holds_alternative<Table>(value)) << file;
+    EXPECT_EQ(std::get<Table>(value).rows.size(), 2U) << file;
+  }
+}
+
+// The firmware builds "0:/<name>" in 50 bytes.
+TEST(LibreCal, ASetNameNoCommandCanCarryIsNotOffered) {
+  std::string const longest(46, 'a');
+  auto const list = "FACTORY," + longest + "," + std::string(47, 'b') + ",na\xc3\xafve";
+  Session session{scripted({}, "0.3.0", list)};
+  ASSERT_NE(session.device, nullptr) << session.error;
+  auto const schema = session.device->schema();
+  auto const *const sets = find(schema, "coefficients.set");
+  ASSERT_NE(sets, nullptr);
+  ASSERT_EQ(sets->choices.size(), 2U);
+  EXPECT_EQ(sets->choices.back().id, longest);
 }
 
 TEST(LibreCal, TheCoefficientParserTakesTheFileTheModuleWrites) {

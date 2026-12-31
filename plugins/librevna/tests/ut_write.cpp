@@ -1,3 +1,4 @@
+#include <array>
 #include <chrono>
 #include <cstdint>
 #include <string>
@@ -86,7 +87,7 @@ TEST(LibreVna, ALibreVnaWriteClampsEverySetting) {
   auto const sa_back = session.read({"rbw", "generator.offset", "trace[1].average_count"});
   ASSERT_TRUE(sa_back.has_value());
   EXPECT_DOUBLE_EQ(std::get<double>(*find_value(sa_back.value(), "rbw")), 13.0);
-  EXPECT_DOUBLE_EQ(std::get<double>(*find_value(sa_back.value(), "generator.offset")), 6e9);
+  EXPECT_DOUBLE_EQ(std::get<double>(*find_value(sa_back.value(), "generator.offset")), 4.95e9); // 6 GHz less the stop
   EXPECT_EQ(std::get<std::int64_t>(*find_value(sa_back.value(), "trace[1].average_count")), 1);
 }
 
@@ -123,8 +124,8 @@ TEST(LibreVna, ALibreVnaModeSwitchSendsSetIdleAndChangesTheSchema) {
   EXPECT_TRUE(report.value().schema_changed);
   EXPECT_EQ(sent_of_type(session, PacketType::SetIdle).size(), 1U);
   EXPECT_EQ(std::get<std::string>(read_one(session, "mode")), "analyzer");
-  EXPECT_NE(find_parameter(session.device->schema(), "rbw"), nullptr);
-  EXPECT_EQ(find_parameter(session.device->schema(), "if_bandwidth"), nullptr);
+  EXPECT_NE(find_parameter(session.device->schema().parameters, "rbw"), nullptr);
+  EXPECT_EQ(find_parameter(session.device->schema().parameters, "if_bandwidth"), nullptr);
   write_ok(session, {{"generator.output", true}}, "the tracking generator on");
   EXPECT_EQ(sent_of_type(session, PacketType::SetIdle).size(), 1U);
   write_ok(session, {{"mode", text("network_analyzer")}}, "the mode away");
@@ -229,8 +230,17 @@ TEST(LibreVna, ALibreVnaSParametersSelectChangesTheChannels) {
   ASSERT_TRUE(session.device->acquire(session.sink).has_value());
   auto const frames = session.sink.received_frames();
   ASSERT_EQ(frames.size(), 1U);
-  EXPECT_EQ(frames.front().channels.size(), 4U);
+  ASSERT_EQ(frames.front().channels.size(), 4U);
+  // Port 1 in stage 0, port 2 in stage 1, where the fake's receivers read three times as much; ports 3 and 4 behind them.
+  std::array const expected{0.5F, 0.25F, 1.5F, 0.75F};
+  for(std::size_t channel = 0; channel < 4; ++channel) {
+    EXPECT_FLOAT_EQ(std::get<std::vector<std::complex<float>>>(frames.front().channels.at(channel).data).front().real(), expected.at(channel))
+        << channel;
+  }
   EXPECT_EQ(session.fake->stage_count, 2);
+  EXPECT_EQ((unsigned{session.fake->stages} >> 3U) & 0x07U, 0U);
+  EXPECT_EQ((unsigned{session.fake->stages} >> 6U) & 0x07U, 1U);
+  EXPECT_EQ((unsigned{session.fake->stages} >> 9U) & 0x07U, 2U);
   auto const same = session.write({{"s_parameters.select", text("full")}});
   ASSERT_TRUE(same.has_value());
   EXPECT_FALSE(same.value().schema_changed); // the value did not change
@@ -248,7 +258,9 @@ TEST(LibreVna, ALibreVnaReverseSweepDrivesPortTwoAlone) {
   ASSERT_TRUE(session.device->acquire(session.sink).has_value());
   auto const frames = session.sink.received_frames();
   ASSERT_EQ(frames.size(), 1U);
-  EXPECT_EQ(frames.front().channels.size(), 2U);
+  ASSERT_EQ(frames.front().channels.size(), 2U);
+  EXPECT_FLOAT_EQ(std::get<std::vector<std::complex<float>>>(frames.front().channels.front().data).front().real(), 0.5F);
+  EXPECT_FLOAT_EQ(std::get<std::vector<std::complex<float>>>(frames.front().channels.back().data).front().real(), 0.25F);
   EXPECT_EQ(session.fake->stage_count, 1);
   EXPECT_EQ((unsigned{session.fake->stages} >> 3U) & 0x07U, 1U) << "port 1 is excited";
   EXPECT_EQ((unsigned{session.fake->stages} >> 6U) & 0x07U, 0U) << "port 2 is not";
@@ -383,7 +395,81 @@ TEST(LibreVna, ALibreVnaNewSettingsWriteAppliesAndReadsBack) {
   EXPECT_FALSE(std::get<bool>(*find_value(sa_back.value(), "dft_mode")));
   EXPECT_FALSE(std::get<bool>(*find_value(sa_back.value(), "apply_receiver_correction")));
   EXPECT_TRUE(std::get<bool>(*find_value(sa_back.value(), "apply_source_correction")));
-  EXPECT_EQ(find_parameter(session.device->schema(), "sweep.spacing"), nullptr);
+  EXPECT_EQ(find_parameter(session.device->schema().parameters, "sweep.spacing"), nullptr);
+}
+
+TEST(LibreVna, AnAnsweredStatusGivesOnlyTheCpuTemperature) {
+  Session session;
+  session.fake->own_status_waits = false;
+  session.fake->answer_is_unfilled = true;
+  ASSERT_TRUE(session.open()) << session.error.message;
+  for(auto const *id : {"status.pll_unlocked", "status.level_error", "status.adc_overload", "temperature.source", "temperature.lo"}) {
+    EXPECT_TRUE(std::holds_alternative<std::monostate>(read_one(session, id))) << id;
+  }
+  EXPECT_DOUBLE_EQ(std::get<double>(read_one(session, "temperature.cpu")), 32.0);
+  session.fake->own_status_waits = true;
+  EXPECT_FALSE(std::get<bool>(read_one(session, "status.adc_overload")));
+  EXPECT_FALSE(std::get<bool>(read_one(session, "status.pll_unlocked")));
+  EXPECT_DOUBLE_EQ(std::get<double>(read_one(session, "temperature.source")), 30.0);
+}
+
+// Outside the device's range the firmware leaves the source where it was, on.
+TEST(LibreVna, TheTrackingOffsetStaysInsideTheDevicesRange) {
+  Session session;
+  ASSERT_TRUE(session.open()) << session.error.message;
+  write_ok(session, {{"mode", text("analyzer")}, {"sweep.start", 5e9}, {"sweep.stop", 5.5e9}}, "the window");
+  auto const report = session.write({{"generator.offset", 1e9}});
+  ASSERT_TRUE(report.has_value());
+  EXPECT_EQ(report->results.front().outcome, Outcome::coerced);
+  EXPECT_DOUBLE_EQ(std::get<double>(report->results.front().value), 500e6);
+  auto const moved = session.write({{"sweep.start", 5.2e9}, {"sweep.stop", 5.7e9}});
+  ASSERT_TRUE(moved.has_value());
+  auto const *const told = find_value(moved->changed, "generator.offset");
+  ASSERT_NE(told, nullptr);
+  EXPECT_DOUBLE_EQ(std::get<double>(*told), 300e6);
+  write_ok(session, {{"sweep.start", 1e9}, {"sweep.stop", 2e9}}, "a low window");
+  auto const below = session.write({{"generator.offset", -2e9}});
+  ASSERT_TRUE(below.has_value());
+  EXPECT_DOUBLE_EQ(std::get<double>(below->results.front().value), -1e9);
+}
+
+// The firmware multiplies from point to point, so a log sweep from 0 Hz has no frequencies.
+TEST(LibreVna, ALogSweepStartsAtOneHertzAtLeast) {
+  for(bool const spacing_first : {true, false}) {
+    Session session;
+    ASSERT_TRUE(session.open()) << session.error.message;
+    write_ok(session, spacing_first ? Values{{"sweep.spacing", text("log")}} : Values{{"sweep.start", 0.0}}, "the first write");
+    auto const report = session.write(spacing_first ? Values{{"sweep.start", 0.0}} : Values{{"sweep.spacing", text("log")}});
+    ASSERT_TRUE(report.has_value());
+    EXPECT_EQ(report->results.front().outcome, spacing_first ? Outcome::coerced : Outcome::applied) << spacing_first;
+    EXPECT_DOUBLE_EQ(std::get<double>(read_one(session, "sweep.start")), 1.0) << spacing_first;
+    write_ok(session, {{"sweep.stop", 0.0}}, "no span");
+    EXPECT_DOUBLE_EQ(std::get<double>(read_one(session, "sweep.stop")), 1.0) << spacing_first;
+  }
+}
+
+TEST(LibreVna, AModeSwitchDropsAnArmedSweep) {
+  Session session;
+  ASSERT_TRUE(session.open()) << session.error.message;
+  write_ok(session, {{"continuous", false}}, "continuous off");
+  ASSERT_TRUE(session.run("single_sweep").has_value());
+  write_ok(session, {{"mode", text("generator")}}, "away");
+  write_ok(session, {{"mode", text("network_analyzer")}}, "and back");
+  ASSERT_TRUE(session.device->acquire(session.sink).has_value());
+  EXPECT_TRUE(session.sink.received_frames().empty());
+}
+
+TEST(LibreVna, ARefusedSetIdleRejectsTheModeSwitchInASweep) {
+  Session session;
+  ASSERT_TRUE(session.open(test_options(2s))) << session.error.message;
+  write_ok(session, {{"sweep.points", std::int64_t{11}}, {"if_bandwidth", 10e3}}, "the sweep");
+  session.fake->budget = 5;
+  pause_mid_cycle(session, 5, session.sink);
+  session.sink.request(StopReason::none);
+  session.fake->refuse = PacketType::SetIdle;
+  auto const report = session.write({{"mode", text("analyzer")}});
+  ASSERT_TRUE(report.has_value()) << report.error().message;
+  EXPECT_EQ(report->results.front().outcome, Outcome::rejected);
 }
 
 // As the GUI derives them: fixed power when the two excitation levels are equal; DFT with the tracking generator off, a span and
@@ -421,6 +507,20 @@ TEST(LibreVna, ADerivedBitsGoOutAsTheGuiDerivesThem) {
   session.sink.request_after_frames(6, StopReason::pause);
   ASSERT_TRUE(session.device->acquire(session.sink).has_value());
   EXPECT_TRUE(session.fake->sa_asc);
+}
+
+// Below 1 Hz of spacing per point the firmware's DFT sends no result.
+TEST(LibreVna, ANarrowSpanRunsWithoutTheDft) {
+  Session session;
+  ASSERT_TRUE(session.open()) << session.error.message;
+  write_ok(session, {{"mode", text("analyzer")}, {"sweep.center", 433.92e6}, {"sweep.span", 100e3}}, "100 kHz");
+  session.sink.request_after_frames(1, StopReason::pause);
+  ASSERT_TRUE(session.device->acquire(session.sink).has_value());
+  EXPECT_TRUE(session.fake->sa_use_dft);
+  write_ok(session, {{"sweep.span", 500.0}}, "500 Hz");
+  session.sink.request_after_frames(2, StopReason::pause);
+  ASSERT_TRUE(session.device->acquire(session.sink).has_value());
+  EXPECT_FALSE(session.fake->sa_use_dft);
 }
 
 TEST(LibreVna, ALibreVnaReferenceWriteSendsOnePacket) {
@@ -537,17 +637,11 @@ TEST(LibreVna, TwoEntriesOfOneIdActInOrder) {
   EXPECT_EQ(report->results.at(3).outcome, Outcome::applied);
 }
 
-TEST(LibreVna, APllCountsAsUnlockedOnlyOnceItWasRead) {
+TEST(LibreVna, AnUnlockedPllIsTold) {
   Session session;
   ASSERT_TRUE(session.open()) << session.error.message;
   session.fake->source_locked = false;
   EXPECT_EQ(std::get<bool>(read_one(session, "status.pll_unlocked")), true);
-  session.fake->temp_source = 0; // the firmware has not read this PLL
-  EXPECT_EQ(std::get<bool>(read_one(session, "status.pll_unlocked")), false);
-  session.fake->lo_locked = false;
-  EXPECT_EQ(std::get<bool>(read_one(session, "status.pll_unlocked")), true);
-  session.fake->temp_lo = 0;
-  EXPECT_EQ(std::get<bool>(read_one(session, "status.pll_unlocked")), false);
 }
 
 TEST(LibreVna, ALibreVnaRunArmsOneSweepAndOtherActionsAreRefused) {
@@ -638,7 +732,7 @@ TEST(LibreVna, ALibreVnaFailedWriteAfterAModeSwitchKeepsTheNewSchema) {
   session.fake->lose_acks = PacketType::Generator;
   ASSERT_FALSE(session.write({{"mode", text("generator")}, {"generator.output", true}}).has_value());
   EXPECT_EQ(std::get<std::string>(read_one(session, "mode")), "generator");
-  EXPECT_NE(find_parameter(session.device->schema(), "generator.frequency"), nullptr);
+  EXPECT_NE(find_parameter(session.device->schema().parameters, "generator.frequency"), nullptr);
   ASSERT_TRUE(session.device->acquire(session.sink).has_value());
   EXPECT_EQ(session.sink.schema_changes, 1); // no write report carried the schema
   session.fake->lose_acks.reset();

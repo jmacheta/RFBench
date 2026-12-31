@@ -20,6 +20,7 @@ endif ()
 add_library(
   rfbench_librevna STATIC
   src/acquire.cpp
+  src/commander.cpp
   src/compute.cpp
   src/driver.cpp
   src/librevna_device.cpp
@@ -48,7 +49,7 @@ if (RFBENCH_TESTS)
     rfbench_ut_librevna tests/ut_acquire.cpp tests/ut_compute.cpp tests/ut_open.cpp tests/ut_pure.cpp tests/ut_replay.cpp tests/ut_write.cpp
   )
   target_include_directories(rfbench_ut_librevna PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/include_private)
-  target_link_libraries(rfbench_ut_librevna PRIVATE rfbench_librevna ${libusb_target} GTest::gtest_main)
+  target_link_libraries(rfbench_ut_librevna PRIVATE rfbench_librevna rfbench_test_support ${libusb_target} GTest::gtest_main)
   target_compile_definitions(
     rfbench_ut_librevna PRIVATE RFBENCH_UT_LIBREVNA_DATA="${CMAKE_CURRENT_SOURCE_DIR}/tests/data"
                                 RFBENCH_UT_MODULE_LIBREVNA="$<TARGET_FILE:rfbench_plugin_librevna>"

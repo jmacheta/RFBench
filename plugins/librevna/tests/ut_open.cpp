@@ -53,7 +53,7 @@ TEST(LibreVna, ALibreVnaReportsTenDbmAsItsMaximumInput) {
   Session session;
   ASSERT_TRUE(session.open()) << session.error.message;
   auto const schema = session.device->schema();
-  auto const *found = find_parameter(schema, "max_input_level");
+  auto const *found = find_parameter(schema.parameters, "max_input_level");
   ASSERT_NE(found, nullptr);
   EXPECT_EQ(found->tag, "device.max_input_level");
   EXPECT_EQ(found->access, rfbench::device::Access::read);
@@ -80,6 +80,25 @@ TEST(LibreVna, AnOlderProtocolWithAShorterDeviceInfoIsNamedToo) {
   session.fake->info_bytes = 40;
   EXPECT_FALSE(session.open());
   EXPECT_EQ(session.error.code, Code::unsupported) << session.error.message;
+}
+
+// The limits bound what a write is clamped to: reversed ones, or a range without the start window, are refused.
+TEST(LibreVna, ALibreVnaOpenRefusesLimitsNothingFitsIn) {
+  std::vector<std::pair<char const *, void (*)(FakeDevice &)>> const cases{
+      {"frequency", [](FakeDevice &fake) { fake.min_freq_hz = 2000000; }},
+      {"frequency", [](FakeDevice &fake) { fake.max_freq_hz = 1000000000; }},
+      {"RBW", [](FakeDevice &fake) { fake.min_rbw_hz = fake.max_rbw_hz + 1; }},
+      {"IF bandwidth", [](FakeDevice &fake) { fake.min_ifbw_hz = fake.max_ifbw_hz + 1; }},
+      {"level", [](FakeDevice &fake) { fake.cdbm_min = 100; }},
+      {"points", [](FakeDevice &fake) { fake.max_points = 1; }},
+  };
+  for(auto const &[limit, spoil] : cases) {
+    Session session;
+    spoil(*session.fake);
+    EXPECT_FALSE(session.open()) << limit;
+    EXPECT_EQ(session.error.code, Code::unsupported) << limit;
+    EXPECT_NE(session.error.message.find(limit), std::string::npos) << session.error.message;
+  }
 }
 
 TEST(LibreVna, ALibreVnaOpenRefusesAnotherHardware) {
@@ -146,32 +165,32 @@ TEST(LibreVna, ALibreVnaOpenBuildsTheSchemaForItsMode) {
   analyzer.fake->left_sweep = LeftSweep::sa;
   ASSERT_TRUE(analyzer.open()) << analyzer.error.message;
   auto const schema = analyzer.device->schema();
-  EXPECT_NE(find_parameter(schema, "rbw"), nullptr);
-  EXPECT_NE(find_parameter(schema, "detector"), nullptr);
-  EXPECT_NE(find_parameter(schema, "trace[1].mode"), nullptr);
-  EXPECT_EQ(find_parameter(schema, "if_bandwidth"), nullptr);
+  EXPECT_NE(find_parameter(schema.parameters, "rbw"), nullptr);
+  EXPECT_NE(find_parameter(schema.parameters, "detector"), nullptr);
+  EXPECT_NE(find_parameter(schema.parameters, "trace[1].mode"), nullptr);
+  EXPECT_EQ(find_parameter(schema.parameters, "if_bandwidth"), nullptr);
   ASSERT_EQ(schema.streams.size(), 1U);
   EXPECT_EQ(schema.streams.front().id, "spectrum");
   EXPECT_EQ(schema.streams.front().channels, (std::vector<std::string>{"trace[1]"}));
   for(char const *id : {"signal_id", "dft_mode", "apply_receiver_correction", "apply_source_correction", "trace[2].enabled", "acquisition.limit",
                         "temperature.source", "temperature.lo", "temperature.cpu", "clock.source", "reference.output", "frequency.correction",
                         "calibration.source", "calibration.receiver"}) {
-    EXPECT_NE(find_parameter(schema, id), nullptr) << id;
+    EXPECT_NE(find_parameter(schema.parameters, id), nullptr) << id;
   }
 
   Session vna;
   ASSERT_TRUE(vna.open()) << vna.error.message;
   auto const vna_schema = vna.device->schema();
-  EXPECT_NE(find_parameter(vna_schema, "if_bandwidth"), nullptr);
-  EXPECT_NE(find_parameter(vna_schema, "s_parameters.select"), nullptr);
+  EXPECT_NE(find_parameter(vna_schema.parameters, "if_bandwidth"), nullptr);
+  EXPECT_NE(find_parameter(vna_schema.parameters, "s_parameters.select"), nullptr);
   ASSERT_EQ(vna_schema.streams.size(), 1U);
   EXPECT_EQ(vna_schema.streams.front().id, "s_parameters");
   EXPECT_EQ(vna_schema.streams.front().channels, (std::vector<std::string>{"s11", "s21"}));
   for(char const *id : {"sweep.spacing", "sweep.type", "sweep.stimulus_frequency", "sweep.power_start", "sweep.power_stop", "sweep.fixed_power",
                         "sweep.suppress_peaks", "dwell_time", "acquisition.limit", "clock.source"}) {
-    EXPECT_NE(find_parameter(vna_schema, id), nullptr) << id;
+    EXPECT_NE(find_parameter(vna_schema.parameters, id), nullptr) << id;
   }
-  EXPECT_EQ(find_parameter(vna_schema, "signal_id"), nullptr); // the analyzer's id
+  EXPECT_EQ(find_parameter(vna_schema.parameters, "signal_id"), nullptr); // the analyzer's id
   // The GUI's defaults.
   EXPECT_TRUE(std::get<bool>(*find_value(analyzer.read({}).value(), "signal_id")));
   EXPECT_TRUE(std::get<bool>(*find_value(analyzer.read({}).value(), "dft_mode")));

@@ -14,9 +14,11 @@
 #include "rfbench/device/helpers.hpp"
 #include "rfbench/device/plugin.hpp"
 #include "rfbench/plugins/nanovna/nanovna_device.hpp"
+#include "rfbench/test_support/quiet_host.hpp"
 
 namespace {
 
+using rfbench::test_support::QuietHost;
 using namespace rfbench;
 using namespace rfbench::device;
 using namespace rfbench::plugins::nanovna;
@@ -25,12 +27,6 @@ using fake_nanovna::RegisterStream;
 using fake_nanovna::ShellState;
 using fake_nanovna::ShellStream;
 using fake_nanovna::truth;
-
-class QuietHost final : public Host {
-public:
-  void log(Level /*level*/, std::string /*message*/) override {}
-  [[nodiscard]] std::filesystem::path data_directory() const override { return std::filesystem::temp_directory_path(); }
-};
 
 class TestSink final : public Sink {
 public:
@@ -225,6 +221,23 @@ TEST(NanoVna, AStoredSetupBringsItsWindowAndCorrection) {
   EXPECT_EQ(frame.settings_sequence, report->settings_sequence);
   session.state->empty_slot = true;
   EXPECT_EQ(session.write("calibration.slot", Value{std::string{"3"}}).outcome, Outcome::coerced);
+}
+
+TEST(NanoVna, TheEntriesOfAWriteComeOnTopOfItsStoredSetup) {
+  Shell session;
+  ASSERT_TRUE(
+      session.device->write({{"sweep.points", Value{std::int64_t{201}}}, {"calibration.slot", Value{std::string{"2"}}}}, session.sink).has_value());
+  EXPECT_PRED2(same_value, session.read("sweep.points"), Value{std::int64_t{201}});
+}
+
+TEST(NanoVna, ASingleSweepThatAPauseDroppedIsStillArmed) {
+  Shell session;
+  session.window(10e6, 20e6, 202);
+  session.write("continuous", Value{false});
+  ASSERT_TRUE(session.device->run("single_sweep", {}, session.sink).has_value());
+  session.begin_sweep();
+  std::this_thread::sleep_for(std::chrono::milliseconds(550));
+  EXPECT_EQ(session.sweep().size(), 1U);
 }
 
 TEST(NanoVna, ARefusedScanIsAnError) {

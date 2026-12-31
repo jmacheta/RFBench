@@ -8,6 +8,7 @@
 #include <format>
 #include <limits>
 #include <numeric>
+#include <ranges>
 #include <span>
 #include <tuple>
 #include <utility>
@@ -146,6 +147,7 @@ public:
 
   Result<void> acquire(Sink &sink) override {
     if(std::chrono::steady_clock::now() - left > forgotten_after) {
+      armed = armed || (pending.has_value() && !continuous); // the single sweep starts again
       pending.reset();
       std::visit([](auto &dialect) { dialect.interrupted(); }, instrument);
     }
@@ -181,13 +183,19 @@ private:
     std::vector<std::pair<Id, double>> edges;
     for(auto const &[id, value] : changes) {
       refused.push_back(check_change(parameters, id, value));
-      if(refused.back().has_value()) {
-        continue;
-      }
-      if(is_window_id(id)) {
-        edges.emplace_back(id, as_number(value).value_or(0));
-      } else if(auto const taken = apply(id, value, progress); !taken.has_value()) {
-        return std::unexpected(taken.error());
+    }
+    // A stored setup first: the other entries come on top of what it brings.
+    for(bool const setup : {true, false}) {
+      for(auto const &[change, reason] : std::views::zip(changes, refused)) {
+        auto const &[id, value] = change;
+        if(reason.has_value() || (id == "calibration.slot") != setup) {
+          continue;
+        }
+        if(is_window_id(id)) {
+          edges.emplace_back(id, as_number(value).value_or(0));
+        } else if(auto const taken = apply(id, value, progress); !taken.has_value()) {
+          return std::unexpected(taken.error());
+        }
       }
     }
     auto const plan = planned(edges);
