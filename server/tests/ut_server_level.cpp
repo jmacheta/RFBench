@@ -54,20 +54,12 @@ protected:
 
   std::string open(std::string const &address) { return ok("device.open", {{"address", address}}).value("device", std::string{}); }
 
-  using ManagerTest::write;
-  void write(std::string const &id, json changes) {
-    auto const result = ok("device.write", {{"device", id}, {"changes", std::move(changes)}});
-    if(id == sdr) {
-      written = result.value("settings_sequence", written);
-    }
-  }
-
   // The generator is left in its analyzer mode: the calibration switches it.
   void bench(std::string const &sdr_options = "cable=1", std::string const &generator_options = "") {
     sdr = open("sim:analyzer?" + sdr_options);
     generator = open("sim:analyzer?speed=20" + generator_options);
-    write(sdr, json::array({json::array({"mode", "iq"})}));
-    write(sdr, json::array({json::array({"iq.center", 3e8})}));
+    write(sdr, {{"mode", "iq"}});
+    write(sdr, {{"iq.center", 3e8}});
   }
 
   json request(json const &more = json::object()) {
@@ -117,7 +109,7 @@ protected:
 
   void expect_as_before() {
     EXPECT_EQ(value(generator, "mode"), "analyzer");
-    write(generator, json::array({json::array({"mode", "generator"})}));
+    write(generator, {{"mode", "generator"}});
     EXPECT_EQ(value(generator, "generator.output"), false);
     EXPECT_EQ(value(generator, "generator.level"), -30);
     EXPECT_EQ(value(generator, "generator.frequency"), 1e8);
@@ -147,10 +139,9 @@ protected:
 
   // The receiver a quarter of its rate below.
   void tone(double freq_hz, double level) {
-    write(generator, json::array({json::array({"mode", "generator"})}));
-    write(generator, json::array({json::array({"generator.frequency", freq_hz}), json::array({"generator.level", level}),
-                                  json::array({"generator.output", true})}));
-    write(sdr, json::array({json::array({"iq.center", freq_hz - 2.5e5})}));
+    write(generator, {{"mode", "generator"}});
+    write(generator, {{"generator.frequency", freq_hz}, {"generator.level", level}, {"generator.output", true}});
+    write(sdr, {{"iq.center", freq_hz - 2.5e5}});
   }
 
   std::string sdr;
@@ -189,21 +180,21 @@ TEST_F(LevelTest, ACalibrationMeasuresKAndTheFramesReadTheGeneratorsLevel) {
   auto shown = peak();
   EXPECT_EQ(shown.second, "dBm");
   EXPECT_NEAR(shown.first, -33 - cable_loss_db, 1);
-  write(sdr, json::array({json::array({"gain.lna", 20}), json::array({"gain.pga", 5})}));
+  write(sdr, {{"gain.lna", 20}, {"gain.pga", 5}});
   shown = peak();
   EXPECT_EQ(shown.second, "dBm");
   EXPECT_NEAR(shown.first, -33 - cable_loss_db, 1) << "the measured gain steps, not the nominal ones";
-  write(sdr, json::array({json::array({"gain.lna", 0}), json::array({"gain.pga", 10})}));
+  write(sdr, {{"gain.lna", 0}, {"gain.pga", 10}});
   shown = peak();
   EXPECT_NEAR(shown.first, -33 - cable_loss_db, 1) << "a step below the reference";
 
-  write(sdr, json::array({json::array({"antenna", "b"})}));
+  write(sdr, {{"antenna", "b"}});
   EXPECT_EQ(peak().second, "dBFS");
   EXPECT_TRUE(std::ranges::any_of(events, [](json const &event) {
     return event["event"] == "calibration.level" && event["params"]["streams"].contains("rx.spectrum") &&
            !event["params"]["streams"]["rx.spectrum"][0].value("why", std::string{}).empty();
   }));
-  write(sdr, json::array({json::array({"antenna", "a"})}));
+  write(sdr, {{"antenna", "a"}});
   tone(2e9, -20);
   EXPECT_EQ(peak().second, "dBFS") << "outside the calibrated range";
 
@@ -243,14 +234,14 @@ TEST_F(LevelTest, TheGainStepsStartAtNoMoreFrequenciesThanTheirLimit) {
 
 TEST_F(LevelTest, AGeneratorSetByHandIsAskedForEveryLevel) {
   bench();
-  write(generator, json::array({json::array({"mode", "generator"})}));
+  write(generator, {{"mode", "generator"}});
   std::string const operation = ok("calibration.level.run", request({{"generator", "manual"}, {"points", 2}, {"max_points", 2}, {"gain_points", 0}}))
                                     .value("operation", std::string{});
   int prompts = 0;
   json const end = done(operation, [&](json const &asked) {
     ++prompts;
-    write(generator, json::array({json::array({"generator.frequency", asked["frequency_hz"]}), json::array({"generator.level", asked["level_dbm"]}),
-                                  json::array({"generator.output", asked["output"]})}));
+    write(generator,
+          {{"generator.frequency", asked["frequency_hz"]}, {"generator.level", asked["level_dbm"]}, {"generator.output", asked["output"]}});
     ok("calibration.level.continue", {{"device", sdr}, {"operation", operation}});
   });
   ASSERT_TRUE(end.contains("result")) << end.dump();
@@ -321,7 +312,7 @@ TEST_F(LevelTest, AMissingToneEndsTheRunWithTheGeneratorOffAndBothDevicesAsBefor
   ASSERT_TRUE(end.contains("error")) << end.dump();
   EXPECT_NE(end["error"]["message"].get<std::string>().find("check the cable"), std::string::npos) << end.dump();
   EXPECT_EQ(value(generator, "mode"), "analyzer");
-  write(generator, json::array({json::array({"mode", "generator"})}));
+  write(generator, {{"mode", "generator"}});
   EXPECT_EQ(value(generator, "generator.output"), false);
   EXPECT_EQ(value(sdr, "iq.center"), 3e8);
 }
@@ -405,7 +396,7 @@ TEST_F(LevelTest, AResponseCarriesTheGainAndTheGainAgainstAReference) {
 
 TEST_F(LevelTest, AResponseOverTheLevelFindsWhereTheReceiverCompresses) {
   bench();
-  write(sdr, json::array({json::array({"gain.lna", 40})})); // full scale at the input is below what the generator gives
+  write(sdr, {{"gain.lna", 40}}); // full scale at the input is below what the generator gives
   json const end = done(ok("response.run", {{"device", sdr},
                                             {"generator", generator},
                                             {"settle_ms", 20},
@@ -524,7 +515,7 @@ TEST_F(LevelTest, ALostReceiverEndsTheRunWithTheOutputOff) {
   bench("cable=1&disconnect_after=60");
   json const end = run(request({{"points", 40}, {"max_points", 40}}));
   EXPECT_EQ(end["error"]["code"], "disconnected") << end.dump();
-  write(generator, json::array({json::array({"mode", "generator"})}));
+  write(generator, {{"mode", "generator"}});
   EXPECT_EQ(value(generator, "generator.output"), false);
 }
 
@@ -535,8 +526,8 @@ TEST_F(LevelTest, ShuttingDownRestoresTheGenerator) {
   manager.reset(); // joins the run, which restores through the still running devices
   start();
   sdr = open("sim:analyzer?cable=1");
-  write(sdr, json::array({json::array({"mode", "iq"})}));
-  write(sdr, json::array({json::array({"iq.center", 3e8})}));
+  write(sdr, {{"mode", "iq"}});
+  write(sdr, {{"iq.center", 3e8}});
   ok("device.watch", {{"device", sdr}, {"streams", {{"rx.spectrum", "latest"}}}});
   EXPECT_LT(peak().first, -60);
 }

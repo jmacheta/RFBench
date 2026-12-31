@@ -36,7 +36,7 @@ namespace {
 using namespace server_test;
 
 TEST_F(Server, AWritersNewValuesArriveBeforeItsResponse) {
-  ClientId const client = hello();
+  client = hello();
   std::string const device = open_device(client, "sim:analyzer?speed=1000");
   ASSERT_FALSE(device.empty());
   watch(client, device);
@@ -121,14 +121,12 @@ TEST_F(Server, TwoClientsWriteAtOnceTheLastWriteWinsAndBothSeeIt) {
   }
   EXPECT_TRUE(heard.has_value());
 
-  manager->request(first, request(92, "device.read", {{"device", device}, {"ids", nlohmann::json::array({"rbw"})}, {"refresh", true}}));
-  auto const fresh = wait_answer(*manager, first, 92);
-  ASSERT_TRUE(fresh.has_value());
-  EXPECT_EQ((*fresh)["result"]["values"]["rbw"], 3000.0) << fresh->dump();
+  auto const fresh = call("device.read", {{"device", device}, {"ids", nlohmann::json::array({"rbw"})}, {"refresh", true}}, first);
+  EXPECT_EQ(fresh["result"]["values"]["rbw"], 3000.0) << fresh.dump();
 }
 
 TEST_F(Server, AWriteWhereEveryEntryIsRefusedAnswersWithTheCurrentSettingsSequence) {
-  ClientId const client = hello();
+  client = hello();
   std::string const device = open_device(client, "sim:analyzer?speed=1000");
   ASSERT_FALSE(device.empty());
   auto const write = [&](int id, std::string const &parameter, double value) {
@@ -154,11 +152,9 @@ TEST_F(Server, ARunReportsProgressAndDoneToItsClientOnly) {
   watch(starter, device);
   watch(quiet, device);
 
-  manager->request(starter, request(6, "device.run", {{"device", device}, {"action", "self_test"}}));
-  auto const answer = wait_answer(*manager, starter, 6);
-  ASSERT_TRUE(answer.has_value());
-  ASSERT_TRUE(answer->contains("result")) << answer->dump();
-  std::string const operation = (*answer)["result"]["operation"];
+  auto const answer = call("device.run", {{"device", device}, {"action", "self_test"}}, starter);
+  ASSERT_TRUE(answer.contains("result")) << answer.dump();
+  std::string const operation = answer["result"]["operation"];
   EXPECT_EQ(operation, "o1");
 
   int progress = 0;
@@ -197,23 +193,17 @@ TEST_F(Server, OperationsOfTwoDevicesAreToldApart) {
   ASSERT_FALSE(device_a.empty());
   ASSERT_FALSE(device_b.empty());
 
-  manager->request(first, request(6, "device.run", {{"device", device_a}, {"action", "self_test"}}));
-  auto const answer_a = wait_answer(*manager, first, 6);
-  ASSERT_TRUE(answer_a.has_value());
-  ASSERT_TRUE(answer_a->contains("result")) << answer_a->dump();
-  std::string const operation_a = (*answer_a)["result"]["operation"];
+  auto const answer_a = call("device.run", {{"device", device_a}, {"action", "self_test"}}, first);
+  ASSERT_TRUE(answer_a.contains("result")) << answer_a.dump();
+  std::string const operation_a = answer_a["result"]["operation"];
 
-  manager->request(second, request(6, "device.run", {{"device", device_b}, {"action", "self_test"}}));
-  auto const answer_b = wait_answer(*manager, second, 6);
-  ASSERT_TRUE(answer_b.has_value());
-  ASSERT_TRUE(answer_b->contains("result")) << answer_b->dump();
-  std::string const operation_b = (*answer_b)["result"]["operation"];
+  auto const answer_b = call("device.run", {{"device", device_b}, {"action", "self_test"}}, second);
+  ASSERT_TRUE(answer_b.contains("result")) << answer_b.dump();
+  std::string const operation_b = answer_b["result"]["operation"];
   EXPECT_NE(operation_a, operation_b);
 
-  manager->request(second, request(7, "operation.cancel", {{"operation", operation_b}}));
-  auto const cancelled_b = wait_answer(*manager, second, 7);
-  ASSERT_TRUE(cancelled_b.has_value());
-  ASSERT_TRUE(cancelled_b->contains("result")) << cancelled_b->dump();
+  auto const cancelled_b = call("operation.cancel", {{"operation", operation_b}}, second);
+  ASSERT_TRUE(cancelled_b.contains("result")) << cancelled_b.dump();
   auto const done_b = wait_event(*manager, second, "operation.done");
   ASSERT_TRUE(done_b.has_value());
   EXPECT_EQ((*done_b)["operation"], operation_b);
@@ -225,10 +215,8 @@ TEST_F(Server, OperationsOfTwoDevicesAreToldApart) {
     EXPECT_NE(message.value("event", std::string{}), "operation.done") << message.dump();
   }
 
-  manager->request(first, request(7, "operation.cancel", {{"operation", operation_a}}));
-  auto const cancelled_a = wait_answer(*manager, first, 7);
-  ASSERT_TRUE(cancelled_a.has_value());
-  ASSERT_TRUE(cancelled_a->contains("result")) << cancelled_a->dump();
+  auto const cancelled_a = call("operation.cancel", {{"operation", operation_a}}, first);
+  ASSERT_TRUE(cancelled_a.contains("result")) << cancelled_a.dump();
   auto const done_a = wait_event(*manager, first, "operation.done");
   ASSERT_TRUE(done_a.has_value());
   EXPECT_EQ((*done_a)["operation"], operation_a);
@@ -236,20 +224,16 @@ TEST_F(Server, OperationsOfTwoDevicesAreToldApart) {
 }
 
 TEST_F(Server, CancelEndsARunningOperationAsCancelled) {
-  ClientId const client = hello();
+  client = hello();
   std::string const device = open_device(client, "sim:analyzer?speed=1"); // the self test takes 5 s
   ASSERT_FALSE(device.empty());
 
-  manager->request(client, request(6, "device.run", {{"device", device}, {"action", "self_test"}}));
-  auto const answer = wait_answer(*manager, client, 6);
-  ASSERT_TRUE(answer.has_value());
-  ASSERT_TRUE(answer->contains("result")) << answer->dump();
-  std::string const operation = (*answer)["result"]["operation"];
+  auto const answer = call("device.run", {{"device", device}, {"action", "self_test"}});
+  ASSERT_TRUE(answer.contains("result")) << answer.dump();
+  std::string const operation = answer["result"]["operation"];
 
-  manager->request(client, request(7, "operation.cancel", {{"operation", operation}}));
-  auto const cancelled = wait_answer(*manager, client, 7);
-  ASSERT_TRUE(cancelled.has_value());
-  ASSERT_TRUE(cancelled->contains("result")) << cancelled->dump();
+  auto const cancelled = call("operation.cancel", {{"operation", operation}});
+  ASSERT_TRUE(cancelled.contains("result")) << cancelled.dump();
 
   auto const done = wait_event(*manager, client, "operation.done");
   ASSERT_TRUE(done.has_value());
@@ -263,23 +247,19 @@ TEST_F(Server, AnyClientCancelsAnOperation) {
   ClientId const other = hello();
   std::string const device = open_device(starter, "sim:analyzer?speed=1"); // the self test takes 5 s
   ASSERT_FALSE(device.empty());
-  manager->request(starter, request(6, "device.run", {{"device", device}, {"action", "self_test"}}));
-  auto const started = wait_answer(*manager, starter, 6);
-  ASSERT_TRUE(started.has_value());
-  ASSERT_TRUE(started->contains("result")) << started->dump();
-  std::string const operation = (*started)["result"]["operation"];
+  auto const started = call("device.run", {{"device", device}, {"action", "self_test"}}, starter);
+  ASSERT_TRUE(started.contains("result")) << started.dump();
+  std::string const operation = started["result"]["operation"];
 
-  manager->request(other, request(7, "operation.cancel", {{"operation", operation}}));
-  auto const cancelled = wait_answer(*manager, other, 7);
-  ASSERT_TRUE(cancelled.has_value());
-  ASSERT_TRUE(cancelled->contains("result")) << cancelled->dump();
+  auto const cancelled = call("operation.cancel", {{"operation", operation}}, other);
+  ASSERT_TRUE(cancelled.contains("result")) << cancelled.dump();
   auto const done = wait_event(*manager, starter, "operation.done");
   ASSERT_TRUE(done.has_value());
   EXPECT_EQ((*done)["error"]["code"], "cancelled");
 }
 
 TEST_F(Server, ATextMessageThatIsNoObjectIsRefusedWithANullId) {
-  ClientId const client = hello();
+  client = hello();
   manager->request(client, nlohmann::json::array({request(3, "devices.list")}));
   auto const answer = next_message(*manager, client);
   ASSERT_TRUE(answer.has_value());
@@ -290,40 +270,34 @@ TEST_F(Server, ATextMessageThatIsNoObjectIsRefusedWithANullId) {
 }
 
 TEST_F(Server, HelloWithAnUnsupportedProtocolIsRefused) {
-  ClientId const client = manager->connect();
+  client = manager->connect();
   std::vector<nlohmann::json> const params{nlohmann::json{{"protocol", 1}}, nlohmann::json{{"protocol", "2"}},
                                            nlohmann::json{{"protocol", 4294967298}}};
   int id = 0;
   for(auto const &one : params) {
-    manager->request(client, request(++id, "hello", one));
-    auto const answer = wait_answer(*manager, client, id);
-    ASSERT_TRUE(answer.has_value());
-    ASSERT_TRUE(answer->contains("error")) << answer->dump();
-    EXPECT_EQ((*answer)["error"]["code"], "unsupported") << one.dump();
-    EXPECT_EQ((*answer)["error"]["message"], "this server speaks protocol 2");
+    auto const answer = call("hello", one);
+    ASSERT_TRUE(answer.contains("error")) << answer.dump();
+    EXPECT_EQ(answer["error"]["code"], "unsupported") << one.dump();
+    EXPECT_EQ(answer["error"]["message"], "this server speaks protocol 2");
   }
 }
 
 TEST_F(Server, AnUnknownMethodIsRefused) {
-  ClientId const client = hello();
+  client = hello();
   // The device is checked before the method name.
-  manager->request(client, request(2, "device.nope", {{"device", "d1"}}));
-  auto const answer = wait_answer(*manager, client, 2);
-  ASSERT_TRUE(answer.has_value());
-  ASSERT_TRUE(answer->contains("error")) << answer->dump();
-  EXPECT_EQ((*answer)["error"]["code"], "bad_request");
-  EXPECT_EQ((*answer)["error"]["message"], "there is no method device.nope");
+  auto const answer = call("device.nope", {{"device", "d1"}});
+  ASSERT_TRUE(answer.contains("error")) << answer.dump();
+  EXPECT_EQ(answer["error"]["code"], "bad_request");
+  EXPECT_EQ(answer["error"]["message"], "there is no method device.nope");
 
-  manager->request(client, request(3, "device.nope"));
-  auto const without_device = wait_answer(*manager, client, 3);
-  ASSERT_TRUE(without_device.has_value());
-  ASSERT_TRUE(without_device->contains("error")) << without_device->dump();
-  EXPECT_EQ((*without_device)["error"]["code"], "bad_request");
-  EXPECT_EQ((*without_device)["error"]["message"], "there is no device");
+  auto const without_device = call("device.nope");
+  ASSERT_TRUE(without_device.contains("error")) << without_device.dump();
+  EXPECT_EQ(without_device["error"]["code"], "bad_request");
+  EXPECT_EQ(without_device["error"]["message"], "there is no device");
 }
 
 TEST_F(Server, DeviceOpenRefusesAMissingBadOrUnknownAddress) {
-  ClientId const client = hello();
+  client = hello();
   struct Case {
     nlohmann::json params;
     std::string code;
@@ -337,17 +311,15 @@ TEST_F(Server, DeviceOpenRefusesAMissingBadOrUnknownAddress) {
   };
   int id = 1;
   for(auto const &one : refused) {
-    manager->request(client, request(++id, "device.open", one.params));
-    auto const answer = wait_answer(*manager, client, id);
-    ASSERT_TRUE(answer.has_value());
-    ASSERT_TRUE(answer->contains("error")) << one.params.dump();
-    EXPECT_EQ((*answer)["error"]["code"], one.code) << one.params.dump();
-    EXPECT_EQ((*answer)["error"]["message"], one.message) << one.params.dump();
+    auto const answer = call("device.open", one.params);
+    ASSERT_TRUE(answer.contains("error")) << one.params.dump();
+    EXPECT_EQ(answer["error"]["code"], one.code) << one.params.dump();
+    EXPECT_EQ(answer["error"]["message"], one.message) << one.params.dump();
   }
 }
 
 TEST_F(Server, EveryDeviceMethodOnAnUnknownDeviceIsRefusedWithNoSuchDevice) {
-  ClientId const client = hello();
+  client = hello();
   std::set<std::string> const names_none{
       "hello",           "devices.discover",     "devices.list",         "device.open",           "operation.cancel",
       "monitor.logs",    "monitor.delete",       "recordings.list",      "recordings.delete",     "run.profiles",
@@ -367,7 +339,7 @@ TEST_F(Server, EveryDeviceMethodOnAnUnknownDeviceIsRefusedWithNoSuchDevice) {
 }
 
 TEST_F(Server, DeviceWatchRefusesBadStreams) {
-  ClientId const client = hello();
+  client = hello();
   std::string const device = open_device(client, "sim:analyzer?speed=1000");
   ASSERT_FALSE(device.empty());
   std::vector<std::pair<nlohmann::json, std::string>> const refused{
@@ -381,17 +353,15 @@ TEST_F(Server, DeviceWatchRefusesBadStreams) {
     for(auto const &[key, value] : extra.items()) {
       params[key] = value;
     }
-    manager->request(client, request(++id, "device.watch", params));
-    auto const answer = wait_answer(*manager, client, id);
-    ASSERT_TRUE(answer.has_value());
-    ASSERT_TRUE(answer->contains("error")) << params.dump();
-    EXPECT_EQ((*answer)["error"]["code"], "bad_request") << params.dump();
-    EXPECT_EQ((*answer)["error"]["message"], message) << params.dump();
+    auto const answer = call("device.watch", params);
+    ASSERT_TRUE(answer.contains("error")) << params.dump();
+    EXPECT_EQ(answer["error"]["code"], "bad_request") << params.dump();
+    EXPECT_EQ(answer["error"]["message"], message) << params.dump();
   }
 }
 
 TEST_F(Server, DeviceReadRefusesBadParameters) {
-  ClientId const client = hello();
+  client = hello();
   std::string const device = open_device(client, "sim:analyzer?speed=1000");
   ASSERT_FALSE(device.empty());
   std::vector<std::pair<nlohmann::json, std::string>> const refused{
@@ -405,17 +375,15 @@ TEST_F(Server, DeviceReadRefusesBadParameters) {
     for(auto const &[key, value] : extra.items()) {
       params[key] = value;
     }
-    manager->request(client, request(++id, "device.read", params));
-    auto const answer = wait_answer(*manager, client, id);
-    ASSERT_TRUE(answer.has_value());
-    ASSERT_TRUE(answer->contains("error")) << params.dump();
-    EXPECT_EQ((*answer)["error"]["code"], "bad_request") << params.dump();
-    EXPECT_EQ((*answer)["error"]["message"], message) << params.dump();
+    auto const answer = call("device.read", params);
+    ASSERT_TRUE(answer.contains("error")) << params.dump();
+    EXPECT_EQ(answer["error"]["code"], "bad_request") << params.dump();
+    EXPECT_EQ(answer["error"]["message"], message) << params.dump();
   }
 }
 
 TEST_F(Server, DeviceWriteRefusesBadChanges) {
-  ClientId const client = hello();
+  client = hello();
   std::string const device = open_device(client, "sim:analyzer?speed=1000");
   ASSERT_FALSE(device.empty());
   std::vector<std::pair<nlohmann::json, std::string>> const refused{
@@ -428,26 +396,22 @@ TEST_F(Server, DeviceWriteRefusesBadChanges) {
     for(auto const &[key, value] : extra.items()) {
       params[key] = value;
     }
-    manager->request(client, request(++id, "device.write", params));
-    auto const answer = wait_answer(*manager, client, id);
-    ASSERT_TRUE(answer.has_value());
-    ASSERT_TRUE(answer->contains("error")) << params.dump();
-    EXPECT_EQ((*answer)["error"]["code"], "bad_request") << params.dump();
-    EXPECT_EQ((*answer)["error"]["message"], message) << params.dump();
+    auto const answer = call("device.write", params);
+    ASSERT_TRUE(answer.contains("error")) << params.dump();
+    EXPECT_EQ(answer["error"]["code"], "bad_request") << params.dump();
+    EXPECT_EQ(answer["error"]["message"], message) << params.dump();
   }
 }
 
 TEST_F(Server, AWriteEntryTheDeviceCannotTakeIsRejectedWithItsReason) {
-  ClientId const client = hello();
+  client = hello();
   std::string const device = open_device(client, "sim:analyzer?speed=1000");
   ASSERT_FALSE(device.empty());
   nlohmann::json const changes = nlohmann::json::array(
       {nlohmann::json::array({"noise_floor", -100}), nlohmann::json::array({"tone.level", "loud"}), nlohmann::json::array({"volume", 1})});
-  manager->request(client, request(70, "device.write", {{"device", device}, {"changes", changes}}));
-  auto const answer = wait_answer(*manager, client, 70);
-  ASSERT_TRUE(answer.has_value());
-  ASSERT_TRUE(answer->contains("result")) << answer->dump();
-  auto const &results = (*answer)["result"]["results"];
+  auto const answer = call("device.write", {{"device", device}, {"changes", changes}});
+  ASSERT_TRUE(answer.contains("result")) << answer.dump();
+  auto const &results = answer["result"]["results"];
   ASSERT_EQ(results.size(), 3U);
   for(auto const &result : results) {
     EXPECT_EQ(result["outcome"], "rejected") << result.dump();
@@ -455,11 +419,11 @@ TEST_F(Server, AWriteEntryTheDeviceCannotTakeIsRejectedWithItsReason) {
   }
   EXPECT_EQ(results[0]["message"], "read-only");
   EXPECT_EQ(results[2]["message"], "not a parameter of this device");
-  EXPECT_TRUE((*answer)["result"]["changed"].empty());
+  EXPECT_TRUE(answer["result"]["changed"].empty());
 }
 
 TEST_F(Server, DeviceRunRefusesABadActionOrArguments) {
-  ClientId const client = hello();
+  client = hello();
   std::string const device = open_device(client, "sim:analyzer?speed=1000");
   ASSERT_FALSE(device.empty());
   std::vector<std::pair<nlohmann::json, std::string>> const refused{
@@ -469,32 +433,28 @@ TEST_F(Server, DeviceRunRefusesABadActionOrArguments) {
   };
   int id = 1;
   for(auto const &[params, message] : refused) {
-    manager->request(client, request(++id, "device.run", params));
-    auto const answer = wait_answer(*manager, client, id);
-    ASSERT_TRUE(answer.has_value());
-    ASSERT_TRUE(answer->contains("error")) << params.dump();
-    EXPECT_EQ((*answer)["error"]["code"], "bad_request") << params.dump();
-    EXPECT_EQ((*answer)["error"]["message"], message) << params.dump();
+    auto const answer = call("device.run", params);
+    ASSERT_TRUE(answer.contains("error")) << params.dump();
+    EXPECT_EQ(answer["error"]["code"], "bad_request") << params.dump();
+    EXPECT_EQ(answer["error"]["message"], message) << params.dump();
   }
 }
 
 TEST_F(Server, DeviceRunRefusesAnArgumentThatDoesNotConvert) {
-  ClientId const client = hello();
+  client = hello();
   std::string const device = open_device(client, "sim:analyzer?speed=1000");
   ASSERT_FALSE(device.empty());
   // `self_test` takes no arguments.
   nlohmann::json const params{{"device", device}, {"action", "self_test"}, {"arguments", {{"x", {{"foo", 1}}}}}};
-  manager->request(client, request(3, "device.run", params));
-  auto const answer = wait_answer(*manager, client, 3);
-  ASSERT_TRUE(answer.has_value());
-  ASSERT_TRUE(answer->contains("error")) << answer->dump();
-  EXPECT_EQ((*answer)["error"]["code"], "invalid_argument");
-  EXPECT_EQ((*answer)["error"]["message"], "an object value is {\"base64\": ...} or a table");
-  EXPECT_FALSE((*answer)["error"].contains("target"));
+  auto const answer = call("device.run", params);
+  ASSERT_TRUE(answer.contains("error")) << answer.dump();
+  EXPECT_EQ(answer["error"]["code"], "invalid_argument");
+  EXPECT_EQ(answer["error"]["message"], "an object value is {\"base64\": ...} or a table");
+  EXPECT_FALSE(answer["error"].contains("target"));
 }
 
 TEST_F(Server, OperationCancelRefusesAMissingOrUnknownOperation) {
-  ClientId const client = hello();
+  client = hello();
   std::vector<std::pair<nlohmann::json, std::string>> const refused{
       {nlohmann::json::object(), "there is no operation"},
       {nlohmann::json{{"operation", 5}}, "there is no operation"},
@@ -502,22 +462,18 @@ TEST_F(Server, OperationCancelRefusesAMissingOrUnknownOperation) {
   };
   int id = 1;
   for(auto const &[params, message] : refused) {
-    manager->request(client, request(++id, "operation.cancel", params));
-    auto const answer = wait_answer(*manager, client, id);
-    ASSERT_TRUE(answer.has_value());
-    ASSERT_TRUE(answer->contains("error")) << params.dump();
-    EXPECT_EQ((*answer)["error"]["code"], "bad_request") << params.dump();
-    EXPECT_EQ((*answer)["error"]["message"], message) << params.dump();
+    auto const answer = call("operation.cancel", params);
+    ASSERT_TRUE(answer.contains("error")) << params.dump();
+    EXPECT_EQ(answer["error"]["code"], "bad_request") << params.dump();
+    EXPECT_EQ(answer["error"]["message"], message) << params.dump();
   }
 }
 
 TEST_F(Server, ParamsThatAreNoObjectAreRefused) {
-  ClientId const client = hello();
+  client = hello();
   for(auto const &params : {nlohmann::json::array({1}), nlohmann::json("x"), nlohmann::json()}) {
-    manager->request(client, request(100, "devices.list", params));
-    auto const answer = wait_answer(*manager, client, 100);
-    ASSERT_TRUE(answer.has_value());
-    EXPECT_EQ((*answer)["error"]["message"], "params is not an object") << answer->dump();
+    auto const answer = call("devices.list", params);
+    EXPECT_EQ(answer["error"]["message"], "params is not an object") << answer.dump();
   }
 }
 

@@ -29,15 +29,10 @@ Json flat_line() { return Json::parse(R"({"id":"L1","kind":"upper","unit":"dBm",
 
 class Monitoring : public SimAnalyzer {
 protected:
-  void write(Json changes) {
-    auto const answer = call("device.write", {{"changes", std::move(changes)}}, client);
-    ASSERT_TRUE(answer.contains("result")) << answer.dump();
-  }
-
   /** A sweep around the tone alone. */
   void open_at_the_tone(std::string const &options = "speed=100") {
     open(options);
-    write(Json::array({Json::array({"sweep.center", tone_hz}), Json::array({"sweep.span", 1e6})}));
+    write({{"sweep.center", tone_hz}, {"sweep.span", 1e6}});
   }
 
   Json start(Json params = {{"threshold", threshold_dbm}}) {
@@ -118,7 +113,7 @@ TEST_F(Monitoring, AChangeOfSettingsEndsTheEventAndIsNoted) {
   open_at_the_tone();
   auto const name = start()["result"]["name"].get<std::string>();
   ASSERT_FALSE(status(has_signal).is_null());
-  write(Json::array({Json::array({"sweep.center", 300.5e6})})); // no tone there
+  write({{"sweep.center", 300.5e6}}); // no tone there
   auto const monitor = status([](Json const &one) { return one["events"].size() >= 2; });
   ASSERT_FALSE(monitor.is_null());
   EXPECT_FALSE(monitor["events"][0]["end"].is_null());
@@ -133,7 +128,7 @@ TEST_F(Monitoring, AnEventThatCannotBeWrittenStaysReported) {
   auto const file = data.path / "rfbench" / "monitors" / (name + ".jsonl");
   std::filesystem::remove(file);
   std::filesystem::create_directory(file); // nothing can be appended to it
-  write(Json::array({Json::array({"sweep.center", 300.5e6})}));
+  write({{"sweep.center", 300.5e6}});
   auto const ended = status([](Json const &one) { return one["events"].size() >= 2; });
   ASSERT_FALSE(ended.is_null());
   auto const sweeps = ended["sweeps"].get<int>();

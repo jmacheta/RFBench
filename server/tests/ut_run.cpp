@@ -72,11 +72,6 @@ struct Result {
 
 class MeasurementRun : public SimAnalyzer {
 protected:
-  void write(Json changes) {
-    auto const answer = call("device.write", {{"changes", std::move(changes)}}, client);
-    EXPECT_TRUE(answer.contains("result")) << answer.dump();
-  }
-
   // Every value the device has, read from it.
   Json settings(ClientId const &who) { return call("device.read", {{"ids", Json::array()}, {"refresh", true}}, who)["result"]["values"]; }
   Json settings() { return settings(client); }
@@ -147,7 +142,7 @@ protected:
 
 TEST_F(MeasurementRun, AHarmonicOverItsLimitFailsWithItsLevelMarginAndNumber) {
   open();
-  write(Json::array({Json::array({"tone.harmonics", -10.0})}));
+  write({{"tone.harmonics", -10.0}});
   auto const run = this->run(harmonic_profile(-60, false));
   ASSERT_EQ(run["state"], "done") << run.dump();
   EXPECT_EQ(run["passed"], false);
@@ -185,7 +180,7 @@ TEST_F(MeasurementRun, AHarmonicOverItsLimitFailsWithItsLevelMarginAndNumber) {
 
 TEST_F(MeasurementRun, APulsedEmissionFailsThePrescanAndPassesMeasuredAgain) {
   open();
-  write(Json::array({Json::array({"tone.harmonics", -10.0}), Json::array({"tone.pulse.duty", 10.0})}));
+  write({{"tone.harmonics", -10.0}, {"tone.pulse.duty", 10.0}});
   auto const run = this->run(harmonic_profile(-55));
   ASSERT_EQ(run["state"], "done") << run.dump();
   ASSERT_EQ(run["emissions"].size(), 2U) << run.dump();
@@ -206,7 +201,7 @@ TEST_F(MeasurementRun, APulsedEmissionFailsThePrescanAndPassesMeasuredAgain) {
 
 TEST_F(MeasurementRun, TheFinalLevelColoursThePieceAndEachPieceHasItsOwnState) {
   open();
-  write(Json::array({Json::array({"tone.harmonics", -10.0}), Json::array({"tone.pulse.duty", 10.0})}));
+  write({{"tone.harmonics", -10.0}, {"tone.pulse.duty", 10.0}});
   // The second harmonic pulses 5 dB over the limit and is 5 dB under it measured again; 250 to 260 MHz holds noise alone.
   auto const run = this->run(
       profile(Json::array({sweep("high", 150e6, 260e6), remeasure()}), Json::array({flat_limit(150e6, 250e6, -55), flat_limit(250e6, 260e6, -40)})),
@@ -221,7 +216,7 @@ TEST_F(MeasurementRun, TheFinalLevelColoursThePieceAndEachPieceHasItsOwnState) {
 
 TEST_F(MeasurementRun, ASteadyEmissionIsMeasuredAgainInZeroSpan) {
   open();
-  write(Json::array({Json::array({"tone.harmonics", -10.0})}));
+  write({{"tone.harmonics", -10.0}});
   auto const run = this->run(harmonic_profile(-60));
   ASSERT_EQ(run["state"], "done") << run.dump();
   ASSERT_EQ(run["emissions"].size(), 2U);
@@ -231,7 +226,7 @@ TEST_F(MeasurementRun, ASteadyEmissionIsMeasuredAgainInZeroSpan) {
 
 TEST_F(MeasurementRun, APowerStepGivesTheReferenceOfLimitsInDbc) {
   open();
-  write(Json::array({Json::array({"tone.harmonics", -10.0})}));
+  write({{"tone.harmonics", -10.0}});
   auto const run = this->run(profile(Json::array({power_step(), sweep("high", 150e6, 250e6)}), Json::array({flat_limit(30e6, 1e9, -20, "dBc")})));
   ASSERT_EQ(run["state"], "done") << run.dump();
   auto const power = step_of(run, "power");
@@ -246,7 +241,7 @@ TEST_F(MeasurementRun, APowerStepGivesTheReferenceOfLimitsInDbc) {
 
 TEST_F(MeasurementRun, ALimitInDbcBelowTheCarrierIsJudged) {
   open();
-  write(Json::array({Json::array({"tone.harmonics", -10.0})}));
+  write({{"tone.harmonics", -10.0}});
   auto const run = this->run(profile(Json::array({power_step(), sweep("high", 150e6, 250e6)}), Json::array({flat_limit(30e6, 1e9, -5, "dBc")})));
   ASSERT_EQ(run["state"], "done") << run.dump();
   EXPECT_NEAR(run["limits"][0]["y"].get<double>(), tone_dbm - 5, 0.05);
@@ -256,7 +251,7 @@ TEST_F(MeasurementRun, ALimitInDbcBelowTheCarrierIsJudged) {
 
 TEST_F(MeasurementRun, LimitsInDbmHoldOnAStreamInDbuv) {
   open();
-  write(Json::array({Json::array({"tone.harmonics", -10.0}), Json::array({"unit.power", "dBµV"})}));
+  write({{"tone.harmonics", -10.0}, {"unit.power", "dBµV"}});
   auto const run = this->run(harmonic_profile(-60, false));
   ASSERT_EQ(run["state"], "done") << run.dump();
   EXPECT_EQ(run["unit"], "dBµV");
@@ -267,7 +262,7 @@ TEST_F(MeasurementRun, LimitsInDbmHoldOnAStreamInDbuv) {
 
 TEST_F(MeasurementRun, LimitsInDbuvHoldOnAStreamInDbmAndInWatt) {
   open();
-  write(Json::array({Json::array({"tone.harmonics", -10.0}), Json::array({"unit.power", "W"})}));
+  write({{"tone.harmonics", -10.0}, {"unit.power", "W"}});
   auto const run = this->run(profile(Json::array({sweep("high", 150e6, 250e6)}), Json::array({flat_limit(30e6, 1e9, -60 + 106.99, "dBµV")})));
   ASSERT_EQ(run["state"], "done") << run.dump();
   EXPECT_NEAR(run["limits"][0]["y"].get<double>(), 1e-9, 1e-12); // -60 dBm
@@ -316,7 +311,7 @@ TEST_F(MeasurementRun, TheResultHasAtMost32768PointsAscendingWithGapsBetweenWind
 
 TEST_F(MeasurementRun, SweepsAreCombinedByTheServerWhileTheDeviceClearsAndWrites) {
   open();
-  write(Json::array({Json::array({"trace[1].mode", "max_hold"}), Json::array({"detector", "sample"})}));
+  write({{"trace[1].mode", "max_hold"}, {"detector", "sample"}});
   auto const noise = [](std::string const &mode, int sweeps) {
     return sweep(mode, 300e6, 350e6, {{"detector", "sample"}, {"trace_mode", mode}, {"sweeps", sweeps}});
   };
@@ -337,8 +332,7 @@ TEST_F(MeasurementRun, SweepsAreCombinedByTheServerWhileTheDeviceClearsAndWrites
 
 TEST_F(MeasurementRun, TheSettingsAreAsBeforeAfterAWholeRun) {
   open();
-  write(Json::array({Json::array({"ref_level", -10.0}), Json::array({"trace[1].mode", "average"}), Json::array({"detector", "sample"}),
-                     Json::array({"tone.harmonics", -10.0})}));
+  write({{"ref_level", -10.0}, {"trace[1].mode", "average"}, {"detector", "sample"}, {"tone.harmonics", -10.0}});
   auto const before = settings();
   auto const run = this->run(harmonic_profile(-60));
   ASSERT_EQ(run["state"], "done") << run.dump();
@@ -375,7 +369,7 @@ TEST_F(MeasurementRun, EverySweepOfTheDeviceCounts) {
 
 TEST_F(MeasurementRun, StopKeepsWhatWasMeasuredAndContinueMeasuresTheRest) {
   open("speed=1");
-  write(Json::array({Json::array({"ref_level", -10.0}), Json::array({"sweep_time.auto", false}), Json::array({"sweep_time", 0.05})}));
+  write({{"ref_level", -10.0}, {"sweep_time.auto", false}, {"sweep_time", 0.05}});
   auto const before = settings();
   ASSERT_TRUE(start(slow_profile()).contains("result"));
   ASSERT_FALSE(status([](Json const &run) { return run["steps"][1]["sweep"] >= 2; }, client).is_null());
@@ -404,13 +398,13 @@ TEST_F(MeasurementRun, StopKeepsWhatWasMeasuredAndContinueMeasuresTheRest) {
 
 TEST_F(MeasurementRun, AStepMeasuredAgainChangesItsResultAlone) {
   open();
-  write(Json::array({Json::array({"tone.harmonics", -10.0})}));
+  write({{"tone.harmonics", -10.0}});
   auto const run = this->run(
       profile(Json::array({sweep("low", 150e6, 250e6), sweep("high", 250e6, 350e6), remeasure()}), Json::array({flat_limit(30e6, 1e9, -60)})));
   ASSERT_EQ(run["state"], "done") << run.dump();
   ASSERT_EQ(run["emissions"].size(), 2U);
   auto const kept = run["emissions"][1];
-  write(Json::array({Json::array({"tone.harmonics", -30.0})}));
+  write({{"tone.harmonics", -30.0}});
   ASSERT_TRUE(call("run.continue", {{"steps", {"low"}}}, client).contains("result"));
   auto const again = ended();
   ASSERT_EQ(again["state"], "done") << again.dump();
@@ -529,7 +523,7 @@ TEST_F(MeasurementRun, AShutdownEndsARunUnderWay) {
 
 TEST_F(MeasurementRun, TheStartersLevelOffsetIsInTheLevelsAndTheResultOnce) {
   open();
-  write(Json::array({Json::array({"tone.harmonics", -10.0})}));
+  write({{"tone.harmonics", -10.0}});
   ASSERT_TRUE(call("measure.set", {{"stream", "spectrum"}, {"level_offset", -20.0}}, client).contains("result"));
   auto const run = this->run(harmonic_profile(-66, false));
   ASSERT_EQ(run["state"], "done") << run.dump();
@@ -564,7 +558,7 @@ TEST_F(MeasurementRun, TheOccupiedBandwidthFitsTheChannelAndNotTheBand) {
 
 TEST_F(MeasurementRun, OnAboveTakesTheMeanOverTheBurstAlone) {
   open();
-  write(Json::array({Json::array({"tone.harmonics", -10.0}), Json::array({"tone.pulse.duty", 10.0})}));
+  write({{"tone.harmonics", -10.0}, {"tone.pulse.duty", 10.0}});
   auto again = remeasure();
   again["on_above"] = -26;
   auto const run = this->run(profile(Json::array({sweep("high", 150e6, 250e6), again}), Json::array({flat_limit(30e6, 1e9, -55)})));
@@ -603,11 +597,11 @@ TEST_F(MeasurementRun, AStepWarnsOfAWideRbwAndOfNoiseNearTheLimit) {
 
 TEST_F(MeasurementRun, AStepMeasuredAgainDropsItsWarnings) {
   open();
-  write(Json::array({Json::array({"tone.level", -5.0})}));
+  write({{"tone.level", -5.0}});
   auto const run = this->run(profile(Json::array({sweep("tone", 90e6, 110e6)}), Json::array({flat_limit(30e6, 7e9, 0)})));
   ASSERT_EQ(run["state"], "done") << run.dump();
   EXPECT_FALSE(step_of(run, "tone")["warnings"].empty()) << run.dump();
-  write(Json::array({Json::array({"tone.level", -40.0})}));
+  write({{"tone.level", -40.0}});
   ASSERT_TRUE(call("run.continue", {{"steps", {"tone"}}}, client).contains("result"));
   auto const again = ended();
   EXPECT_EQ(step_of(again, "tone")["warnings"], Json::array()) << again.dump();
@@ -684,7 +678,7 @@ TEST_F(MeasurementRun, MalformedRequestsAreRefusedWithTheStepAndField) {
   EXPECT_EQ(refusal(good, {{"start", 1e9}}), "the overall window leaves nothing to measure");
   EXPECT_EQ(call("run.start", {{"stream", "nothing"}, {"profile", good}}, client)["error"].value("message", ""),
             "stream names no trace stream of " + device);
-  write(Json::array({Json::array({"mode", "iq"})}));
+  write({{"mode", "iq"}});
   EXPECT_EQ(call("run.start", {{"stream", "rx"}, {"profile", good}}, client)["error"].value("code", ""), "unsupported");
 }
 
@@ -700,7 +694,7 @@ constexpr char const *summed = "summed from 10 kHz, a pulsed signal may read hig
 
 TEST_F(MeasurementRun, SweptWith10KHzThroughoutTonesReadAndJudgeAsWithTheProfilesRbw) {
   open();
-  write(Json::array({Json::array({"tone.harmonics", -10.0})}));
+  write({{"tone.harmonics", -10.0}});
   for(double const level : {-40.0, -49.0, -51.0}) {
     auto const usual = run(spurious(level));
     auto const one_rbw = run(spurious(level), {{"rbw", "single"}});
