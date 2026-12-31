@@ -653,8 +653,9 @@ std::vector<double> widths_of(Json const &profile) {
     double const least = one.contains("above") ? one["above"].get<double>() + 1 : one.value("min", 1.0);
     double const most = one.contains("below") ? one["below"].get<double>() - 1 : one.value("max", 2e9);
     std::vector<double> out{most};
-    for(double width = least; width < most; width *= 1.1) {
+    for(double width = least; width < most;) {
       out.push_back(width);
+      width *= 1.1;
     }
     return out;
   }

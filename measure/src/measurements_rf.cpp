@@ -266,6 +266,31 @@ LimitSegment piece_of(Limit const &limit, Interval const &window, Anchor const &
   return {.from = window.from, .to = window.to, .y = near, .y2 = far, .margin = margin};
 }
 
+// What of a segment the sweep holds.
+struct Sight {
+  bool partly = false; // some of it is outside the span
+  bool narrow = false; // narrower than its bandwidth
+  bool hidden = false; // some of it is in the line at 0 Hz
+  bool inside = false; // some of it is in the span
+};
+
+/** Why a segment's row has no whole verdict. */
+void explain_segment(Row &row, Sight const &sight) {
+  if(!row.margin.has_value()) {
+    if(sight.narrow) {
+      row.reason = "narrower than its bandwidth";
+    } else if(sight.hidden) {
+      row.reason = "hidden by the line at 0 Hz";
+    } else {
+      row.reason = sight.inside ? "no points" : "outside span";
+    }
+  } else if(sight.partly || sight.hidden) {
+    // A part that was not seen can fail, so only a failure is a verdict there.
+    row.partial = true;
+    row.reason = sight.partly ? "partly outside span" : "partly hidden by the line at 0 Hz";
+  }
+}
+
 /** The worst point of one limit of the mask into `row`, and its line into the art. */
 void judge_segment(MeasurementResult &out, Art const &before, Row &row, Integrated const &levels, Limit const &segment, Anchor const &anchor) {
   Prepared const &prepared = *levels.prepared;
@@ -305,18 +330,8 @@ void judge_segment(MeasurementResult &out, Art const &before, Row &row, Integrat
   }
   if(!row.margin.has_value()) {
     row.limit = limit_of(segment, segment.start, anchor.reference);
-    if(narrow) {
-      row.reason = "narrower than its bandwidth";
-    } else if(hidden) {
-      row.reason = "hidden by the line at 0 Hz";
-    } else {
-      row.reason = inside ? "no points" : "outside span";
-    }
-  } else if(partly || hidden) {
-    // A part that was not seen can fail, so only a failure is a verdict there.
-    row.partial = true;
-    row.reason = partly ? "partly outside span" : "partly hidden by the line at 0 Hz";
   }
+  explain_segment(row, {.partly = partly, .narrow = narrow, .hidden = hidden, .inside = inside});
 }
 
 // One spurious emission.
@@ -343,24 +358,24 @@ struct Search {
   [[nodiscard]] bool anchored(Limit const &range) const { return range.from == "zero" || carrier.has_value(); }
   [[nodiscard]] double reference() const { return carrier.has_value() ? carrier->level : 0; }
 
-  std::vector<std::size_t> owner = {}; // per point, see assign_owners
+  std::vector<std::size_t> owner = {}; // NOLINT(readability-redundant-member-init): GCC wants it; see assign_owners
 
   /** Per point the range with the lowest limit among those holding it; the number of ranges where none does. */
   void assign_owners() {
-    std::vector<double> const &xs = input.prepared.x;
-    owner.assign(xs.size(), ranges.size());
-    std::vector<double> lowest(xs.size(), std::numeric_limits<double>::infinity());
+    std::vector<double> const &places = input.prepared.x;
+    owner.assign(places.size(), ranges.size());
+    std::vector<double> lowest(places.size(), std::numeric_limits<double>::infinity());
     for(std::size_t index = 0; index < ranges.size(); ++index) {
       Limit const &range = ranges[index];
       if(!anchored(range)) {
         continue;
       }
       for(Interval const &window : windows_of(range, {.centre = carrier_x, .width = width})) {
-        for(std::size_t point = 0; point < xs.size(); ++point) {
-          if(!window.contains(xs[point])) {
+        for(std::size_t point = 0; point < places.size(); ++point) {
+          if(!window.contains(places[point])) {
             continue;
           }
-          double const limit = range.level_at(distance_of(range, xs[point], carrier_x, width)) + (range.unit == "dBc" ? reference() : 0);
+          double const limit = range.level_at(distance_of(range, places[point], carrier_x, width)) + (range.unit == "dBc" ? reference() : 0);
           if(limit < lowest[point]) {
             owner[point] = index;
             lowest[point] = limit;
@@ -387,6 +402,30 @@ struct Search {
     return out;
   }
 
+  // The points of a range beside the excluded one, those in the line at 0 Hz, and whether one has no value.
+  struct Points {
+    std::size_t all = 0;
+    std::size_t hidden = 0;
+    bool holed = false;
+  };
+  [[nodiscard]] Points points_in(std::vector<Interval> const &windows) const {
+    Prepared const &prepared = input.prepared;
+    Points out;
+    for(Interval const &window : windows) {
+      for(std::size_t point = 0; point < prepared.x.size(); ++point) {
+        if(!window.contains(prepared.x[point])) {
+          continue;
+        }
+        out.holed = out.holed || std::isnan(prepared.power[point]);
+        if(!excludes(prepared.x[point])) {
+          ++out.all;
+          out.hidden += point < prepared.hidden ? 1U : 0U;
+        }
+      }
+    }
+    return out;
+  }
+
   /** Why the range has no whole verdict, "" when it has. */
   [[nodiscard]] std::string unseen(Limit const &range) const {
     if(!anchored(range) || (range.unit == "dBc" && !carrier.has_value())) {
@@ -395,25 +434,14 @@ struct Search {
     Prepared const &prepared = input.prepared;
     std::size_t outside = 0;
     std::size_t partly = 0;
-    bool holed = false;
     bool left = false; // something is left of it beside the excluded range
-    std::size_t points = 0;
-    std::size_t hidden = 0;
     auto const windows = windows_of(range, {.centre = carrier_x, .width = width});
     for(Interval const &window : windows) {
       outside += window.to < prepared.x_min || window.from > prepared.x_max ? 1U : 0U;
       partly += window.from < prepared.x_min || window.to > prepared.x_max ? 1U : 0U;
       left = left || !searched(window).empty();
-      for(std::size_t point = 0; point < prepared.x.size(); ++point) {
-        if(window.contains(prepared.x[point])) {
-          holed = holed || std::isnan(prepared.power[point]);
-          if(!excludes(prepared.x[point])) {
-            ++points;
-            hidden += point < prepared.hidden ? 1U : 0U;
-          }
-        }
-      }
     }
+    auto const [points, hidden, holed] = points_in(windows);
     if(outside == windows.size()) {
       return "outside span";
     }

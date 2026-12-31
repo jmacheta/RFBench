@@ -714,8 +714,9 @@ void run_toi(MeasurementResult &out, MeasurementSpec const &spec, MeasurementInp
     out.warnings.emplace_back("the tones are equal");
     return;
   }
+  constexpr double product_spacings = 1.5;
   // 2f1 − f2 is known to one and a half spacings; half a tone spacing away is the tone's side.
-  intermod.window = std::min(std::max(intermod.window, 1.5 * spacing_of(prepared)), std::nextafter((high.x - low.x) / 2, 0.0));
+  intermod.window = std::min(std::max(intermod.window, product_spacings * spacing_of(prepared)), std::nextafter((high.x - low.x) / 2, 0.0));
   run_toi_side(out, intermod, {.name = "lower", .expected = (2 * low.x) - high.x, .near_level = low.level, .far_level = high.level});
   run_toi_side(out, intermod, {.name = "upper", .expected = (2 * high.x) - low.x, .near_level = high.level, .far_level = low.level});
   auto const sides_of = [&out](Bound bound) {

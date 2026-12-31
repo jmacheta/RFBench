@@ -268,7 +268,7 @@ std::optional<std::string> check_cnr(MeasurementSpec const &spec) {
 
 std::optional<std::string> check_obw(MeasurementSpec const &spec) {
   constexpr double all = 100;
-  if(auto const percent = optional_field(spec, "percent"); percent.has_value() && !(*percent > 0 && *percent < all)) {
+  if(auto const percent = optional_field(spec, "percent"); percent.has_value() && (*percent <= 0 || *percent >= all)) {
     return "measurement: percent is not between 0 and 100";
   }
   return std::nullopt;
