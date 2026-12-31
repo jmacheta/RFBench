@@ -166,7 +166,9 @@ WriteResult SimDevice::apply_change(Schema const &schema, Id const &id, Value co
     return write_cable_gain(id, number.value_or(0));
   }
   if(id == "mode") {
-    mode = mode_from(std::get<std::string>(value));
+    Mode const wanted = mode_from(std::get<std::string>(value));
+    generator_output = generator_output && wanted == mode; // an output never comes on by itself
+    mode = wanted;
     return WriteResult{.id = id, .outcome = Outcome::applied, .value = value, .message = ""};
   }
   Value const taken = nearest_allowed(value, *find_parameter(schema.parameters, id));
