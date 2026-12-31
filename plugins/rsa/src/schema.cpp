@@ -323,11 +323,10 @@ Schema RsaDevice::build_schema(bool every_sweep_setting) const {
   list.push_back(make("status.alignment_needed", "Alignment needed", "the library asks for an alignment (always true after the preset).",
                       Type::boolean, Access::read, "", false, ""));
   add_reference_parameters(list);
-  if(!every_sweep_setting) { // a zero span is one IQ block: no window or VBW, but a sweep time
-    std::erase_if(list, [this](Parameter const &parameter) {
-      Id const &id = parameter.id;
-      return zero_span ? id == "window" || id == "vbw" || id == "vbw.enabled" : id == "sweep_time";
-    });
+  // A zero span is one IQ block: no window or VBW. The sweep time stays: a measurement run asks for it before it is in zero span.
+  if(zero_span && !every_sweep_setting) {
+    std::erase_if(list,
+                  [](Parameter const &parameter) { return parameter.id == "window" || parameter.id == "vbw" || parameter.id == "vbw.enabled"; });
   }
   // The web UI places the untagged parameters in its chips by these groups; the rest is setup.
   for(Parameter &parameter : list) {

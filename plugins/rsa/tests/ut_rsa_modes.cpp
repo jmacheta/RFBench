@@ -125,12 +125,10 @@ TEST_F(Rsa, TheReferenceLevelIsInDbmWhereTheUnitIsNotOffered) {
 TEST_F(Rsa, AZeroSpanOffersOnlyWhatItsIqBlockTakes) {
   open();
   auto const offered = [this](std::string_view id) { return parameter_of(dev().schema(), id) != nullptr; };
-  EXPECT_FALSE(offered("sweep_time"));
   EXPECT_TRUE(offered("window"));
   auto report = written({{Id{"sweep.span"}, Value{0.0}}, {Id{"sweep_time"}, Value{0.2}}});
   EXPECT_TRUE(report.schema_changed);
   EXPECT_EQ(result_for(report, "sweep_time").outcome, Outcome::applied) << result_for(report, "sweep_time").message;
-  EXPECT_TRUE(offered("sweep_time"));
   EXPECT_FALSE(offered("window"));
   EXPECT_FALSE(offered("vbw"));
   EXPECT_FALSE(offered("vbw.enabled"));
@@ -140,7 +138,7 @@ TEST_F(Rsa, AZeroSpanOffersOnlyWhatItsIqBlockTakes) {
   report = written({{Id{"sweep.span"}, Value{40e6}}, {Id{"rbw"}, Value{100e3}}, {Id{"window"}, Value{std::string{"hann"}}}});
   EXPECT_TRUE(report.schema_changed);
   EXPECT_EQ(result_for(report, "window").outcome, Outcome::applied) << result_for(report, "window").message;
-  EXPECT_FALSE(offered("sweep_time"));
+  EXPECT_TRUE(offered("window"));
 }
 
 TEST_F(Rsa, AZeroSpanNearZeroHzIsNotRefusedForTheSpanItDoesNotUse) {

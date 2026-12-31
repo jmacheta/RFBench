@@ -127,8 +127,9 @@ TEST_F(Rsa, ARsaZeroSpanSweepTimeSetsTheRecordAndIsCoercedIntoItsRange) {
   written({{Id{"sweep.span"}, Value{40e6}}});
   fake().clear_calls();
   report = written({{Id{"sweep_time"}, Value{0.3}}});
-  EXPECT_EQ(report.results.at(0).outcome, Outcome::rejected) << "outside zero span there is no sweep time";
+  EXPECT_EQ(report.results.at(0).outcome, Outcome::applied);
   EXPECT_TRUE(mutating(fake().calls()).empty());
+  EXPECT_DOUBLE_EQ(real(values({"sweep_time"}), "sweep_time"), 0.3);
 }
 
 TEST_F(Rsa, ARsaZeroSpanFlagsFollowTheIqBlockStatusAndTheSpectrumComesBackWithASpan) {
