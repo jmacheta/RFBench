@@ -176,4 +176,26 @@ TEST_F(SiglentFailures, AUnitOrWindowChangedAtThePanelDuringASweepLabelsNoFrameW
   }
 }
 
+TEST_F(SiglentFailures, ASingleSweepIsAbortedWhenNobodyWatchesAndStartsAgainWithTheNextWatcher) {
+  open();
+  sink.reason = StopReason::idle;
+  leave_in_a_sweep();
+  EXPECT_EQ(instrument->count_of("ABOR"), 1U);
+  instrument->sweep = 5ms;
+  sink.reason = StopReason::pause;
+  ASSERT_TRUE(acquire_one().has_value());
+  EXPECT_EQ(sink.frames.size(), 1U);
+}
+
+TEST_F(SiglentFailures, ALostEndOfANetworkSweepTimesOut) {
+  options.network_limit = 100ms;
+  instrument->mode = "VNA";
+  open();
+  instrument->silent_once.insert("*OPC?");
+  ASSERT_TRUE(device->run("single_sweep", {}, sink).has_value());
+  auto const ended = acquire_one();
+  ASSERT_FALSE(ended.has_value());
+  EXPECT_EQ(ended.error().code, Code::timeout);
+}
+
 } // namespace

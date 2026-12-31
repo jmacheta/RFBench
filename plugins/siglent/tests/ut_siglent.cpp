@@ -240,6 +240,7 @@ TEST_F(Siglent, AutoTuneAndPresetAreToldByTheNextAcquire) {
   write("mode", "network_analyzer"s);
   EXPECT_FALSE(device->run("auto_tune", {}, sink).has_value());
   ASSERT_TRUE(device->run("preset", {}, sink).has_value());
+  EXPECT_FALSE(offers("s_parameters.select")) << "the schema is the analyzer's at once";
   EXPECT_EQ(std::get<std::string>(read("mode")), "analyzer");
 }
 
@@ -253,7 +254,7 @@ TEST_F(Siglent, OnlyAnSvaMeasuresNetworks) {
 
 TEST_F(Siglent, MeasuresBothParametersAndPutsTheScreenBack) {
   open();
-  auto const before = instrument->shown.at(1);
+  auto const before = instrument->shown;
   EXPECT_EQ(write("mode", "network_analyzer"s).outcome, Outcome::applied);
   EXPECT_EQ(std::get<std::string>(read("calibration.active")), "One-port");
   auto const frame = measure();
@@ -266,7 +267,7 @@ TEST_F(Siglent, MeasuresBothParametersAndPutsTheScreenBack) {
   EXPECT_EQ(s21[7], (std::complex<float>{0.25F, 7}));
   EXPECT_EQ(std::get<Grid>(frame.x.points).start, 1e5);
   device.reset();
-  EXPECT_EQ(instrument->shown.at(1), before);
+  EXPECT_EQ(instrument->shown, before);
   EXPECT_EQ(instrument->network.at("CALC:PAR:COUN"), "1");
 }
 

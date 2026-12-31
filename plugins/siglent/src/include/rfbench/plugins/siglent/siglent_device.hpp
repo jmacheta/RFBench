@@ -21,6 +21,7 @@ struct SiglentOptions {
   std::chrono::milliseconds reply_limit{5000};
   std::chrono::milliseconds refusal_wait{1000};  // a query without a reply for so long counts as refused
   std::chrono::milliseconds settle_limit{30000}; // after a preset, a change of the mode or an aborted sweep
+  std::chrono::milliseconds network_limit{1500000}; // a sweep of the network analyzer, whose time is not known
 };
 
 /**

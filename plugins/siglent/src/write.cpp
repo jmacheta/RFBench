@@ -156,6 +156,9 @@ Result<Values> SiglentDevice::run(Id const &action, [[maybe_unused]] Values cons
     armed = false;
     taken = false;
     put_back.clear();
+    if(done.has_value()) { // the schema is read before the next look
+      done = read_mode().and_then([this] { return refresh(); });
+    }
   }
   look_due = true;
   return done.transform([] { return Values{}; });

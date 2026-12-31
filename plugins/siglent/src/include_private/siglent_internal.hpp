@@ -118,6 +118,7 @@ private:
   // acquire.cpp
   device::Result<void> start_sweep();
   device::Result<void> note_parameters();
+  device::Result<void> note_trace(std::size_t number);
   device::Result<void> show_parameters();
   device::Result<void> step_sweep(device::Sink &sink); // while a sweep is pending
   device::Result<void> look_for_changes(device::Sink &sink);
@@ -155,6 +156,7 @@ private:
   bool taken = false;                // the instrument was switched to single sweeps
   std::vector<std::string> put_back; // the traces of the network analyzer as they were
   std::size_t shown_parameters = 1;  // traces of the network analyzer
+  std::size_t noted_parameters = 0;  // of them, those in put_back
   std::optional<Pending> pending;
   std::uint64_t sequence = 1;
   SteadyTime last_look;

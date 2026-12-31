@@ -19,7 +19,6 @@ namespace {
 constexpr auto longest_sleep = std::chrono::milliseconds(20);
 constexpr double almost = 0.99;            // progress before the end is known
 constexpr double overrun = 3.0;            // so often its expected time a sweep may take
-constexpr std::size_t used_parameters = 2; // S11 and S21
 constexpr double unknown = std::numeric_limits<double>::quiet_NaN();
 
 } // namespace
@@ -28,7 +27,7 @@ Result<void> SiglentDevice::acquire(Sink &sink) {
   ProgressScope const running{current, sink};
   for(;;) {
     if(auto const stop = sink.stop_requested(); stop != StopReason::none) {
-      if(stop == StopReason::idle && !(pending.has_value() && pending->single)) {
+      if(stop == StopReason::idle) {
         release();
       }
       return ended_by(stop);
@@ -83,26 +82,28 @@ double SiglentDevice::expected_seconds() const {
   return measures_network() || waits ? unknown : held_number(held, "sweep_time", unknown) * std::max(1.0, held_number(held, "sweep.count", 1));
 }
 
-/** For the end, when they are put back. */
+/** For the end, when the trace is put back: its parameter and its format, ahead of what is noted already. */
+Result<void> SiglentDevice::note_trace(std::size_t number) {
+  auto const parameter = ask(std::format("CALC:PAR{}:DEF?", number));
+  auto const format =
+      parameter.has_value() ? send(std::format("CALC:PAR{}:SEL", number)).and_then([this] { return ask("CALC:FORM?"); }) : parameter;
+  if(!format.has_value()) {
+    return std::unexpected(format.error());
+  }
+  put_back.insert(put_back.begin(), {std::format("CALC:PAR{}:DEF {}", number, *parameter), std::format("CALC:PAR{}:SEL", number),
+                                     "CALC:FORM " + *format});
+  return {};
+}
+
+/** The number of traces goes back last; the traces that are shown are noted. */
 Result<void> SiglentDevice::note_parameters() {
   auto const reply = try_ask("CALC:PAR:COUN?");
   if(!reply.has_value()) {
     return std::unexpected(reply.error());
   }
   shown_parameters = static_cast<std::size_t>(std::clamp(parse_number(reply->value_or("")).value_or(1), 1.0, static_cast<double>(max_traces)));
-  std::vector<std::string> noted{std::format("CALC:PAR:COUN {}", shown_parameters)};
-  for(auto const number : iota(std::size_t{1}, std::min(shown_parameters, used_parameters) + 1)) {
-    auto const parameter = ask(std::format("CALC:PAR{}:DEF?", number));
-    auto const format =
-        parameter.has_value() ? send(std::format("CALC:PAR{}:SEL", number)).and_then([this] { return ask("CALC:FORM?"); }) : parameter;
-    if(!format.has_value()) {
-      return std::unexpected(format.error());
-    }
-    noted.push_back(std::format("CALC:PAR{}:DEF {}", number, *parameter));
-    noted.push_back(std::format("CALC:PAR{}:SEL", number));
-    noted.push_back("CALC:FORM " + *format);
-  }
-  put_back = std::move(noted);
+  put_back = {std::format("CALC:PAR:COUN {}", shown_parameters)};
+  noted_parameters = 0;
   return {};
 }
 
@@ -119,6 +120,13 @@ Result<void> SiglentDevice::show_parameters() {
       return sent;
     }
     shown_parameters = wanted.size();
+  }
+  // a trace the screen did not show can be asked only now, with the count raised
+  while(noted_parameters < wanted.size()) {
+    if(auto noted = note_trace(noted_parameters + 1); !noted.has_value()) {
+      return noted;
+    }
+    ++noted_parameters;
   }
   for(auto const &[index, channel] : enumerate(wanted)) {
     for(auto const &command : {std::format("CALC:PAR{}:DEF {}", index + 1, channel == "s11" ? "S11" : "S21"),
@@ -192,8 +200,10 @@ Result<void> SiglentDevice::step_sweep(Sink &sink) {
   double const elapsed_s = std::chrono::duration<double>(std::chrono::steady_clock::now() - sweep.start).count();
   bool const waits = !measures_network() && held_text(held, "trigger.source") != "free_run";
   // a lost reply of *OPC? would leave it sweeping for ever
-  if(!waits && std::isfinite(sweep.expected_s) &&
-     elapsed_s > (sweep.expected_s * overrun) + std::chrono::duration<double>(options.reply_limit).count()) {
+  double const limit_s = measures_network()
+                             ? std::chrono::duration<double>(options.network_limit).count()
+                             : (sweep.expected_s * overrun) + std::chrono::duration<double>(options.reply_limit).count();
+  if(!waits && elapsed_s > limit_s) { // false for an unknown sweep time
     abort_sweep();
     return fail(Code::timeout, "the sweep did not end");
   }
