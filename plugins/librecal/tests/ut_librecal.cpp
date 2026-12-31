@@ -375,7 +375,8 @@ TEST(LibreCal, ASetNameNoCommandCanCarryIsNotOffered) {
   auto const list = "FACTORY," + longest + "," + std::string(47, 'b') + ",na\xc3\xafve";
   Session session{scripted({}, "0.3.0", list)};
   ASSERT_NE(session.device, nullptr) << session.error;
-  auto const *const sets = find(session.device->schema(), "coefficients.set");
+  auto const schema = session.device->schema();
+  auto const *const sets = find(schema, "coefficients.set");
   ASSERT_NE(sets, nullptr);
   ASSERT_EQ(sets->choices.size(), 2U);
   EXPECT_EQ(sets->choices.back().id, longest);
