@@ -22,6 +22,8 @@ export function safePart(text: string): string {
 
 /** `m` is milli here; in a field in Hz the caller reads it as mega. */
 const input_prefixes: Record<string, number> = {
+  a: 1e-18,
+  f: 1e-15,
   p: 1e-12,
   n: 1e-9,
   u: 1e-6,
@@ -47,6 +49,8 @@ const display_prefixes: { symbol: string; factor: number }[] = [
   { symbol: "µ", factor: 1e-6 },
   { symbol: "n", factor: 1e-9 },
   { symbol: "p", factor: 1e-12 },
+  { symbol: "f", factor: 1e-15 },
+  { symbol: "a", factor: 1e-18 }, // −150 dBm is 1 aW
 ];
 
 export const display_digits = 4;

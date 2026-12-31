@@ -500,13 +500,18 @@
     gap: var(--gap);
   }
   .settings label {
-    display: flex;
-    justify-content: space-between;
+    display: grid;
+    grid-template-columns: 1fr 6rem 3rem;
     align-items: center;
     gap: 0.5rem;
   }
-  .settings input {
-    width: 6rem;
+  .settings label.check {
+    display: flex;
+  }
+  .settings label:not(.check) > :global(:is(input, select)) {
+    width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
   }
   .stack {
     flex: 1;

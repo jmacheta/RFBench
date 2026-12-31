@@ -281,7 +281,10 @@ describe("the edges of parsing and showing", () => {
     expect(formatQuantity(Infinity, "Hz")).toBe("Infinity Hz");
     expect(formatQuantity(2500, "DBm")).toBe("2500 DBm");
     expect(formatQuantity(2.5e15, "Hz")).toBe("2500000000000000 Hz");
-    expect(formatQuantity(1e-15, "s")).toBe("1e-15 s");
+    expect(formatQuantity(1e-15, "s")).toBe("1 fs");
+    expect(formatQuantity(3.574e-15, "W")).toBe("3.574 fW");
+    expect(formatQuantity(1e-21, "W")).toBe("1e-21 W");
+    expect(parseQuantity("2 fW", "W")).toMatchObject({ ok: true, value: 2e-15 });
     expect(formatQuantity(1234, "")).toBe("1234");
     expect(formatQuantity(1234.5, "")).toBe("1234.5");
   });
