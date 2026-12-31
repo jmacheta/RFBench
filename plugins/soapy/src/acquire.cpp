@@ -170,30 +170,39 @@ std::size_t SoapyDevice::zero_span_blocks() const {
   return std::max<std::size_t>(1, static_cast<std::size_t>(std::llround(blocks)));
 }
 
-// One level per block, combined into the points at the sweep's end; x runs from 0 to the sweep time.
+// One level per block, combined into the points; x runs from 0 to the sweep time.
 void SoapyDevice::accumulate_zero_span(Sink &sink, bool gap) {
-  for(auto const &[slot, samples] : enumerate(received())) {
-    zero_span_power.at(static_cast<std::size_t>(slot)).push_back(tone_power(samples, window_coefficients, (center_hz - frequency) / sample_rate));
+  if(zero_span_traces.empty()) {
+    zero_span_taken = 0;
+    zero_span_total = zero_span_blocks();
+    zero_span_shown_s = 0;
+    PointGrid const grid{.start = 0, .stop = sweep_time_s, .count = std::min(static_cast<std::size_t>(points), zero_span_total)};
+    zero_span_traces.assign(received().size(), PointAccumulator{grid, detector_of(detector)});
+  }
+  double const duration_s = zero_span_traces.front().axis().stop;
+  double const block_s = duration_s / static_cast<double>(zero_span_total);
+  double const from = block_s * static_cast<double>(zero_span_taken);
+  double const until = from + block_s;
+  for(auto &&[trace, samples] : std::views::zip(zero_span_traces, received())) {
+    std::array const power{tone_power(samples, window_coefficients, (center_hz - frequency) / sample_rate)};
+    trace.add({.power = power, .first = from + (block_s / 2), .spacing = block_s}, from, until);
   }
   zero_span_gap = zero_span_gap || gap;
-  std::size_t const blocks = zero_span_power[0].size();
-  if(blocks < zero_span_blocks()) {
+  bool const whole = ++zero_span_taken >= zero_span_total;
+  if(!whole && until - zero_span_shown_s < std::chrono::duration<double>(running_interval).count()) {
     return;
   }
-  double const block_s = sweep_time_s / static_cast<double>(blocks);
-  PointGrid const grid{.start = 0, .stop = sweep_time_s, .count = std::min(static_cast<std::size_t>(points), blocks)};
-  std::vector<PointAccumulator> traces;
-  for(auto &power : zero_span_power | std::views::take(received().size())) {
-    traces.emplace_back(grid, detector_of(detector)).add({.power = power, .first = block_s / 2, .spacing = block_s}, grid.start, grid.stop);
-    power.clear();
-  }
-  Frame frame = make_trace_frame(traces, "s", std::nullopt);
-  frame.time_start = frame.time - system_duration(sweep_time_s);
+  zero_span_shown_s = until;
+  Frame frame = make_trace_frame(zero_span_traces, "s", whole ? std::nullopt : std::optional{until});
+  frame.time_start = frame.time - system_duration(whole ? duration_s : until);
   frame.gap = zero_span_gap;
   frame.overload = zero_span_clipped;
   sink.frame(std::move(frame));
-  zero_span_gap = false;
-  zero_span_clipped = false;
+  if(whole) {
+    zero_span_traces.clear();
+    zero_span_gap = false;
+    zero_span_clipped = false;
+  }
 }
 
 // Drops the blocks that still carry the previous LO. False: a stop ended the read.
@@ -580,9 +589,7 @@ void SoapyDevice::restart_run() {
   have_stream_time = false; // the restarted run has a clock of its own
   host_origin.reset();
   provenance_valid = false;
-  for(std::vector<float> &power : zero_span_power) {
-    power.clear();
-  }
+  zero_span_traces.clear();
   zero_span_gap = false;
   zero_span_clipped = false;
 }

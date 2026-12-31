@@ -576,7 +576,10 @@ private:
   std::array<TraceHold, 2> trace_holds;
 
   // Restarted with the settings sequence.
-  std::array<std::vector<float>, 2> zero_span_power; // of each block, per stream channel
+  std::vector<PointAccumulator> zero_span_traces; // one per stream channel; empty between sweeps
+  std::size_t zero_span_taken = 0;                // blocks of the sweep under way, of zero_span_total
+  std::size_t zero_span_total = 0;
+  double zero_span_shown_s = 0; // where the last running frame ended
   bool zero_span_gap = false;
 
   // A frame made from a clipped block carries `overload`.

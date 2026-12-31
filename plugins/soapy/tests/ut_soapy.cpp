@@ -829,6 +829,21 @@ TEST_F(Soapy, ASoapyZeroSpanFrameCarriesATimeAxis) {
   EXPECT_DOUBLE_EQ(real(trace->provenance, "enbw_ratio"), 1.0); // the RBW is the noise bandwidth: no correction, no warning
 }
 
+TEST_F(Soapy, ASoapyZeroSpanShowsWhatItHasWhileTheSweepRuns) {
+  open();
+  (void)written({{Id{"sweep.center"}, Value{100e6}}, {Id{"sweep.span"}, Value{0.0}}, {Id{"sweep_time"}, Value{1.0}}});
+  acquire_trace_until(1);
+  ASSERT_GE(probe.running.size(), 8U) << "a frame every 100 ms of the sweep";
+  Frame const &first = probe.running.front();
+  EXPECT_EQ(first.x.unit, "s");
+  EXPECT_FALSE(first.complete);
+  ASSERT_TRUE(first.swept.has_value());
+  auto const &levels = std::get<std::vector<float>>(first.channels.at(0).data);
+  EXPECT_TRUE(std::isfinite(levels.at(*first.swept - 1)));
+  EXPECT_TRUE(std::isnan(levels.back()));
+  EXPECT_GT(*probe.running.at(1).swept, *first.swept);
+}
+
 TEST_F(Soapy, ASoapyZeroSpanToneWithKnownAmGivesAKnownEnvelope) {
   // 50 % at 100 Hz: the envelope spans 20·log10(1.5) − 20·log10(0.5) = 9.54 dB
   fake::fake().tone_amplitude_mod = 0.5;
