@@ -514,10 +514,10 @@ TEST_F(LevelTest, ShuttingDownRestoresTheGenerator) {
 
 TEST_F(LevelTest, AnImportedCalibrationNeedsAscendingGainFrequenciesAboveZero) {
   bench();
-  auto const imported = [&](std::vector<double> const &hz) {
+  auto const imported = [&](std::vector<double> const &frequencies) {
     json gains = json::array();
-    for(double const at : hz) {
-      gains.push_back({{"element", "gain.lna"}, {"hz", at}, {"steps", json::array({json::array({10, 0}), json::array({20, 10})})}});
+    for(double const frequency : frequencies) {
+      gains.push_back({{"element", "gain.lna"}, {"hz", frequency}, {"steps", json::array({json::array({10, 0}), json::array({20, 10})})}});
     }
     json const points = json::array({{{"hz", 1e7}, {"k_db", 0}, {"flags", json::array()}}, {{"hz", 1e9}, {"k_db", 0}, {"flags", json::array()}}});
     json const curve{{"receiver", ""}, {"antenna", ""}, {"reference", json::object()}, {"points", points}, {"gains", gains}};

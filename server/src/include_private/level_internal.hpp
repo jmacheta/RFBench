@@ -47,7 +47,7 @@ std::string level_key(std::string const &serial, std::string const &address);
 // <data>/level_calibration/<serial>/<name>.json, and `last` with the name used last.
 std::filesystem::path level_directory(std::string const &key);
 // What interpolation over log takes: finite, above 0, strictly ascending.
-bool ascending_frequencies(std::vector<double> const &hz);
+bool ascending_frequencies(std::vector<double> const &frequencies);
 bool valid_level_name(std::string const &name);
 nlohmann::json level_json(measure::LevelCalibration const &calibration);
 std::expected<measure::LevelCalibration, std::string> parse_level(std::string const &text);

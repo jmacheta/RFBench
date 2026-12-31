@@ -22,11 +22,9 @@ std::optional<std::string> check(measure::LevelCurve const &curve) {
   if(curve.points.size() < 2 || curve.points.size() > max_points) {
     return "a curve holds 2-4096 points";
   }
-  std::vector<double> at;
-  for(auto const &point : curve.points) {
-    at.push_back(point.hz);
-  }
-  if(!ascending_frequencies(at) || !std::ranges::all_of(curve.points, [](auto const &point) { return std::isfinite(point.k_db); })) {
+  std::vector<double> frequencies;
+  std::ranges::transform(curve.points, std::back_inserter(frequencies), &measure::LevelPoint::hz);
+  if(!ascending_frequencies(frequencies) || !std::ranges::all_of(curve.points, [](auto const &point) { return std::isfinite(point.k_db); })) {
     return "the points are not ascending frequencies above 0 with a number each";
   }
   std::map<std::string, std::vector<double>> tables_at; // per element
@@ -46,13 +44,13 @@ std::filesystem::path file_of(std::string const &key, std::string const &name) {
 
 } // namespace
 
-bool ascending_frequencies(std::vector<double> const &hz) {
+bool ascending_frequencies(std::vector<double> const &frequencies) {
   double last = 0;
-  for(double const at : hz) {
-    if(!std::isfinite(at) || !(at > last)) {
+  for(double const next : frequencies) {
+    if(!std::isfinite(next) || !(next > last)) {
       return false;
     }
-    last = at;
+    last = next;
   }
   return true;
 }
