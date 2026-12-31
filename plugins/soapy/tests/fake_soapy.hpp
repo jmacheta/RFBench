@@ -148,6 +148,7 @@ struct Fake {
   long read_error = 0;             // read_stream returns this code while it is not 0
   bool block_reads = false;        // read_stream waits out its timeout instead of returning data
   long long time_jump_ns = 0;      // one read's timestamp jumps this far ahead: a drop the status does not report
+  int hole_read = 0;               // only this read_stream call (by read_count) has the jump behind it; 0 every one
   long long time_lag_ns = 0;       // the stream time is this far behind the fake's clock (stale samples)
   int read_count = 0;              // read_stream calls so far
   int setup_count = 0;             // setup_stream calls so far
@@ -158,6 +159,7 @@ struct Fake {
   std::size_t max_read = 0;        // read_stream returns at most this many samples; 0 returns what was asked
   std::size_t tone_period = 0;     // the samples one tone cycle set spans; 0 is the read's size. Needed with max_read
   std::size_t tone_position = 0;   // where the tone stands after the reads so far, so pieces join into one tone
+  std::size_t last_block = 0;      // the length of the latest whole read
   std::string refused_setting;     // a value the write stores and then fails on, as the Lime module does
   int activate_count = 0;          // activate_stream calls so far
   std::string last_setup_format;   // of the latest setup_stream; read() emits int16 I/Q pairs when it is CS16
@@ -455,7 +457,11 @@ struct Fake {
     if(max_read != 0) {
       num_elems = std::min(num_elems, max_read);
     }
-    std::size_t const period = tone_period != 0 ? tone_period : num_elems;
+    // The plugin reads a block, one sample behind it, and the next block from its second sample on: one tone period still.
+    std::size_t const rest_of_block = num_elems > 1 && num_elems + 1 == last_block ? 1 : 0;
+    last_block = num_elems > 1 && rest_of_block == 0 ? num_elems : last_block;
+    std::size_t const period = tone_period != 0 ? tone_period : num_elems + rest_of_block;
+    std::size_t const position = tone_position + (tone_period != 0 ? 0 : rest_of_block);
     constexpr double two_pi = 6.283185307179586;
     // The debug assertions refuse a sigma of 0.
     std::normal_distribution<double> noise(0.0, noise_sigma > 0 ? noise_sigma : 1.0);
@@ -479,13 +485,12 @@ struct Fake {
       std::int64_t const bin = channel == 0 ? tone_bin : second_tone_bin;
       double const base = channel == 0 ? tone_amplitude : second_tone_amplitude;
       for(std::size_t const sample : std::views::iota(std::size_t{0}, num_elems)) {
-        double const phase = two_pi * static_cast<double>(bin) * static_cast<double>(tone_position + sample) / static_cast<double>(period);
+        double const phase = two_pi * static_cast<double>(bin) * static_cast<double>(position + sample) / static_cast<double>(period);
         double const ni = noise_sigma > 0 ? noise(rng) : 0.0;
         double const nq = noise_sigma > 0 ? noise(rng) : 0.0;
         double const amplitude = amplitude_at(sample, base);
         double const steady = channel == 0 ? steady_amplitude : 0.0;
-        double const steady_phase =
-            two_pi * static_cast<double>(steady_bin) * static_cast<double>(tone_position + sample) / static_cast<double>(period);
+        double const steady_phase = two_pi * static_cast<double>(steady_bin) * static_cast<double>(position + sample) / static_cast<double>(period);
         double re = amplitude * std::cos(phase) + steady * std::cos(steady_phase) + dc_amplitude + ni;
         double im = amplitude * std::sin(phase) + steady * std::sin(steady_phase) + nq;
         if(channel == 0 && tone_hz.has_value()) {
@@ -514,7 +519,7 @@ struct Fake {
     }
     long long const block_ns = sample_rate > 0 ? static_cast<long long>(static_cast<double>(num_elems) * 1e9 / sample_rate) : 0;
     long long const reported = stream_time_ns - time_lag_ns;
-    stream_time_ns += block_ns + time_jump_ns;
+    stream_time_ns += block_ns + (hole_read == 0 || hole_read == count ? time_jump_ns : 0);
     return s::StreamRead{.result = static_cast<long>(num_elems), .flags = no_stream_time ? 0 : 4, .time_ns = no_stream_time ? 0 : reported};
   }
   void release_reads() {

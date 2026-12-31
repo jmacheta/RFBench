@@ -27,6 +27,7 @@
 #include "fft.hpp"
 #include "generator.hpp"
 #include "points.hpp"
+#include "receive_stream.hpp"
 #include "rfbench/plugins/soapy/soapy_api.hpp"
 #include "rfbench/plugins/soapy/soapy_device.hpp"
 #include "rfbench/transport/contract.hpp"
@@ -75,15 +76,8 @@ constexpr std::array<std::int64_t, 7> oversampling_ratios = {0, 1, 2, 4, 8, 16, 
 constexpr double calibrate_rx_min_hz = 2.5e6;
 constexpr double calibrate_rx_max_hz = 120e6;
 
-// SoapyPlutoSDR sends buffers of 4096 samples, one transfer each: above this rate the carrier has holes.
-constexpr double plutosdr_tx_rate_hz = 2.5e6;
 // Both directions share the USB link.
 constexpr double tracking_rate_hz = 10e6;
-// In samples. SoapyRTLSDR's own transfer of 131072 would hold every retune up by 55 ms.
-constexpr std::size_t rtlsdr_transfer = 8192;
-constexpr std::size_t rtlsdr_transfers = 64;
-// Buffers that can still hold the previous LO after a retune: four queued ones and the one being filled.
-constexpr std::size_t plutosdr_stale_buffers = 5;
 // A group of this many bins, this far below the same group of the sweep before, has lost the transmitter's signal.
 constexpr std::size_t lost_group_bins = 8;
 constexpr float lost_step_db = 10;
@@ -140,8 +134,19 @@ struct DriverProfile {
   double auto_rate_hz = std::numeric_limits<double>::infinity(); // the plugin chooses no higher one by itself
   std::optional<double> max_input_dbm{};                         // nothing without a documented one
   double lo_guard_hz = rfbench::plugins::soapy::lo_guard_hz;
-  std::size_t in_flight = 0; // samples taken before a retune that are still on their way
-  std::size_t queue = 0;     // samples a module without a stream time holds at most
+  std::size_t in_flight = 0;                                     // samples taken before a retune that are still on their way
+  std::size_t queue = 0;                                         // samples a module without a stream time holds at most
+  double min_rate_hz = 0;                                        // the module offers lower ones that do not work
+  double step_rate_hz = std::numeric_limits<double>::infinity(); // of a stepped sweep
+  double mimo_rate_hz = std::numeric_limits<double>::infinity(); // both channels together
+  double tx_rate_hz = std::numeric_limits<double>::infinity();   // while the output runs
+  double mixing_below_hz = 0;                                    // an LO below this is mixed digitally
+  double mixing_rate_hz = 0;                                     // the lowest rate it tunes with there, and while the output runs
+  std::size_t stale_buffers = 0;                                 // of the module's own, that can still hold the previous LO
+  std::size_t transfer = 0;                                      // samples of one stream transfer; 0 keeps the module's
+  std::size_t transfers = 0;
+  std::string_view filter_gain_element{}; // the receive filter is tuned with this gain at its top
+  std::string_view automatic_mode = "automatic";
   std::string_view gain_unit = "dB";
   std::string_view bias_tee{}; // the names of the settings
   std::string_view digital_agc{};
@@ -149,6 +154,11 @@ struct DriverProfile {
   bool transmits = true;      // while it receives
   bool cached = false;        // the module answers with what it was told, not with what the device holds
   bool reference_rate = true; // reads back
+  bool short_step_buffers = false;
+  bool watch_constant = false;      // a receiver that stands still repeats one value
+  bool powers_down_at_open = false; // the transmitter keeps its LO and gain when a process is killed
+  bool shares_synthesizer = false;  // the receiver takes the transmitter's while both LOs are equal
+  bool tx_setup_stops_rx = false;   // the TX stream is not set up while the receiver runs
 };
 [[nodiscard]] std::span<DriverProfile const> driver_profiles(); // in the order of discovery
 [[nodiscard]] DriverProfile const &profile_of(std::string_view driver);
@@ -327,25 +337,13 @@ private:
   // The receive filter depends on the gain: held at its top while the filter is tuned.
   [[nodiscard]] device::Result<void> with_filter_gain(std::size_t channel_index, std::function<device::Result<void>()> const &tune)
       RFBENCH_PRE(tune != nullptr);
-  [[nodiscard]] device::Result<void> setup_and_activate(bool activate) RFBENCH_PRE(stream == nullptr);
+  [[nodiscard]] device::Result<void> setup_and_activate(bool activate);
   [[nodiscard]] device::Result<void> teardown_stream();
-  // One entry per stream channel, the unused second one null.
-  [[nodiscard]] std::array<void *, 2> read_buffers(std::size_t offset = 0)
-      RFBENCH_PRE(offset < read_buffer.size() && (!cs16 || cs16_buffer.size() == 2 * read_buffer.size()));
-  // What was received before now is dropped.
-  void mark_stale() RFBENCH_PRE(stream != nullptr);
-  void drain_queue();
-  // What the plutosdr's own buffers can still hold from before a write; 0 where they were made anew.
-  [[nodiscard]] std::size_t queued_samples() const;
   [[nodiscard]] device::Result<void> send_held_settings(double lo_hz);
-  void convert_cs16(std::size_t count) RFBENCH_PRE(count <= read_buffer.size() && 2 * count <= cs16_buffer.size());
   void prepare_trace();
-  // For a driver that reports neither a stream time nor an overflow: samples were lost when the delivered stream time falls
-  // behind the host's clock for good.
-  void count_by_host_clock(double block_s);
-  // True when the read completes a block.
-  [[nodiscard]] bool accept_samples(StreamRead const &read);
-  void deliver_block(device::Sink &sink);
+  // The block's clip flag, and the watch for a receiver that stands still.
+  void take_block(device::Sink &sink, Block const &block);
+  void deliver_block(device::Sink &sink, Block const &block);
   void read_ranges();
   void read_settings();
   void read_gains(std::size_t slot);
@@ -379,7 +377,7 @@ private:
   [[nodiscard]] device::Result<void> snap_gains(std::size_t channel_index);
   [[nodiscard]] device::Result<void> keep_gain_mode(std::size_t channel_index);
   // The gain mode a module switches on.
-  [[nodiscard]] std::string automatic_mode() const { return profile.driver.empty() || profile.driver == "plutosdr" ? "slow_attack" : "automatic"; }
+  [[nodiscard]] std::string automatic_mode() const { return std::string{profile.automatic_mode}; }
   [[nodiscard]] device::WriteResult write_switch(Switch &entry, device::Value const &value);
   [[nodiscard]] device::WriteResult write_ppm(device::Value const &value, WriteState &state);
   [[nodiscard]] device::WriteResult write_element_gain(Control const &control, device::Value const &value);
@@ -420,7 +418,7 @@ private:
   void report_changes(device::WriteReport &report, device::Values const &before, bool stream_changed);
   // One slot per stream channel.
   void clear_trace_hold();
-  [[nodiscard]] device::Frame make_iq_frame(std::size_t count, bool gap) RFBENCH_PRE(count <= read_buffer.size());
+  [[nodiscard]] device::Frame make_iq_frame(Block const &block);
   // `until`: the sweep is under way and has come this far on the axis.
   [[nodiscard]] device::Frame make_trace_frame(std::span<PointAccumulator const> traces, std::string_view unit, std::optional<double> until)
       RFBENCH_PRE(!traces.empty() && traces.size() <= trace_holds.size());
@@ -428,8 +426,8 @@ private:
   [[nodiscard]] PointGrid frequency_grid() const RFBENCH_POST(grid : grid.count > 0);
   // The block of each stream channel.
   [[nodiscard]] std::vector<std::span<std::complex<float> const>> received() const {
-    return mimo ? std::vector<std::span<std::complex<float> const>>{read_buffer, read_buffer2}
-                : std::vector<std::span<std::complex<float> const>>{read_buffer};
+    return mimo ? std::vector<std::span<std::complex<float> const>>{rx.samples(0), rx.samples(1)}
+                : std::vector<std::span<std::complex<float> const>>{rx.samples(0)};
   }
   // Valid until the next call.
   [[nodiscard]] Bins bins_of(std::span<std::complex<float> const> samples, double lo_hz)
@@ -437,29 +435,22 @@ private:
   [[nodiscard]] std::size_t zero_span_blocks() const;
   void accumulate_zero_span(device::Sink &sink, bool gap) RFBENCH_PRE(sample_rate > 0 && fft_size > 0);
   [[nodiscard]] device::Result<void> acquire_stepped(device::Sink &sink);
-  // Drops the stale samples. False: a stop ended the read.
+  // False: a stop ended the read.
   [[nodiscard]] device::Result<bool> read_step_block(device::Sink &sink);
   // close ends it with the cancellation, idle stops the hardware stream, pause keeps it running.
   [[nodiscard]] device::Result<void> finish_run(device::StopReason stop);
+  // The steps of a stepped window, without the tracked tones.
+  [[nodiscard]] SweepPlan plan_of(Derivation const &derived) const RFBENCH_PRE(derived.fft_size > 0);
   [[nodiscard]] SweepPlan sweep_plan() const RFBENCH_POST(plan : plan.n_steps > 0 && plan.start <= plan.stop);
   [[nodiscard]] SweepStep step_of(SweepPlan const &plan, std::size_t step) const RFBENCH_PRE(step < plan.n_steps);
   [[nodiscard]] bool tracking() const { return generator != nullptr && generator->is_tracking(); }
   // The tracked tones are periodic in the block, so a tracking sweep takes no window.
   [[nodiscard]] Window effective_window() const { return tracking() ? Window::rectangle : window; }
-  // The transmitter must get its samples in time.
-  [[nodiscard]] bool rate_limited_by_output() const { return driver_key == "PlutoSDR" && output_runs(); }
   [[nodiscard]] bool output_runs() const { return generator != nullptr && (switching_on || generator->is_on() || generator->is_tracking()); }
-  // The lowest rate the Lime tunes with. The output's frequency can move below 30 MHz while the rate stands.
+  // The lowest rate the receiver tunes with. The output's frequency can move below 30 MHz while the rate stands.
   [[nodiscard]] double lowest_rate_for(double window_start, double guard) const;
   // Short on the plutosdr, so that the stale samples of a retune pass quickly; 0 keeps the driver's own.
   [[nodiscard]] std::size_t wanted_buffer() const;
-  // SoapyPlutoSDR gives a receive stream its own buffer length again at every rate write: one set up with a short one is set up
-  // anew before the next acquisition.
-  void forget_stream_buffer() {
-    if(stream_buffer != 0) {
-      stream_buffer = stale_buffer;
-    }
-  }
   [[nodiscard]] device::Result<void> derive_again();
   // False: a stop ended the step.
   [[nodiscard]] device::Result<bool> sweep_step(std::size_t step, SweepPlan const &plan, device::Sink &sink, std::vector<PointAccumulator> &traces);
@@ -475,12 +466,10 @@ private:
   std::complex<float> repeated{};
   std::size_t repeated_samples = 0;
   std::string receiver_fault;
-  void watch_for_constant(device::Sink &sink, std::size_t count);
+  void watch_for_constant(device::Sink &sink);
   std::string reported_fault;
   std::uint64_t reported_underruns = 0;
 
-  std::string stream_format;
-  bool cs16 = false;
   std::string driver;
   DriverProfile const &profile;
   bool held_settings_sent = false;
@@ -564,10 +553,6 @@ private:
   Window window = Window::flat_top;
   bool stepped = false; // the window is wider than one capture and is swept in LO steps
   bool switching_on = false;
-  std::size_t stream_buffer = 0; // the length the receive stream was set up with
-  std::size_t stale_samples = 0; // to drop, of a driver without a stream time
-  std::size_t block_fill = 0;    // samples of the block being read
-
   std::int64_t points = default_sweep_points;
   std::string detector = "peak";
   std::string trace_mode = "clear_write";
@@ -591,16 +576,8 @@ private:
   // The bin group levels of every step of the sweep before.
   std::vector<std::vector<float>> tracked_levels;
 
-  void *stream = nullptr;
-  bool stream_active = false;
-  bool stream_died = false; // the last read failed or stalled, and no sample came since
-  int dead_runs = 0;        // the acquire calls that failed since then
-  bool mimo = false;        // one stream on both RX channels
+  bool mimo = false; // one stream on both RX channels
   [[nodiscard]] std::size_t block_size() const { return static_cast<std::size_t>(fft_size); }
-  std::vector<std::complex<float>> read_buffer;
-  std::vector<std::complex<float>> read_buffer2; // the second channel's
-  std::vector<std::int16_t> cs16_buffer;         // interleaved I/Q
-  std::vector<std::int16_t> cs16_buffer2;        // the second channel's
   std::vector<std::complex<float>> fft_buffer;
   std::vector<float> spectrum; // the last block's
   std::vector<float> window_coefficients;
@@ -608,20 +585,12 @@ private:
 
   std::uint64_t settings_sequence = 1;
   std::uint64_t stream_sequence = 0; // the settings sequence the current iq run started under
-  double iq_time_s = 0;              // x of the next iq block, in s from the stream start
-  bool gap_pending = false;
   double last_trace_s = -trace_min_interval_s;
-  long long expected_time_ns = 0; // of the next block
-  bool have_stream_time = false;  // the driver reports a stream time
-  // For a driver without a stream time; see count_by_host_clock.
-  std::optional<std::chrono::steady_clock::time_point> host_origin;
-  double host_stream_s = 0; // stream time delivered since the origin
-  double host_least_lag_s = 0;
-  long long stale_before_ns = 0; // drop the blocks before this stream time
-  device::Values provenance;     // built once per settings sequence
+  device::Values provenance; // built once per settings sequence
   bool provenance_valid = false;
 
   device::Schema built_schema;
+  ReceiveStream rx; // last: it closes before the generator goes
 };
 
 } // namespace rfbench::plugins::soapy

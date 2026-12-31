@@ -36,8 +36,6 @@ std::vector<std::string> unique_ids(std::vector<std::string> const &names) {
 
 namespace {
 
-constexpr double plutosdr_min_rate_hz = 521000;
-
 // What tells the units of a driver apart in an address.
 constexpr std::array unit_keys = {"serial", "uri", "addr"};
 
@@ -106,19 +104,10 @@ Found found_entry(std::map<std::string, std::string> const &info, std::string co
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the wire format and the driver are strings the one caller names in order
 SoapyDevice::SoapyDevice(std::unique_ptr<Soapy> sdr, std::string const &format, std::string driver_name, device::Host &device_host,
                          device::Clock const &host_clock)
-    : sdr(std::move(sdr)), host(device_host), stream_format(format), cs16(format == "CS16"), driver(std::move(driver_name)),
-      profile(profile_of(driver)), clock(host_clock) {}
+    : sdr(std::move(sdr)), host(device_host), driver(std::move(driver_name)), profile(profile_of(driver)), clock(host_clock),
+      rx(*this->sdr, host_clock, sample_rate, profile, format) {}
 
-SoapyDevice::~SoapyDevice() {
-  // No blocking wait. The generator's destructor, run before sdr's, switches the output off.
-  if(stream != nullptr) {
-    // NOLINTNEXTLINE(bugprone-unused-return-value): the destructor ends the session; a failed deactivate has no caller to report to
-    (void)sdr->deactivate_stream(stream);
-    sdr->close_stream(stream);
-    stream = nullptr;
-    stream_active = false;
-  }
-}
+SoapyDevice::~SoapyDevice() = default; // no blocking wait
 
 Result<void> SoapyDevice::initialize(Progress &progress) {
   if(progress.stop_requested() != StopReason::none) {
@@ -150,15 +139,15 @@ Result<void> SoapyDevice::initialize(Progress &progress) {
   read_sensors();
   auto transmitter = std::make_unique<Generator>(*sdr);
   if(profile.transmits && transmitter->read_capabilities()) { // reads only
-    // A Pluto keeps its TX LO and gain when a process is killed. A LimeSDR is not written here.
-    if(driver_key == "PlutoSDR") {
+    // The others are not written here.
+    if(profile.powers_down_at_open) {
       if(auto const off = transmitter->power_down(); !off.has_value()) {
         return std::unexpected(off.error());
       }
     }
     // The LMS7002M's receiver takes the transmitter's synthesizer while both LOs are equal, and keeps its own, stale one when
     // the transmitter moves away.
-    if(driver == "lime") {
+    if(profile.shares_synthesizer) {
       transmitter->retune_receiver = [this]() -> Result<void> {
         for(std::size_t const channel_index : stream_channels()) {
           if(auto const set = this->tune_receiver(channel_index, tuned_lo_hz); !set.has_value()) {
@@ -367,14 +356,10 @@ void SoapyDevice::read_ranges() {
   std::size_t const channel_index = stream_channels().front();
   frequency_range = sdr->frequency_range(soapysdr_rx, channel_index);
   sample_rate_range = sdr->sample_rate_range(soapysdr_rx, channel_index);
-  if(driver_key == "PlutoSDR") {
-    // Below 25/48 MS/s (read-back rounding included, hence the margin) SoapyPlutoSDR leaves the factor 8 to the FPGA's
-    // decimator and interpolator, which the LibreSDR does not apply: the samples run at another rate than the one that reads back.
-    for(SoapyRange &range : sample_rate_range) {
-      range.min = std::max(range.min, plutosdr_min_rate_hz);
-    }
-    std::erase_if(sample_rate_range, [](SoapyRange const &range) { return range.max < range.min; });
+  for(SoapyRange &range : sample_rate_range) {
+    range.min = std::max(range.min, profile.min_rate_hz);
   }
+  std::erase_if(sample_rate_range, [](SoapyRange const &range) { return range.max < range.min; });
   bandwidth_range = sdr->bandwidth_range(soapysdr_rx, channel_index);
   // Not at every read: SoapyBladeRF answers the last one by switching the mode there and back.
   has_dc_offset_mode = sdr->has_dc_offset_mode(soapysdr_rx, channel_index);
@@ -445,7 +430,7 @@ Result<void> SoapyDevice::derive_again() {
 
 // An idle device stays idle.
 Result<void> SoapyDevice::rebuild_stream() {
-  bool const was_active = stream_active;
+  bool const was_active = rx.active();
   if(auto const torn = teardown_stream(); !torn.has_value()) {
     return std::unexpected(torn.error());
   }
@@ -466,17 +451,16 @@ Result<void> SoapyDevice::rebuild_stream() {
 
 // SoapyLMS7 crashes when the TX stream is set up while the two-channel receiver runs: the receiver stands still for it.
 Result<void> SoapyDevice::switch_generator_on() {
-  bool const restart = driver == "lime" && stream_active;
+  bool const restart = profile.tx_setup_stops_rx && rx.active();
   if(restart) {
-    if(auto const deactivated = sdr->deactivate_stream(stream); !deactivated.has_value()) {
+    if(auto const deactivated = rx.deactivate(); !deactivated.has_value()) {
       return deactivated;
     }
-    stream_active = false;
   }
   auto switched = generator->switch_on(sample_rate);
-  if(restart && sdr->activate_stream(stream).has_value()) {
-    stream_active = true;
-    host_origin.reset();
+  if(restart) {
+    // NOLINTNEXTLINE(bugprone-unused-return-value): the next acquisition activates it, or reports why not
+    (void)rx.activate();
   }
   return switched;
 }

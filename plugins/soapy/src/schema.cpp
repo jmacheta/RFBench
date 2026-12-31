@@ -382,7 +382,7 @@ void SoapyDevice::build_schema() {
     param.access = Access::read;
     list.push_back(std::move(param));
   }
-  if(driver_key == "PlutoSDR") {
+  if(profile.watch_constant) {
     auto param = make("status.receiver_fault", "RX fault", "why the received data is of no use.", Type::text, "", false, "device.fault");
     param.access = Access::read;
     list.push_back(std::move(param));

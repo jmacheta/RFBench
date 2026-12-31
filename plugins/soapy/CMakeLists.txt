@@ -10,6 +10,7 @@ add_library(
   src/iio_access.cpp
   src/points.cpp
   src/read_write.cpp
+  src/receive_stream.cpp
   src/schema.cpp
   src/soapy_device.cpp
   src/soapy_sdr.cpp
