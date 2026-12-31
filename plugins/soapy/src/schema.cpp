@@ -140,8 +140,9 @@ void SoapyDevice::build_schema() {
   }
   {
     auto param =
-        make("trace[1].average_count", "Sweep count", "the frames the average mode averages.", Type::integer, "", true, "spectrum.average_count");
+        make("trace[1].average_count", "Sweep count", "how many frames the average reaches back.", Type::integer, "", true, "spectrum.average_count");
     param.ranges = {Range{.min = 1, .max = 1000, .step = 1}};
+    param.applies_when = AppliesWhen{.id = "trace[1].mode", .values = {"average"}};
     list.push_back(std::move(param));
   }
   if(mimo) {

@@ -298,6 +298,7 @@ public:
 
 private:
   [[nodiscard]] device::Result<void> start_stream();
+  [[nodiscard]] device::Result<void> calibrate(device::Id const &action);
   void restart_run();
   [[nodiscard]] device::Result<void> acquire_run(device::Sink &sink);
   // generator.output false switches off where it stands, true is applied last.
@@ -309,6 +310,7 @@ private:
   [[nodiscard]] std::expected<Derivation, std::string> derive_with(double center, double span, double rbw, double guard_rbw) const
       RFBENCH_PRE(span >= 0 && rbw > 0);
   [[nodiscard]] std::expected<void, std::string> derive_rate(Derivation &derived, double guard, double rbw_rate) const;
+  [[nodiscard]] std::expected<void, std::string> derive_fixed_rate(Derivation &derived, double guard, std::optional<Bounds> const &rates) const;
   void derive_bandwidth(Derivation &derived) const;
   [[nodiscard]] std::expected<void, std::string> derive_lo(Derivation &derived, double guard) const;
   static void derive_fft_size(Derivation &derived, double enbw, double rbw) RFBENCH_PRE(derived.rate > 0 && enbw > 0 && rbw > 0);
@@ -333,6 +335,8 @@ private:
   // What was received before now is dropped.
   void mark_stale() RFBENCH_PRE(stream != nullptr);
   void drain_queue();
+  // What the plutosdr's own buffers can still hold from before a write; 0 where they were made anew.
+  [[nodiscard]] std::size_t queued_samples() const;
   [[nodiscard]] device::Result<void> send_held_settings(double lo_hz);
   void convert_cs16(std::size_t count) RFBENCH_PRE(count <= read_buffer.size() && 2 * count <= cs16_buffer.size());
   void prepare_trace();
@@ -465,6 +469,8 @@ private:
   device::Host &host;
   std::unique_ptr<Generator> generator; // after sdr, so it goes first; null without a TX channel
   bool reported_output = false;         // what the clients were last told, so a fault is reported once
+  // The values from before an action that moved some: the next acquisition reports them.
+  std::optional<device::Values> unreported;
   // A receiver that stands still (an AD9361 outside `fdd`) repeats one value.
   std::complex<float> repeated{};
   std::size_t repeated_samples = 0;
@@ -498,7 +504,8 @@ private:
   std::map<std::string, std::string> antenna_name_to_id; // device name -> sanitized id (unique_ids keeps collisions apart)
 
   std::size_t channel = 0;
-  double frequency = 0;
+  double frequency = 0;   // rf.frequency: the first step's LO when stepped
+  double tuned_lo_hz = 0; // where the receiver was last tuned
   double sample_rate = 0;
   double bandwidth = 0;
   std::array<Receiver, 2> receivers; // one per stream channel
@@ -570,7 +577,10 @@ private:
   std::array<TraceHold, 2> trace_holds;
 
   // Restarted with the settings sequence.
-  std::array<std::vector<float>, 2> zero_span_power; // of each block, per stream channel
+  std::vector<PointAccumulator> zero_span_traces; // one per stream channel; empty between sweeps
+  std::size_t zero_span_taken = 0;                // blocks of the sweep under way, of zero_span_total
+  std::size_t zero_span_total = 0;
+  double zero_span_shown_s = 0; // where the last running frame ended
   bool zero_span_gap = false;
 
   // A frame made from a clipped block carries `overload`.

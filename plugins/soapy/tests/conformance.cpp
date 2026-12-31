@@ -101,7 +101,7 @@ std::vector<Fixture> fixtures() {
   pluto.open = [](Check, rfbench::device::Host &host, rfbench::device::Progress &progress) {
     fake().reset();
     fake().set_pluto();
-    return rfbench::plugins::soapy::open_soapy(rfbench::plugins::soapy::fake::make(), host, progress, clock);
+    return rfbench::plugins::soapy::open_soapy(rfbench::plugins::soapy::fake::make(), host, progress, clock, "CF32", "plutosdr");
   };
   // Both receivers on: the second's controls, the second trace and the channel names.
   Fixture both = fixture;

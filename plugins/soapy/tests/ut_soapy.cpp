@@ -280,14 +280,14 @@ protected:
     fake::fake().reset();
   }
 
-  Device &open(std::string const &driver = "") {
+  Device &open(std::string const &driver = "lime") {
     auto opened = open_soapy(fake::make(), host, probe, clock, "CF32", driver);
     EXPECT_TRUE(opened.has_value()) << (opened.has_value() ? "" : opened.error().message);
     device = std::move(*opened);
     return *device;
   }
   // One bin per tone: the tests that count bins.
-  Device &open_with_rectangle(std::string const &driver = "") {
+  Device &open_with_rectangle(std::string const &driver = "lime") {
     Device &opened = open(driver);
     (void)written({{Id{"trace.window"}, Value{"rectangle"}}});
     return opened;
@@ -603,7 +603,7 @@ TEST_F(Soapy, ASoapyOverflowSetsGapOnTheNextFrame) {
 TEST_F(Soapy, AStreamWithoutTimesThatFallsBehindTheClockSetsGap) {
   fake::fake().no_stream_time = true;
   device.reset();
-  auto opened = open_soapy(fake::make(), host, probe, poll_clock);
+  auto opened = open_soapy(fake::make(), host, probe, poll_clock, "CF32", "lime");
   ASSERT_TRUE(opened.has_value()) << opened.error().message;
   device = std::move(*opened);
   auto const last_iq = [this] {
@@ -827,6 +827,21 @@ TEST_F(Soapy, ASoapyZeroSpanFrameCarriesATimeAxis) {
   EXPECT_DOUBLE_EQ(real(trace->provenance, "sweep.span"), 0.0);
   EXPECT_DOUBLE_EQ(real(trace->provenance, "sweep_time"), 0.5);
   EXPECT_DOUBLE_EQ(real(trace->provenance, "enbw_ratio"), 1.0); // the RBW is the noise bandwidth: no correction, no warning
+}
+
+TEST_F(Soapy, ASoapyZeroSpanShowsWhatItHasWhileTheSweepRuns) {
+  open();
+  (void)written({{Id{"sweep.center"}, Value{100e6}}, {Id{"sweep.span"}, Value{0.0}}, {Id{"sweep_time"}, Value{1.0}}});
+  acquire_trace_until(1);
+  ASSERT_GE(probe.running.size(), 8U) << "a frame every 100 ms of the sweep";
+  Frame const &first = probe.running.front();
+  EXPECT_EQ(first.x.unit, "s");
+  EXPECT_FALSE(first.complete);
+  ASSERT_TRUE(first.swept.has_value());
+  auto const &levels = std::get<std::vector<float>>(first.channels.at(0).data);
+  EXPECT_TRUE(std::isfinite(levels.at(*first.swept - 1)));
+  EXPECT_TRUE(std::isnan(levels.back()));
+  EXPECT_GT(*probe.running.at(1).swept, *first.swept);
 }
 
 TEST_F(Soapy, ASoapyZeroSpanToneWithKnownAmGivesAKnownEnvelope) {
@@ -1279,7 +1294,7 @@ TEST_F(Soapy, ASoapyTheSteppedSweepReportsProgressRisingToOne) {
 }
 
 TEST_F(Soapy, ASoapyALongSteppedSweepShowsTheStepsItHasDone) {
-  auto opened = open_soapy(fake::make(), host, probe, poll_clock);
+  auto opened = open_soapy(fake::make(), host, probe, poll_clock, "CF32", "lime");
   ASSERT_TRUE(opened.has_value()) << opened.error().message;
   device = std::move(*opened);
   probe.on_report = [this] { poll_clock.advance(100ms); }; // each step
@@ -1318,7 +1333,7 @@ TEST_F(Soapy, ASoapyMaxTracePointsCoercesTheRbw) {
 }
 
 TEST_F(Soapy, ASoapyCloseDuringASteppedSweepReturnsWithin200Ms) {
-  auto opened = open_soapy(fake::make(), host, probe, clock);
+  auto opened = open_soapy(fake::make(), host, probe, clock, "CF32", "lime");
   ASSERT_TRUE(opened.has_value()) << opened.error().message;
   double const capture_hz = (0.8 * 61e6 / 2) - 230e3;
   double const span = 3.5 * capture_hz;
@@ -1436,6 +1451,40 @@ TEST_F(Soapy, ASoapyTheDetectorCombinesTheBinsIntoThePoints) {
   ASSERT_EQ(rms.size(), 101U);
   EXPECT_GT(rms[group], -15.0F);
   EXPECT_LT(rms[group], -3.0F);
+}
+
+TEST_F(Soapy, ASoapyAWriteWhileIdleDoesNotSilenceTheNextRun) {
+  open("lime");
+  acquire_until_idle(1);
+  fake::fake().stream_time_ns = 600'000'000'000; // ten minutes of receiving
+  (void)written({{Id{"gain.tia"}, Value{3.0}}});
+  std::size_t const before = probe.iq_frames();
+  probe.stop_after_reads(static_cast<std::size_t>(fake::fake().read_count) + 100, StopReason::pause);
+  ASSERT_TRUE(dev().acquire(probe).has_value());
+  EXPECT_GT(probe.iq_frames(), before);
+}
+
+TEST_F(Soapy, ASoapyARunAfterIdleStartsAnew) {
+  open();
+  (void)written({{Id{"trace[1].mode"}, Value{std::string{"max_hold"}}}});
+  acquire_until_idle(2);
+  auto const size = static_cast<std::size_t>(std::get<std::int64_t>(*find(values(), "trace.fft_size")));
+  float const loud = std::ranges::max(probe.last_trace_points());
+  fake::fake().max_read = size / 2;
+  fake::fake().tone_period = size;
+  probe.clear();
+  probe.stop_after_reads(static_cast<std::size_t>(fake::fake().read_count) + 1, StopReason::idle); // half a block stays
+  ASSERT_TRUE(dev().acquire(probe).has_value());
+  probe.clear();
+  fake::fake().tone_amplitude = 0.25;
+  acquire_until(2);
+  auto const frames = probe.frames();
+  ASSERT_EQ(frames.front().stream, "iq");
+  EXPECT_DOUBLE_EQ(std::get<Grid>(frames.front().x.points).start, 0.0);
+  EXPECT_TRUE(std::ranges::all_of(std::get<std::vector<std::complex<float>>>(frames.front().channels.at(0).data), [](std::complex<float> sample) {
+    return std::abs(std::abs(sample) - 0.25F) < 0.01F;
+  })) << "the block holds samples of before the idle time";
+  EXPECT_LT(std::ranges::max(probe.last_trace_points()), loud - 6) << "the max hold claims the time nobody received";
 }
 
 TEST_F(Soapy, ASoapyMaxHoldKeepsAToneThatIsGoneInLaterFrames) {
@@ -1887,7 +1936,7 @@ TEST_F(Soapy, ASoapyDriverRejectsABadAddress) {
 
 TEST_F(Soapy, ASoapyCloseDuringAReadStreamReturnsWithin200Ms) {
   fake::fake().block_reads = true; // read_stream waits out its timeout instead of returning data
-  auto opened = open_soapy(fake::make(), host, probe, clock);
+  auto opened = open_soapy(fake::make(), host, probe, clock, "CF32", "lime");
   ASSERT_TRUE(opened.has_value()) << opened.error().message;
   RunnerRecorder recorder;
   DeviceRunner runner{nullptr, std::move(*opened), std::make_unique<QuietHost>(), recorder, clock};
@@ -2004,7 +2053,7 @@ TEST_F(Soapy, ASoapyGfirWriteReadsBack) {
 }
 
 TEST_F(Soapy, ASoapyDcOffsetModeWriteReadsBack) {
-  open();
+  open("plutosdr");
   auto const report = written({{Id{"rf.dc_offset_mode"}, Value{true}}});
   ASSERT_EQ(report.results.size(), 1U);
   EXPECT_EQ(report.results[0].outcome, Outcome::applied) << report.results[0].message;
@@ -2015,7 +2064,7 @@ TEST_F(Soapy, ASoapyDcOffsetModeWriteReadsBack) {
   fake::fake().iio_present = true;
   fake::fake().iio_attrs["ad9361-phy.bb_dc_offset_tracking_en"] = "false";
   fake::fake().iio_attrs["ad9361-phy.rf_dc_offset_tracking_en"] = "false";
-  open();
+  open("plutosdr");
   auto const pluto = written({{Id{"rf.dc_offset_mode"}, Value{true}}});
   ASSERT_EQ(pluto.results.size(), 1U);
   EXPECT_EQ(pluto.results[0].outcome, Outcome::applied) << pluto.results[0].message;
@@ -2044,7 +2093,7 @@ TEST_F(Soapy, ASoapyManualDcOffsetAndIqBalanceRoundTrip) {
 TEST_F(Soapy, ASoapyAgcModeOnThePluto) {
   // Over usb: manual and slow_attack only.
   fake::fake().set_pluto();
-  open();
+  open("plutosdr");
   Schema const usb_schema = dev().schema();
   auto const *agc = find_param(usb_schema, "agc.mode");
   ASSERT_NE(agc, nullptr);
@@ -2060,7 +2109,7 @@ TEST_F(Soapy, ASoapyAgcModeOnThePluto) {
   fake::fake().set_pluto();
   fake::fake().iio_present = true;
   fake::fake().iio_attrs["ad9361-phy.voltage0.gain_control_mode"] = "manual";
-  open();
+  open("plutosdr");
   Schema const ip_schema = dev().schema();
   agc = find_param(ip_schema, "agc.mode");
   ASSERT_NE(agc, nullptr);
@@ -2072,7 +2121,7 @@ TEST_F(Soapy, ASoapyAgcModeOnThePluto) {
 }
 
 TEST_F(Soapy, ASoapyClockSourceAndReferenceRate) {
-  open();
+  open("plutosdr");
   auto const source = written({{Id{"clock.source"}, Value{std::string{"external"}}}});
   ASSERT_EQ(source.results.size(), 1U);
   EXPECT_EQ(source.results[0].outcome, Outcome::applied) << source.results[0].message;
@@ -2086,7 +2135,7 @@ TEST_F(Soapy, ASoapyClockSourceAndReferenceRate) {
   EXPECT_EQ(master->results[0].outcome, Outcome::rejected);
   // The Pluto's module has no clocking.
   fake::fake().set_pluto();
-  open();
+  open("plutosdr");
   Schema const pluto_schema = dev().schema();
   EXPECT_EQ(find_param(pluto_schema, "clock.source"), nullptr);
   EXPECT_EQ(find_param(pluto_schema, "clock.reference_rate"), nullptr);
@@ -2099,7 +2148,7 @@ TEST_F(Soapy, ASoapyFrequencyCorrectionAndRssiViaLibiio) {
   fake::fake().iio_attrs["ad9361-phy.xo_correction"] = "0";
   fake::fake().iio_attrs["ad9361-phy.quadrature_tracking_en"] = "false";
   fake::fake().iio_attrs["ad9361-phy.voltage0.rssi"] = "-50";
-  open();
+  open("plutosdr");
   auto const correction = written({{Id{"rf.freq_correction"}, Value{12.5}}});
   ASSERT_EQ(correction.results.size(), 1U);
   EXPECT_EQ(correction.results[0].outcome, Outcome::applied) << correction.results[0].message;
@@ -2120,7 +2169,7 @@ TEST_F(Soapy, ASoapyFrequencyCorrectionAndRssiViaLibiio) {
 TEST_F(Soapy, ASoapyLibiioParametersAreAbsentOverUsb) {
   // the usb transport: no libiio context
   fake::fake().set_pluto();
-  open();
+  open("plutosdr");
   Schema const schema = dev().schema();
   EXPECT_EQ(find_param(schema, "rf.freq_correction"), nullptr);
   EXPECT_EQ(find_param(schema, "rf.rssi"), nullptr);
@@ -2132,7 +2181,7 @@ TEST_F(Soapy, ASoapyLibiioParametersAreAbsentOverUsb) {
 }
 
 TEST_F(Soapy, ASoapyStatusSensorsAreReadAndPoll) {
-  open();
+  open("plutosdr");
   Schema const schema = dev().schema();
   auto const *temperature = find_param(schema, "status.temperature");
   ASSERT_NE(temperature, nullptr);
@@ -2148,7 +2197,7 @@ TEST_F(Soapy, ASoapyStatusSensorsAreReadAndPoll) {
   EXPECT_EQ(std::get<bool>(*find(back, "status.lo_locked")), true);
   // The settings sequence does not rise.
   device.reset();
-  auto opened = open_soapy(fake::make(), host, probe, poll_clock);
+  auto opened = open_soapy(fake::make(), host, probe, poll_clock, "CF32", "plutosdr");
   ASSERT_TRUE(opened.has_value()) << opened.error().message;
   device = std::move(*opened);
   probe.pause_after_frames(1);
@@ -2173,7 +2222,7 @@ TEST_F(Soapy, ASoapyStatusSensorsAreReadAndPoll) {
   device.reset();
   probe.clear_stop(); // the pause script of the poll acquires would cancel the open
   fake::fake().set_pluto();
-  open();
+  open("plutosdr");
   auto const pluto_schema = dev().schema();
   EXPECT_NE(find_param(pluto_schema, "status.temperature"), nullptr);
   EXPECT_NE(find_param(pluto_schema, "status.board_temperature"), nullptr);
@@ -2184,7 +2233,7 @@ TEST_F(Soapy, ASoapyStatusSensorsAreReadAndPoll) {
 }
 
 TEST_F(Soapy, ASoapyCalibrateRxAction) {
-  open();
+  open("plutosdr");
   // the bandwidth is clamped to 2.5–120 MHz
   auto const run = dev().run("calibrate_rx", {}, probe);
   ASSERT_TRUE(run.has_value()) << (run.has_value() ? "" : run.error().message);
@@ -2193,13 +2242,34 @@ TEST_F(Soapy, ASoapyCalibrateRxAction) {
   EXPECT_DOUBLE_EQ(std::stod(fake::fake().setting_writes[0].second), 2.5e6); // the fake's 1 MHz clamped to the floor
   // The real Lime module's getDriverKey answers its connection module's name (e.g. "FX3"), not "lime".
   fake::fake().driver_key = "FX3";
-  open();
+  open("plutosdr");
   EXPECT_EQ(dev().schema().actions.size(), 2U);
   fake::fake().set_pluto();
-  open();
+  open("plutosdr");
   EXPECT_TRUE(dev().schema().actions.empty());
   auto const pluto_run = dev().run("calibrate_rx", {}, probe);
   EXPECT_FALSE(pluto_run.has_value());
+}
+
+TEST_F(Soapy, ASoapyACalibrationInARunLeavesAGapAndReportsTheCorrectionsItChanged) {
+  open("lime");
+  (void)written({{Id{"trace[1].mode"}, Value{std::string{"max_hold"}}}});
+  acquire_until(2);
+  std::uint64_t const sequence = probe.frames().back().settings_sequence;
+  auto const calibrated = dev().run("calibrate_rx", {}, probe);
+  ASSERT_TRUE(calibrated.has_value()) << calibrated.error().message;
+  probe.clear();
+  acquire_until(1);
+  EXPECT_GT(probe.frames().front().settings_sequence, sequence) << "the corrections moved";
+  auto const reports = probe.changed_reports();
+  ASSERT_FALSE(reports.empty());
+  EXPECT_DOUBLE_EQ(real(reports.back(), "rf.dc_offset.re"), 0.01);
+  EXPECT_DOUBLE_EQ(real(values({"rf.dc_offset.re"}), "rf.dc_offset.re"), 0.01);
+  // one that finds what was there: the run goes on, over a gap
+  ASSERT_TRUE(dev().run("calibrate_rx", {}, probe).has_value());
+  probe.clear();
+  acquire_until(1);
+  EXPECT_TRUE(probe.frames().front().gap) << "what the calibration's tones left was not marked";
 }
 
 TEST_F(Soapy, ALimeTransmitsOnTheChosenChannelAndCalibratesIt) {
@@ -2262,12 +2332,12 @@ TEST_F(Soapy, ASoapyReportsTheMaximumInputOfItsDriver) {
 TEST_F(Soapy, ASoapyInfoHwSerialAndFwVersion) {
   // From hardware_info.
   fake::fake().set_pluto();
-  open();
+  open("plutosdr");
   auto const back = values();
   EXPECT_EQ(std::get<std::string>(*find(back, "info.hw_serial")), "10:00:00:00");
   EXPECT_EQ(std::get<std::string>(*find(back, "info.fw_version")), "ad9363-0.36");
   fake::fake().reset();
-  open();
+  open("plutosdr");
   EXPECT_EQ(find(values(), "info.hw_serial"), nullptr);
   EXPECT_EQ(find(values(), "info.fw_version"), nullptr);
 }
@@ -2857,6 +2927,22 @@ TEST_F(Soapy, ASoapySweepDropsWhatWasReceivedBeforeTheRetune) {
   }
 }
 
+// The module's own buffers, four queued and one in hand, still hold the old LO and gain.
+TEST_F(Soapy, ASoapyAPlutoWriteInARunDropsWhatItsOwnBuffersHold) {
+  fake::fake().set_pluto();
+  fake::fake().no_stream_time = true;
+  fake::fake().tone_amplitude = 0;
+  fake::fake().noise_sigma = 1e-4;
+  open("plutosdr");
+  acquire_trace_until(1);
+  double const rate = real(values(), "rf.sample_rate");
+  fake::fake().stale_flight = 5 * std::bit_ceil(static_cast<std::size_t>(rate / 60));
+  (void)written({{Id{"sweep.center"}, Value{110e6}}});
+  EXPECT_DOUBLE_EQ(real(values(), "rf.sample_rate"), rate);
+  acquire_trace_until(probe.trace_frames() + 1);
+  EXPECT_LT(std::ranges::max(probe.last_trace_points()), -60.0F) << "the first frame after a retune";
+}
+
 TEST_F(Soapy, ASoapyReadInPiecesMakesWholeBlocks) {
   open_with_rectangle();
   fake::fake().tone_period = 512;
@@ -2920,7 +3006,7 @@ TEST_F(Soapy, ASoapyOffersOnlyWhatTheReceiverHas) {
 
 TEST_F(Soapy, ASoapyPlutoBuildsTheSchemaFromItsRanges) {
   fake::fake().set_pluto();
-  open();
+  open("plutosdr");
   Schema const schema = dev().schema();
   EXPECT_EQ(schema.device_label, "ADALM-PLUTO"); // no "name" key and no serial, so the hardware key stands
   auto const *rate = find_param(schema, "rf.sample_rate");
@@ -2949,7 +3035,7 @@ TEST_F(Soapy, ASoapyPlutoBuildsTheSchemaFromItsRanges) {
 // The plutosdr's link sustains 8 MS/s.
 TEST_F(Soapy, ASoapyPlutoKeepsAWideRbwWithinItsSustainedRate) {
   fake::fake().set_pluto();
-  open();
+  open("plutosdr");
   auto const report = written({{Id{"sweep.span"}, Value{0.0}}, {Id{"rbw"}, Value{300e3}}});
   auto const rbw = std::ranges::find_if(report.results, [](WriteResult const &result) { return result.id == "rbw"; });
   ASSERT_NE(rbw, report.results.end());
@@ -2959,7 +3045,7 @@ TEST_F(Soapy, ASoapyPlutoKeepsAWideRbwWithinItsSustainedRate) {
 
 TEST_F(Soapy, ASoapyPlutoMakesNoTransmitCall) {
   fake::fake().set_pluto();
-  open();
+  open("plutosdr");
   Values const changes{{Id{"sweep.center"}, Value{200e6}},
                        {Id{"sweep.span"}, Value{4e6}},
                        {Id{"rbw"}, Value{20e3}},
@@ -2976,7 +3062,7 @@ TEST_F(Soapy, ASoapyPlutoMakesNoTransmitCall) {
 
 TEST_F(Soapy, ASoapyPlutoConvertsCs16BlocksToFullScaleComplexFloats) {
   fake::fake().set_pluto();
-  auto opened = open_soapy(fake::make(), host, probe, clock, "CS16");
+  auto opened = open_soapy(fake::make(), host, probe, clock, "CS16", "plutosdr");
   ASSERT_TRUE(opened.has_value()) << opened.error().message;
   device = std::move(*opened);
   std::int64_t const fft_size = std::get<std::int64_t>(*find(values(), "trace.fft_size"));
@@ -2996,7 +3082,7 @@ TEST_F(Soapy, ASoapyPlutoConvertsCs16BlocksToFullScaleComplexFloats) {
 TEST_F(Soapy, ACs16BlockAtTheModuleFullScaleCarriesOverload) {
   // 1.0 reaches the 0.99 clip threshold.
   fake::fake().set_pluto();
-  auto opened = open_soapy(fake::make(), host, probe, clock, "CS16");
+  auto opened = open_soapy(fake::make(), host, probe, clock, "CS16", "plutosdr");
   ASSERT_TRUE(opened.has_value()) << opened.error().message;
   device = std::move(*opened);
   acquire_until(2);
@@ -3136,7 +3222,7 @@ TEST_F(Generator, ASoapyOpenSwitchesAPlutoTransmitterOffAndLeavesALimeAlone) {
   device.reset();
   fake::fake().reset();
   fake::fake().tx_channels = 1;
-  open();
+  open("plutosdr");
   EXPECT_EQ(fake::fake().tx_writes(), std::vector<std::string>{});
 }
 
@@ -3559,6 +3645,41 @@ TEST_F(Generator, ASoapyBothReceiversAreRefusedWhileTheWaveformNeedsMoreThanThei
   EXPECT_TRUE(std::get<bool>(*find(values(), "generator.output")));
 }
 
+TEST_F(Generator, ASoapyDoesNotSwitchOnTheOutputWhoseTrackingWasRefused) {
+  open("lime");
+  (void)written({{Id{"sweep.span"}, Value{0.0}}});
+  fake::fake().clear_calls();
+  auto const report = written({{Id{"generator.tracking"}, Value{true}}, {Id{"generator.output"}, Value{true}}});
+  ASSERT_EQ(report.results.size(), 2U);
+  EXPECT_EQ(report.results[0].outcome, Outcome::rejected);
+  EXPECT_EQ(report.results[1].outcome, Outcome::rejected);
+  EXPECT_FALSE(output_is_on());
+  EXPECT_EQ(std::ranges::count(fake::fake().tx_writes(), std::string{"setup_stream"}), 0);
+}
+
+TEST_F(Generator, ASoapySwitchesOffBeforeTheRestOfTheWriteMovesTheCarrier) {
+  open("lime");
+  ASSERT_EQ(output(true).outcome, Outcome::applied);
+  fake::fake().clear_calls();
+  (void)written({{Id{"generator.frequency"}, Value{900e6}}, {Id{"generator.output"}, Value{false}}});
+  auto const writes = fake::fake().tx_writes();
+  EXPECT_LT(std::ranges::find(writes, std::string{"close_stream"}), std::ranges::find(writes, std::string{"set_frequency"}));
+  EXPECT_FALSE(output_is_on());
+}
+
+TEST_F(Generator, ASoapySwitchesOffBeforeTheReceiverThatTheOutputWouldRefuse) {
+  open("lime");
+  (void)written({{Id{"sweep.span"}, Value{100e6}},
+                 {Id{"generator.waveform"}, Value{"fm"}},
+                 {Id{"generator.offset"}, Value{10e6}},
+                 {Id{"generator.deviation"}, Value{5e6}}});
+  ASSERT_EQ(output(true).outcome, Outcome::applied);
+  auto const report = written({{Id{"receiver"}, Value{std::string{"both"}}}, {Id{"generator.output"}, Value{false}}});
+  ASSERT_EQ(report.results.size(), 2U);
+  EXPECT_EQ(report.results[0].outcome, Outcome::applied) << report.results[0].message;
+  EXPECT_EQ(report.results[1].outcome, Outcome::applied);
+}
+
 TEST_F(Generator, ASoapyAnFftWindowWhoseRateTheWaveformDoesNotFitIsRefused) {
   open("lime");
   (void)written({{Id{"trace.window"}, Value{"rectangle"}}, {Id{"sweep.span"}, Value{1e3}}, {Id{"rbw"}, Value{60e3}}});
@@ -3695,6 +3816,17 @@ TEST_F(Generator, ALimeOutputBringsTheRateThatTunesBelow30MHz) {
   EXPECT_LT(fake::fake().sample_rate, 2e6);
 }
 
+// The floor is for an LO below 30 MHz of the window that is taken: not for one above it, nor for the asked span that the fixed rate narrows.
+TEST_F(Soapy, ALimeKeepsAFixedLowRateWhereItsLoStaysAbove30MHz) {
+  fake::fake().frequency_range = { {100e3, 3.8e9, 0} };
+  open("lime");
+  static_cast<void>(written({{Id{"rf.sample_rate"}, Value{1e6}}}));
+  static_cast<void>(written({{Id{"sweep.start"}, Value{33e6}}, {Id{"sweep.stop"}, Value{33.1e6}}}));
+  EXPECT_DOUBLE_EQ(fake::fake().sample_rate, 1e6);
+  static_cast<void>(written({{Id{"sweep.center"}, Value{60e6}}, {Id{"sweep.span"}, Value{100e6}}}));
+  EXPECT_DOUBLE_EQ(fake::fake().sample_rate, 1e6);
+}
+
 // LimeSuite tunes the receive filter for the TIA gain in force and keeps it there when the gain changes.
 TEST_F(Soapy, ALimeTunesItsReceiveFilterWithTheTiaAtItsTop) {
   fake::fake().frequency_range = { {100e3, 3.8e9, 0} };
@@ -3707,6 +3839,15 @@ TEST_F(Soapy, ALimeTunesItsReceiveFilterWithTheTiaAtItsTop) {
   EXPECT_TRUE(std::ranges::all_of(fake::fake().tia_at_filter_tunes, [](double tia) { return tia == 20; }));
   EXPECT_DOUBLE_EQ(real(values({"gain.tia"}), "gain.tia"), 3);
   EXPECT_DOUBLE_EQ(fake::fake().element_gains["TIA"], 3);
+}
+
+TEST_F(Soapy, ASoapyAReadBetweenSteppedSweepsKeepsTheLoFrequency) {
+  open("lime");
+  (void)written({{Id{"sweep.center"}, Value{500e6}}, {Id{"sweep.span"}, Value{200e6}}});
+  double const before = real(values({"rf.frequency"}), "rf.frequency");
+  acquire_trace_until(1);
+  ASSERT_NE(fake::fake().frequency, before) << "the sweep ends on another LO";
+  EXPECT_DOUBLE_EQ(real(values({"rf.frequency"}), "rf.frequency"), before);
 }
 
 } // namespace
@@ -3732,6 +3873,49 @@ TEST_F(Tracking, ASoapyTrackingSweepsAtTheRateTheTransmitterHoldsWithoutSwitchin
   auto const zero = written({{Id{"sweep.span"}, Value{0.0}}});
   EXPECT_EQ(zero.results.front().outcome, Outcome::rejected);
   EXPECT_NE(zero.results.front().message.find("span"), std::string::npos) << zero.results.front().message;
+}
+
+// The axis of a stepped sweep, held by a tone at a frequency and not at a bin: in the middle of a step and on both sides of each seam.
+class SweepAxis : public Tracking, public testing::WithParamInterface<bool> {};
+INSTANTIATE_TEST_SUITE_P(Sweeps, SweepAxis, testing::Bool(), [](auto const &info) { return info.param ? "tracking" : "plain"; });
+
+TEST_P(SweepAxis, ASoapySteppedSweepShowsAToneAtItsFrequency) {
+  open("lime");
+  double const span = GetParam() ? 20e6 : 100e6;
+  double const start = 433e6 - (span / 2);
+  (void)written({{Id{"sweep.start"}, Value{start}},
+                 {Id{"sweep.stop"}, Value{start + span}},
+                 {Id{"rbw"}, Value{20e3}},
+                 {Id{"sweep.points"}, Value{std::int64_t{32768}}},
+                 {Id{"generator.tracking"}, Value{GetParam()}}});
+  if(GetParam()) {
+    ASSERT_EQ(output(true).outcome, Outcome::applied);
+  }
+  (void)sweep();
+  fake::fake().frequency_writes.clear();
+  (void)sweep();
+  std::vector<double> los = fake::fake().frequency_writes;
+  std::ranges::sort(los);
+  los.erase(std::ranges::unique(los).begin(), los.end());
+  std::size_t const steps = los.size();
+  ASSERT_GT(steps, 2U);
+  double const bin_hz = real(values(), "rf.sample_rate") / static_cast<double>(fft_size());
+  double const width = span / static_cast<double>(steps);
+  std::vector<double> tones{start + (width / 2)};
+  for(std::size_t step = 1; step < steps; ++step) {
+    double const seam = start + (width * static_cast<double>(step));
+    tones.insert(tones.end(), {seam - (0.6 * bin_hz), seam + (0.6 * bin_hz)});
+  }
+  for(double const tone : tones) {
+    fake::fake().tone_hz = tone;
+    Frame const frame = sweep();
+    auto const &levels = std::get<std::vector<float>>(frame.channels.at(0).data);
+    auto const &grid = std::get<Grid>(frame.x.points);
+    auto const top = std::ranges::max_element(levels);
+    double const point_hz = (grid.stop - grid.start) / static_cast<double>(grid.count - 1);
+    EXPECT_GT(*top, -12.0F) << "no tone at " << tone;
+    EXPECT_NEAR(grid.start + (point_hz * static_cast<double>(top - levels.begin())), tone, bin_hz + point_hz);
+  }
 }
 
 TEST_F(Tracking, ASoapyTrackingPutsTheTransmitLoOnEachStepAndATonePerReadBin) {
@@ -3824,8 +4008,16 @@ TEST_F(Tracking, ASoapyTrackingOutputGoesOffWhenTheSweepStopsAndWhenTheModeChang
 }
 
 // A gap in what the transmitter sends takes away part of a step's signal while the rest stays.
-TEST_F(Tracking, ASoapyTrackingCapturesAStepThatLostItsSignalOnceMore) {
-  open_tracking();
+class LostStep : public Tracking, public testing::WithParamInterface<std::string> {};
+INSTANTIATE_TEST_SUITE_P(Receivers, LostStep, testing::Values("rx1", "both"), [](auto const &info) { return info.param; });
+
+TEST_P(LostStep, ASoapyTrackingCapturesAStepThatLostItsSignalOnceMore) {
+  fake::fake().set_pluto();
+  fake::fake().num_channels = 2;
+  fake::fake().second_tone_amplitude = 0; // nothing is cabled to the second receiver
+  open("plutosdr");
+  (void)written({{Id{"receiver"}, Value{GetParam()}}});
+  (void)written({{Id{"sweep.span"}, Value{2e6}}, {Id{"sweep.center"}, Value{433e6}}, {Id{"generator.tracking"}, Value{true}}});
   fake::fake().no_stream_time = true; // as the plutosdr, whose stale samples are dropped by count
   ASSERT_EQ(output(true).outcome, Outcome::applied);
   // 300 kHz above the LO, inside the part of every step that is read
@@ -3847,7 +4039,8 @@ TEST_F(Tracking, ASoapyTrackingCapturesAStepThatLostItsSignalOnceMore) {
   };
   fake::fake().frequency_writes.clear();
   Taken const whole = take();
-  auto const steps = static_cast<int>(fake::fake().frequency_writes.size());
+  // every receiver is tuned at every step
+  auto const steps = static_cast<int>(fake::fake().frequency_writes.size()) / (GetParam() == "both" ? 2 : 1);
   ASSERT_GT(steps, 1);
   ASSERT_GT(whole.strong, 0);
   int const per_step = whole.reads / steps;
@@ -3895,4 +4088,20 @@ TEST_F(Tracking, ASoapyAPlutoStepDropsWhatTheReceiveBuffersStillHold) {
   auto const reads = static_cast<std::size_t>(std::ranges::count(calls, std::string{"read_stream"}, &fake::Call::method));
   std::size_t const steps = static_cast<std::size_t>(std::ranges::count(calls, std::string{"set_frequency"}, &fake::Call::method));
   EXPECT_GE(reads * fft_size(), steps * 5 * buffer);
+}
+
+// The LimeSDR's receiver is written again after the transmitter: at the LO of the step, not of the sweep's first.
+TEST_F(Tracking, ASoapyLimeTrackingKeepsTheReceiverOnEachStepsLo) {
+  open("lime");
+  (void)written({{Id{"sweep.span"}, Value{20e6}}, {Id{"sweep.center"}, Value{433e6}}, {Id{"generator.tracking"}, Value{true}}});
+  ASSERT_EQ(output(true).outcome, Outcome::applied);
+  (void)sweep();
+  fake::fake().frequency_writes.clear();
+  (void)sweep();
+  std::vector<double> const writes = fake::fake().frequency_writes;
+  ASSERT_GE(writes.size(), 4U) << "more than one step";
+  ASSERT_EQ(writes.size() % 2, 0U);
+  for(std::size_t step = 0; step < writes.size(); step += 2) {
+    EXPECT_DOUBLE_EQ(writes[step + 1], writes[step]) << "step " << step / 2;
+  }
 }

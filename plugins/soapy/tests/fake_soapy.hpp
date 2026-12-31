@@ -134,6 +134,7 @@ struct Fake {
   std::map<std::string, std::string> tx_setup_kwargs;
 
   std::int64_t tone_bin = 0;       // the FFT bin the generated tone sits at
+  std::optional<double> tone_hz;   // instead: a tone at this frequency, seen where the receiver's LO puts it
   double tone_amplitude = 1.0;     // 1.0 with a rectangular window reads 0 dBFS
   double tone_amplitude_mod = 0;   // the envelope is 1 + depth·cos(2π·rate·t)
   double tone_mod_rate_hz = 0;     // on the fake's stream clock
@@ -487,6 +488,13 @@ struct Fake {
             two_pi * static_cast<double>(steady_bin) * static_cast<double>(tone_position + sample) / static_cast<double>(period);
         double re = amplitude * std::cos(phase) + steady * std::cos(steady_phase) + dc_amplitude + ni;
         double im = amplitude * std::sin(phase) + steady * std::sin(steady_phase) + nq;
+        if(channel == 0 && tone_hz.has_value()) {
+          double const offset_hz = *tone_hz - frequency;
+          double const heard = std::abs(offset_hz) < rate / 2 ? amplitude : 0.0;
+          double const angle = two_pi * offset_hz * static_cast<double>(sample) / rate;
+          re = heard * std::cos(angle) + ni;
+          im = heard * std::sin(angle) + nq;
+        }
         if(stale_cycles != 0) {
           re = std::cos(two_pi * stale_cycles * static_cast<double>(sample));
           im = std::sin(two_pi * stale_cycles * static_cast<double>(sample));
@@ -737,6 +745,7 @@ public:
     fake().log("activate_stream", -1);
     ++fake().activate_count;
     fake().rx_active = true;
+    fake().stream_time_ns = 0; // SoapyLMS7 restarts the clock
     return {};
   }
   device::Result<void> deactivate_stream(void *stream) override {
@@ -880,6 +889,9 @@ public:
   device::Result<void> write_setting(int direction, std::size_t channel, std::string const &key, std::string const &value) override {
     fake().log("write_setting", direction, channel);
     fake().setting_writes.emplace_back(key, value);
+    if(key == "CALIBRATE_RX") {
+      fake().held(channel).dc_offset = {0.01, -0.02}; // what the calibration found
+    }
     if(key == "ENABLE_GFIR_LPF") {
       fake().channel_settings[key] = value;
     } else if(key == "DISABLE_GFIR_LPF") {

@@ -263,11 +263,17 @@
     {
       "access": "read_write",
       "allowed": [],
+      "applies_when": {
+        "id": "trace[1].mode",
+        "values": [
+          "average"
+        ]
+      },
       "auto_of": "",
       "choices": [],
       "columns": [],
       "default_value": 10,
-      "description": "the frames the average mode averages.",
+      "description": "how many frames the average reaches back.",
       "group": "",
       "id": "trace[1].average_count",
       "label": "Sweep count",
@@ -741,6 +747,23 @@
       "tag": "spectrum.window",
       "type": "choice",
       "unit": ""
+    },
+    {
+      "access": "read",
+      "allowed": [],
+      "auto_of": "",
+      "choices": [],
+      "columns": [],
+      "description": "the maximum safe input level of the driver's SDR, its data sheet's limit.",
+      "group": "status",
+      "id": "max_input_level",
+      "label": "Max input level",
+      "log_scale": false,
+      "ranges": [],
+      "shapes_data": false,
+      "tag": "device.max_input_level",
+      "type": "real",
+      "unit": "dBm"
     },
     {
       "access": "read",

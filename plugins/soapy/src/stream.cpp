@@ -1,6 +1,7 @@
 #include "soapy_internal.hpp"
 
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <map>
@@ -134,6 +135,9 @@ std::array<void *, 2> SoapyDevice::read_buffers(std::size_t offset) {
 }
 
 void SoapyDevice::mark_stale() {
+  if(!stream_active) {
+    return; // nothing is queued, and the next run starts anew
+  }
   // Without a new settings sequence the run goes on, over a hole.
   gap_pending = true;
   iq_time_s += sample_rate > 0 ? static_cast<double>(block_fill) / sample_rate : 0;
@@ -146,14 +150,21 @@ void SoapyDevice::mark_stale() {
     return;
   }
   drain_queue();
-  stale_samples = profile.in_flight + (stream_buffer == stale_buffer ? 0 : plutosdr_stale_buffers * stream_buffer);
+  stale_samples = profile.in_flight + queued_samples();
+}
+
+std::size_t SoapyDevice::queued_samples() const {
+  if(driver_key != "PlutoSDR" || stream_buffer == stale_buffer) {
+    return 0;
+  }
+  // Without a length of ours, the module's own: 1/60 s, up to the next power of two.
+  constexpr double module_buffers_per_second = 60;
+  std::size_t const length = stream_buffer != 0 ? stream_buffer : std::bit_ceil(static_cast<std::size_t>(sample_rate / module_buffers_per_second));
+  return plutosdr_stale_buffers * length;
 }
 
 // What arrived while the device was tuned. An error shows again at the next read.
 void SoapyDevice::drain_queue() {
-  if(!stream_active) {
-    return;
-  }
   for(std::size_t drained = 0; drained < profile.queue;) {
     std::array const buffs = read_buffers();
     StreamRead const read = sdr->read_stream(stream, buffs.data(), block_size(), 0);
