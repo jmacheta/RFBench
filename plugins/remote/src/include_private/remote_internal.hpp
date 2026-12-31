@@ -136,7 +136,8 @@ device::Error decode_error(nlohmann::json const &object);
 device::Error malformed(std::string what);
 // Empty when the member is missing or no string.
 std::string text_of(nlohmann::json const &object, std::string_view name);
-device::Result<device::WriteReport> decode_report(nlohmann::json const &result, std::vector<device::Parameter> const &parameters);
+device::Result<device::WriteReport> decode_report(nlohmann::json const &result, device::Values const &changes,
+                                                  std::vector<device::Parameter> const &parameters);
 
 class Session {
 public:

@@ -89,7 +89,8 @@ device::Error decode_error(json const &object) {
   return error;
 }
 
-device::Result<device::WriteReport> decode_report(json const &result, std::vector<device::Parameter> const &parameters) {
+device::Result<device::WriteReport> decode_report(json const &result, device::Values const &changes,
+                                                  std::vector<device::Parameter> const &parameters) {
   json const &entries = member(result, "results");
   auto const sequence = sequence_of(result);
   if(!entries.is_array() || !sequence.has_value()) {
@@ -110,6 +111,9 @@ device::Result<device::WriteReport> decode_report(json const &result, std::vecto
     auto value = values->empty() ? device::Value{} : std::move(values->front().second);
     report.results.push_back(
         device::WriteResult{.id = id, .outcome = outcome.value(), .value = std::move(value), .message = text_of(entry, "message")});
+  }
+  if(!std::ranges::equal(report.results, changes, {}, &device::WriteResult::id, &device::Values::value_type::first)) {
+    return std::unexpected(malformed("a write result that does not answer the changes"));
   }
   auto changed = decode_values(member(result, "changed"), parameters);
   if(!changed.has_value()) {

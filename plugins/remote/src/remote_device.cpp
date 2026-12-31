@@ -107,7 +107,7 @@ public:
       if(!result.has_value()) {
         return std::unexpected(result.error());
       }
-      return decode_report(*result, session->mirror.schema.parameters);
+      return decode_report(*result, changes, session->mirror.schema.parameters);
     }();
     if(report.has_value()) {
       // the schema event of a write arrives before its answer

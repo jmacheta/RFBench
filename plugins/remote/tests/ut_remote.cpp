@@ -971,6 +971,19 @@ TEST(RemoteMirror, AValueTheSchemaDoesNotHoldIsDropped) {
   EXPECT_TRUE(mirror.values.contains("level"));
 }
 
+TEST(RemoteMirror, AWriteResultThatDoesNotAnswerTheChangesIsRefused) {
+  rfbench::device::Values const changes{{"level", Value{1.0}}};
+  auto const decoded = [&changes](json results) {
+    return rfbench::plugins::remote::decode_report({{"results", std::move(results)}, {"changed", json::object()}, {"settings_sequence", 2U}}, changes,
+                                                   {});
+  };
+  auto const result = [](char const *id) { return json{{"id", id}, {"outcome", "applied"}, {"value", nullptr}}; };
+  EXPECT_TRUE(decoded(json::array({result("level")})).has_value());
+  EXPECT_FALSE(decoded(json::array()).has_value());
+  EXPECT_FALSE(decoded(json::array({result("other")})).has_value());
+  EXPECT_FALSE(decoded(json::array({result("level"), result("level")})).has_value());
+}
+
 // the bytes of fuzz/regressions/remote_message/busy-centuries-away
 TEST_F(Remote, ABusyEndCenturiesAgoStaysInThePast) {
   Script script;
