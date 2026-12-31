@@ -1,4 +1,5 @@
 <script lang="ts">
+  import FileButton from "./FileButton.svelte";
   import { commitNumber, numberText, formatSI, parseQuantity, errorMessage } from "./lib/format";
   import { frameStep } from "./lib/plot";
   import { measureOfFrame, trace_modes, type TraceSetting } from "./lib/measure";
@@ -265,21 +266,7 @@
           {/if}
           <div class="bar">
             <button aria-label={`Store ${name} in a memory`} disabled={full} title={full ? "Clear a memory first" : ""} onclick={() => void measure.memory.store(stream, trace.id)}>Store memory</button>
-            <label class="load" class:full title={full ? "Clear a memory first" : ""}>
-              <span>Load…</span>
-              <input
-                type="file"
-                disabled={full}
-                aria-label={`Load a memory of ${name}`}
-                onchange={(event) => {
-                  const file = event.currentTarget.files?.[0];
-                  event.currentTarget.value = "";
-                  if (file !== undefined) {
-                    void measure.memory.load(stream, trace.id, file);
-                  }
-                }}
-              />
-            </label>
+            <FileButton style="flex: 1" disabled={full} title={full ? "Clear a memory first" : `Load a memory of ${name}`} label={`Load a memory of ${name}`} accept="" onFile={(file) => measure.memory.load(stream, trace.id, file)}>Load…</FileButton>
           </div>
         </div>
       {/if}
@@ -412,39 +399,13 @@
   input.nm:focus {
     border-color: var(--border-control);
   }
-  .load.full {
-    opacity: 0.5;
-    cursor: default;
-  }
   .message {
     color: var(--danger);
     margin: 0;
-  }
-  .load {
-    flex: 1;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    min-height: var(--control-h);
-    border: var(--border-w) solid var(--border-control);
-    border-radius: var(--radius);
-    background: var(--surface);
-    cursor: pointer;
-  }
-  .load:hover {
-    background: var(--surface-2);
-  }
-  .load:focus-within {
-    outline: 2px solid var(--accent);
   }
   .aperture {
     width: 100%;
     padding: 4px;
     background-image: none;
-  }
-  .load input {
-    position: absolute;
-    opacity: 0;
-    width: 1px;
   }
 </style>

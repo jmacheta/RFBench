@@ -1,4 +1,5 @@
 <script lang="ts">
+  import FileButton from "./FileButton.svelte";
   import QuantityField from "./QuantityField.svelte";
   import { downloadBlob } from "./lib/download";
   import { errorMessage } from "./lib/format";
@@ -31,7 +32,6 @@
   let message = $state("");
   let steps = $state<MeasureTableDialog>();
   let limits = $state<MeasureTableDialog>();
-  let fileInput = $state<HTMLInputElement>();
 
   async function send(method: "start" | "continue" | "stop" | "clear", params: Record<string, unknown> = {}): Promise<void> {
     message = "";
@@ -57,16 +57,15 @@
   const numberOf = (value: number | string | undefined): number | undefined => (typeof value === "number" ? value : undefined);
   const hint = (value: unknown): string => (typeof value === "number" ? hzText(value) : "");
 
-  async function load(input: HTMLInputElement): Promise<void> {
-    const file = input.files?.[0];
-    input.value = "";
-    if (file === undefined) {
-      return;
-    }
-    const profile = parseProfile(await file.text());
-    message = typeof profile === "string" ? profile : "";
-    if (typeof profile !== "string") {
-      set({ profile, off: [] });
+  async function load(file: File): Promise<void> {
+    try {
+      const profile = parseProfile(await file.text());
+      message = typeof profile === "string" ? profile : "";
+      if (typeof profile !== "string") {
+        set({ profile, off: [] });
+      }
+    } catch (reason) {
+      message = errorMessage(reason);
     }
   }
 </script>
@@ -121,9 +120,8 @@
   {#if standard !== ""}
     <button class="copy" disabled={busy} onclick={() => set({ profile: customCopy(plan.profile) })}>Copy to Custom</button>
   {/if}
-  <button disabled={busy} onclick={() => fileInput?.click()}>Import</button>
+  <FileButton disabled={busy} label="Profile file" accept=".json" onFile={load}>Import</FileButton>
   <button onclick={() => downloadBlob(new Blob([profileText(plan.profile)], { type: "application/json" }), "profile.json")}>Export</button>
-  <input bind:this={fileInput} type="file" accept=".json" aria-label="Profile file" hidden onchange={(event) => void load(event.currentTarget)} />
 </div>
 <div class="buttons">
   {#if busy}

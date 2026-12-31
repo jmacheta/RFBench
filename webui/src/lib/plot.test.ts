@@ -1,6 +1,6 @@
 import type uPlot from "uplot";
 import { describe, expect, it, vi } from "vitest";
-import { axisScale, failingPoints, axisValues, scaleFrequency, defaultLevelAxis, drawFailing, limitColor, limitStroke, tickTexts, frameToPlotData, isStale, levelAxis, logSplits, tablePoints, zoomWindow, plotPoint, nearestMarker, plotProvenance, stableLevelAxis, type PlotData } from "./plot";
+import { axisScale, failingPoints, axisValues, scaleFrequency, defaultLevelAxis, drawFailing, limitColor, limitStroke, tickTexts, frameToPlotData, isStale, levelAxis, logSplits, raisedAxis, tablePoints, zoomWindow, plotPoint, nearestMarker, plotProvenance, stableLevelAxis, type PlotData } from "./plot";
 import type { DecodedFrame } from "./protocol";
 import type { SchemaJson } from "./panel";
 
@@ -156,6 +156,18 @@ describe("levelAxis", () => {
     expect(levelAxis({ ref_level: -30 }, no_range)).toBeNull();
   });
 
+  it("spans 0 up to a linear reference level, with or without a range", () => {
+    const watt: SchemaJson = { device_label: "An analyzer", parameters: [{ id: "ref_level", unit: "W", tag: "spectrum.ref_level" }, { id: "display.range", unit: "dB", tag: "spectrum.display_range" }] };
+    expect(levelAxis({ ref_level: 1e-3, "display.range": 100 }, watt)).toEqual({ min: 0, max: 1e-3 });
+    expect(levelAxis({ ref_level: 1e-3 }, watt)).toEqual({ min: 0, max: 1e-3 });
+  });
+
+  it("raises a dB axis by the offset and scales a linear one", () => {
+    expect(raisedAxis({ min: -100, max: 0 }, 20, "dBm")).toEqual({ min: -80, max: 20 });
+    expect(raisedAxis({ min: 0, max: 1e-3 }, 20, "W").max).toBeCloseTo(0.1, 12);
+    expect(raisedAxis({ min: 0, max: 1 }, 20, "V").max).toBeCloseTo(10, 12);
+  });
+
   it("returns null when a value is missing or no number", () => {
     expect(levelAxis({}, tagged)).toBeNull();
     expect(levelAxis({ ref_level: -30 }, tagged)).toBeNull();
@@ -222,6 +234,18 @@ describe("axisScale", () => {
 
   it("passes any other unit through unscaled", () => {
     expect(axisScale(Float64Array.from([0, 2.45e9]), "Hz")).toEqual({ factor: 1, unit: "Hz" });
+  });
+});
+
+describe("a linear level axis", () => {
+  it("tells tiny steps apart", () => {
+    expect(tickTexts([0, 2e-7, 4e-7], 2e-7)).toEqual(["0.0000000", "0.0000002", "0.0000004"]);
+  });
+
+  it("scales V, W and A by the largest value, past a gap", () => {
+    expect(axisScale([NaN, 0, 4e-7], "W")).toEqual({ factor: 1e-9, unit: "nW" });
+    expect(axisScale([0.2], "V")).toEqual({ factor: 1e-3, unit: "mV" });
+    expect(axisScale([3], "A")).toEqual({ factor: 1, unit: "A" });
   });
 });
 

@@ -23,6 +23,14 @@ export const no_badges: BadgeState = { overload: false, partial: false, gap: fal
 /** A flickering flag is still seen. */
 export const badge_hold_ms = 1000;
 
+/** A flag stays while the newest frame has it, and the hold starts with the first frame without it. */
+function heldUntil(until: number, on: boolean, now: number): number {
+  if (on) {
+    return Infinity;
+  }
+  return until === Infinity ? now + badge_hold_ms : until;
+}
+
 function sameInput(a: InputBadge | null, b: InputBadge | null): boolean {
   return a === b || (a !== null && b !== null && a.state === b.state && a.level === b.level && a.max === b.max);
 }
@@ -85,20 +93,16 @@ export class BadgeHold {
 
   note(header: FrameHeader): void {
     const now = Date.now();
-    if (header.overload === true) {
-      this.#overloadUntil = now + badge_hold_ms;
-    }
-    if (header.complete === false && header.swept === undefined) {
-      this.#partialUntil = now + badge_hold_ms;
-    }
+    this.#overloadUntil = heldUntil(this.#overloadUntil, header.overload === true, now);
+    this.#partialUntil = heldUntil(this.#partialUntil, header.complete === false && header.swept === undefined, now);
     if (header.gap === true) {
       this.#gapUntil = now + badge_hold_ms;
     }
     const warning = header.input_warning ?? null;
     if (warning !== null) {
       this.#input = { state: warning.state, level: warning.level, max: warning.max };
-      this.#inputUntil = now + badge_hold_ms;
     }
+    this.#inputUntil = heldUntil(this.#inputUntil, warning !== null, now);
     const limits = header.measure?.limits ?? null;
     if (limits !== null) {
       this.#limits = limits; // shown without a hold
@@ -146,7 +150,7 @@ export class BadgeHold {
       this.#timer = null;
     }
     const now = Date.now();
-    const ahead = [this.#overloadUntil, this.#partialUntil, this.#gapUntil, this.#inputUntil].filter((until) => until > now);
+    const ahead = [this.#overloadUntil, this.#partialUntil, this.#gapUntil, this.#inputUntil].filter((until) => until > now && until < Infinity);
     if (ahead.length > 0) {
       const deadline = Math.min(...ahead);
       this.#timer = setTimeout(() => {

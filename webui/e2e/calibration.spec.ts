@@ -205,6 +205,37 @@ test("where no module is found the dialog opens on the manual kit and still tell
   await expect(dialog(page).getByRole("button", { name: "Clear" })).toBeDisabled();
 });
 
+test("a search for modules that fails is over, and the manual kit is offered", async ({ page }) => {
+  await page.routeWebSocket(/\/ws$/, (socket) => {
+    const upstream = socket.connectToServer();
+    let refused = false;
+    socket.onMessage((message) => {
+      const asked = JSON.parse(String(message));
+      // the dialog's own list: the page lists the devices before the dialog opens
+      if (refused && asked.method === "devices.list") {
+        socket.send(JSON.stringify({ id: asked.id, error: { code: "io", message: "no list" } }));
+        return;
+      }
+      upstream.send(message);
+    });
+    upstream.onMessage((message) => socket.send(message));
+    refuse = () => (refused = true);
+  });
+  let refuse = (): boolean => false;
+  const [vna] = await server.open("sim:vna?speed=20");
+  await page.goto(`/#/device/${vna}`);
+  await showRail(page);
+  const chip = card(page, "sim:vna?speed=20").getByRole("button", { name: /^Calibration:/ });
+  await expect(chip).toBeVisible();
+  refuse();
+  await chip.click();
+  await expect(dialog(page).getByRole("alert")).toContainText("no list");
+  await expect(dialog(page).getByRole("radio", { name: "Manual kit" })).toBeChecked();
+  await expect(dialog(page)).not.toContainText("Looking for calibration modules");
+  // the alert is the point of this test
+  await dialog(page).getByRole("button", { name: "Close" }).click();
+});
+
 /** As the user's hand would with a mechanical kit. */
 async function connectStandard(module: string, step: string): Promise<void> {
   const [standard, port] = step.split(" on port ");
@@ -235,6 +266,8 @@ test("a manual calibration with an own kit: every step, a reload in the middle, 
   await editor.getByRole("button", { name: "Delete kit" }).click();
   await editor.getByRole("button", { name: "Delete", exact: true }).click();
   await expect(dialog(page).getByLabel("Kit on port 1", { exact: true })).toHaveValue("");
+  await editor.getByLabel("Kit file").setInputFiles({ name: "k.json", mimeType: "application/json", buffer: Buffer.from("not a kit") });
+  await expect(editor.getByRole("alert")).toHaveText("Not a calibration kit file.");
   await editor.getByLabel("Kit file").setInputFiles({ name: "k.json", mimeType: "application/json", buffer: Buffer.from(exported) });
   await expect(dialog(page).getByLabel("Kit on port 1", { exact: true })).toHaveValue("bench");
 

@@ -129,6 +129,13 @@ export function markerSummary(marker: MarkerSetting, place = ""): string {
   return parts.join(" · ");
 }
 
+/** A peak marker on a plot's channel or trace. */
+export function addPeak(markers: MarkerSetting[], channel?: string, traceNo?: number): MarkerSetting[] {
+  const list = addMarker(markers, "peak");
+  const added = { ...list[list.length - 1], ...(channel === undefined ? {} : { channel }), ...(traceNo === undefined ? {} : { trace_no: traceNo }) };
+  return [...markers, added];
+}
+
 /** A tracking marker becomes a fixed one there; without a marker a new one is added. */
 export function placeMarker(markers: MarkerSetting[], activeId: string, x: number, channel?: string, traceNo?: number): MarkerSetting[] {
   const placed = channel === undefined ? {} : { channel };

@@ -1,3 +1,4 @@
+import type { OpenDevice } from "./lib/devices";
 import type { Snippet } from "svelte";
 import type { Attachment } from "svelte/attachments";
 import type { Direction, Tile } from "./lib/layout";
@@ -14,7 +15,7 @@ export interface TileOps {
   sessionId: string | null;
   /** "" when the server did not close it */
   closedReason: string;
-  devices: { id: string; address: string; name: string }[];
+  devices: OpenDevice[];
   /** The devices `onFind` found that are not open. */
   found: { address: string; name: string }[];
   onFind: () => void;

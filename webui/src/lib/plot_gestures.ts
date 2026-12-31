@@ -1,5 +1,5 @@
 import type uPlot from "uplot";
-import { keyContext, keyAction, type KeyAction } from "./keys";
+import { keyContext, keyAction, type KeyAction, type PlotContext } from "./keys";
 import type { MarkerSetting } from "./measure";
 import type { MeasureState } from "./measure.svelte";
 import { writableParameter } from "./rendered";
@@ -110,11 +110,12 @@ export function markerKey(
   activeId: string,
   readouts: { id: string; found: boolean; x?: number }[],
   onAction: (action: NonNullable<KeyAction>) => void,
+  plot: PlotContext = {},
 ): void {
   if (xs.length === 0) {
     return;
   }
-  const action = keyAction(event, keyContext(markers, activeId, readouts, xs));
+  const action = keyAction(event, keyContext(markers, activeId, readouts, xs, plot));
   if (action === null) {
     return;
   }
@@ -133,7 +134,11 @@ export function applyKeyAction(measure: MeasureState, streamId: string, action: 
   }
 }
 
-export async function writeToCenter(session: DeviceSession, x: number): Promise<void> {
+/** `x` in `unit`, the frame's x unit: a time or a level is no centre. */
+export async function writeToCenter(session: DeviceSession, x: number, unit: string): Promise<void> {
+  if (unit !== "Hz") {
+    return;
+  }
   const parameter = writableParameter(session.schema as SchemaJson, "spectrum.center", session.values);
   if (parameter !== undefined) {
     await session.command([[parameter.id, x]]);

@@ -1,6 +1,6 @@
 /** A page that says by itself what was measured. */
 
-import { formatQuantity, formatValue, levelNumber, levelText, numberText, readoutText } from "./format";
+import { formatQuantity, formatValue, levelCell, levelText, numberText, readoutText } from "./format";
 import { chip_order } from "./groups";
 import { measureOfFrame, type CornerRow, type LimitEntry, type TraceEntry, trace_modes } from "./measure";
 import { headlineOf, measurementOf, rowTexts } from "./measurement";
@@ -237,7 +237,7 @@ function runTable(run: RunStatus): Table {
     head: ["Step / frequency", run.unit, "Margin dB", "State"],
     right: [false, true, true, false],
     rows: run.steps.flatMap((step) => [
-      [cell(step.name, true), cell(""), cell(step.margin === null ? "" : levelNumber(step.margin, "dB")), step.passed === null ? cell(stepText(run, step).text) : verdictCell(step.passed)],
+      [cell(step.name, true), cell(""), cell(step.margin === null ? "" : levelCell(step.margin, "dB")), step.passed === null ? cell(stepText(run, step).text) : verdictCell(step.passed)],
       ...run.emissions
         .filter((emission) => emission.step === step.id)
         .map((emission) => {
@@ -251,7 +251,7 @@ function runTable(run: RunStatus): Table {
 function resultFacts(frame: DecodedFrame): Fact[] {
   const readout = measurementOf(measureOfFrame(frame));
   const step = frameStep(frame);
-  const headline = headlineOf(readout, step);
+  const headline = headlineOf(readout, step, frame.header.x?.unit ?? "");
   if (headline === null) {
     return [];
   }

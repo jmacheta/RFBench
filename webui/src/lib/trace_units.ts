@@ -4,7 +4,7 @@ import { failingOf, limitPieces, sampleLimitLine } from "./limits";
 import { measureOfFrame, type LimitSetting, type MarkerSetting, type Readout, type StreamSettings } from "./measure";
 import { artOf, measurementOf, type MeasurementArt } from "./measurement";
 import type { JsonValue, TableValue } from "./panel";
-import { axisValues, channelValues, defaultLevelAxis, frameToPlotData, tablePoints, type PlotData, type PlotMarker, type PlotPoint, type PlotSeries, type PlotUnit } from "./plot";
+import { axisValues, channelValues, defaultLevelAxis, frameToPlotData, tablePoints, type PlotData, type PlotMarker, type PlotPoint, type PlotSeries, type PlotUnit, raisedAxis } from "./plot";
 import type { DecodedFrame } from "./protocol";
 import { plotLevel, plotX, readoutChannelIndex } from "./readout";
 import { runArt, runPoints, type RunStatus } from "./run";
@@ -145,7 +145,7 @@ export function traceUnits(input: TraceInput): { units: PlotUnit[]; memories: Dr
     if (input.deviceLevel !== null && chain === null && maths.length === 0) {
       // the reference level is in dBFS: a calibrated trace stands `levelOffset` above it
       const moved = (unit === "dBm" ? (input.levelOffset ?? 0) : 0) + (header?.level_offset ?? 0);
-      return { min: input.deviceLevel.min + moved, max: input.deviceLevel.max + moved };
+      return raisedAxis(input.deviceLevel, moved, unit);
     }
     const shownWindow = [unit, unitData.xUnit, unitData.x[0], unitData.x[unitData.x.length - 1], chain?.revision, header?.level_offset, ...maths].join(":");
     return input.hold(key, shownWindow, current.header.complete !== false, () => defaultLevelAxis(unitData));

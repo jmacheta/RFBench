@@ -1,11 +1,12 @@
 <script lang="ts">
+  import Popup from "./Popup.svelte";
   import QuantityField from "./QuantityField.svelte";
   import { channelLabel } from "./lib/views";
   import { getContext, onMount } from "svelte";
-  import { holdRange, outside, shiftRange, zoomRange, type Range } from "./lib/axis";
+  import { axisSetting, holdRange, outside, withAxis, shiftRange, zoomRange, type Range } from "./lib/axis";
   import { frameX } from "./lib/readout";
   import { measureOfFrame } from "./lib/measure";
-  import { axisValues, frameToPlotData, isStale, levelAxis, defaultLevelAxis, stableLevelAxis, type PlotSeries, plot_axis_size, plot_label_size, plot_padding_right } from "./lib/plot";
+  import { axisValues, frameToPlotData, isStale, levelAxis, defaultLevelAxis, stableLevelAxis, raisedAxis, type PlotSeries, plot_axis_size, plot_label_size, plot_padding_right } from "./lib/plot";
   import { latestFrames } from "./lib/latest";
   import PlotBadges from "./PlotBadges.svelte";
   import Menu from "./Menu.svelte";
@@ -18,7 +19,7 @@
   import type { TileExports } from "./tile_ops";
   import type { ViewPicture } from "./lib/picture";
   import { aspectOf, image_axes, imagePicture } from "./lib/picture_plot";
-  import { numberText, parseQuantity, pointSpacing, windowText } from "./lib/format";
+  import { isLog, levelText, numberText, parseQuantity, pointSpacing, windowText } from "./lib/format";
   import { colorRow, cursorCell, cursorFrequency, cursorText, palettes, palette_labels, paletteCss, pushRow, resampleMax, rows_limits, waterfall_min_height, waterfallSettings, windowKey, type WaterfallRow } from "./lib/waterfall";
 
   let {
@@ -45,6 +46,7 @@
     clears: number;
   }
 
+  const default_scale = { min: -120, max: -20 };
   const display = $derived(waterfallSettings(settings));
   const schema = $derived(session.schema as SchemaJson);
 
@@ -57,6 +59,7 @@
   let observer: ResizeObserver | null = null;
   const tileId = getContext<string>("tileId");
   let open = $state(false);
+  let popup = $state<ReturnType<typeof Popup> | undefined>(undefined);
   type Hover = { index: number; x: number; y: number; flipX: boolean; flipY: boolean; text: string };
   let hover = $state<Hover | null>(null);
   // The readout follows the rows that scroll under it.
@@ -123,16 +126,21 @@
     // the device's level axis is in dBFS: a calibrated trace stands `levelOffset` above it
     const offset = header?.level_offset ?? 0;
     const moved = (data.series[0].unit === "dBm" ? (session.levelOffset ?? 0) : 0) + offset;
-    const level = chain === null && deviceLevel !== null ? { min: deviceLevel.min + moved, max: deviceLevel.max + moved } : null;
+    const level = chain === null && deviceLevel !== null ? raisedAxis(deviceLevel, moved, data.series[0].unit) : null;
     const key = windowKey(data.xUnit, data.x);
     // Following takes the device's level axis, else the range of the first complete sweep of this window.
     const fallback =
       level !== null ? null : holdRange(`${tileId}:colour`, `${key}:${chain?.revision}:${offset}:${data.series[0].unit}`, frame.header.complete !== false, () => defaultLevelAxis(data));
-    const scale = display.follow ? (level ?? fallback ?? { min: display.floor, max: display.ceiling }) : { min: display.floor, max: display.ceiling };
+    const own = axisSetting(settings, "colour", data.series[0].unit);
+    const manual = own === "auto" || own === null ? null : own;
+    // dB numbers mean nothing to a linear unit
+    const fixed = manual ?? (isLog(data.series[0].unit) ? default_scale : (level ?? fallback ?? default_scale));
+    const scale = display.follow ? (level ?? fallback ?? fixed) : fixed;
     const hits = data.series.map((series) => outside(series.values, scale));
     const span = data.x[data.x.length - 1] - data.x[0];
     return {
       ...scale,
+      fixed,
       above: hits.some((hit) => hit.above),
       below: hits.some((hit) => hit.below),
       key,
@@ -140,7 +148,7 @@
       right: windowText(data.x[data.x.length - 1], data.xUnit, span),
     };
   });
-  const ends = $derived(scaled ?? { min: 0, max: 0, above: false, below: false, left: "", right: "" });
+  const ends = $derived(scaled ?? { min: 0, max: 0, fixed: default_scale, above: false, below: false, left: "", right: "" });
 
   $effect(() => {
     const current = frame;
@@ -236,8 +244,11 @@
   const tile = getContext<TileExports | undefined>("exports");
   onMount(() => tile?.tools({ menu: () => [], picture }));
 
+  const endText = (value: number): string => (isLog(levelUnit) ? numberText(+value.toFixed(1)) : levelText(value, levelUnit));
+
   function setScale(range: Range): void {
-    onSettings({ follow: false, floor: +range.min.toPrecision(6), ceiling: +range.max.toPrecision(6) });
+    const next = { min: +range.min.toPrecision(6), max: +range.max.toPrecision(6) };
+    onSettings({ follow: false, ranges: withAxis(settings, "colour", next, plot?.series[0]?.unit ?? "") });
   }
 
   function fitOnce(): void {
@@ -284,7 +295,7 @@
   function onBarClick(event: MouseEvent): void {
     // A drag ends in a click too; detail 0 is the keyboard.
     if (event.detail === 0 || barDrag === null || !barDrag.moved) {
-      open = true;
+      popup?.open();
     }
     barDrag = null;
   }
@@ -292,7 +303,7 @@
   function onBarMenu(event: MouseEvent): void {
     event.preventDefault();
     void barMenu?.show({ x: event.clientX, y: event.clientY }, [
-      { label: "Set colour scale…", run: () => (open = true) },
+      { label: "Set colour scale…", run: () => popup?.open() },
       { label: "Fit colour scale once", run: fitOnce },
       { label: "Reset colour scale", run: () => onSettings({ follow: true }) },
     ], event.currentTarget as HTMLElement);
@@ -369,42 +380,44 @@
 <div class="waterfall" data-stale={stale ? "true" : "false"} style:--left="{plot_axis_size + plot_label_size}px" style:--right="{plot_padding_right}px">
   <div class="caption">
     <span>{stream.label === undefined || stream.label === "" ? stream.id : stream.label}</span>
-    <button class="display-button" aria-expanded={open} onclick={() => (open = !open)}>Display</button>
+    <Popup bind:this={popup} label="Waterfall display settings" text="Display" attributes={{ class: "display-button", "aria-expanded": open }} onopen={(shown) => (open = shown)}>
+      {#snippet children()}
+        <div class="settings">
+          <label class="check">
+            <input type="checkbox" checked={display.follow} onchange={(event) => onSettings({ follow: event.currentTarget.checked })} />
+            Follow level axis
+          </label>
+          <label>
+            Floor
+            <QuantityField id="wf-{tileId}-{stream.id}-floor" label="Floor" value={ends.fixed.min} unit={levelUnit} step="1" disabled={display.follow} check={(value) => (value < ends.fixed.max ? "" : "not below the ceiling")} onSet={(min) => setScale({ min, max: ends.fixed.max })} />
+          </label>
+          <label>
+            Ceiling
+            <QuantityField id="wf-{tileId}-{stream.id}-ceiling" label="Ceiling" value={ends.fixed.max} unit={levelUnit} step="1" disabled={display.follow} check={(value) => (value > ends.fixed.min ? "" : "not above the floor")} onSet={(max) => setScale({ min: ends.fixed.min, max })} />
+          </label>
+          <label>
+            Palette
+            <select value={display.palette} onchange={(event) => onSettings({ palette: event.currentTarget.value })}>
+              {#each Object.keys(palettes) as id (id)}
+                <option value={id}>{palette_labels[id]}</option>
+              {/each}
+            </select>
+          </label>
+          <label>
+            Rows
+            <input type="number" min={rows_limits.min} max={rows_limits.max} value={display.rows} onchange={(event) => setRows(event.currentTarget.value)} />
+          </label>
+          <button onclick={fitOnce}>Fit once</button>
+        </div>
+      {/snippet}
+    </Popup>
   </div>
-  {#if open}
-    <div class="popup" role="group" aria-label="Waterfall display settings">
-      <label class="check">
-        <input type="checkbox" checked={display.follow} onchange={(event) => onSettings({ follow: event.currentTarget.checked })} />
-        Follow level axis
-      </label>
-      <label>
-        Floor
-        <QuantityField id="wf-{tileId}-{stream.id}-floor" label="Floor" value={display.floor} unit={levelUnit} step="1" disabled={display.follow} check={(value) => (value < display.ceiling ? "" : "not below the ceiling")} onSet={(floor) => onSettings({ floor })} />
-      </label>
-      <label>
-        Ceiling
-        <QuantityField id="wf-{tileId}-{stream.id}-ceiling" label="Ceiling" value={display.ceiling} unit={levelUnit} step="1" disabled={display.follow} check={(value) => (value > display.floor ? "" : "not above the floor")} onSet={(ceiling) => onSettings({ ceiling })} />
-      </label>
-      <label>
-        Palette
-        <select value={display.palette} onchange={(event) => onSettings({ palette: event.currentTarget.value })}>
-          {#each Object.keys(palettes) as id (id)}
-            <option value={id}>{palette_labels[id]}</option>
-          {/each}
-        </select>
-      </label>
-      <label>
-        Rows
-        <input type="number" min={rows_limits.min} max={rows_limits.max} value={display.rows} onchange={(event) => setRows(event.currentTarget.value)} />
-      </label>
-      <button onclick={fitOnce}>Fit once</button>
-    </div>
-  {/if}
   <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
   <div
     class="stack"
     class:multi
     role="group"
+    aria-label="Waterfall"
     bind:this={stack}
     style:--wf-min="{waterfall_min_height}px"
     oncontextmenu={onContextMenu}
@@ -448,10 +461,10 @@
   <Menu bind:this={barMenu} label="Colour scale actions" />
   <div class="axis"><span>{ends.left}</span><span>{ends.right}</span></div>
   <div class="bar" data-clip={[ends.above ? "above" : "", ends.below ? "below" : ""].join(" ").trim()}>
-    <span title={ends.below ? "Data below the scale" : ""}>{ends.below ? "◂ " : ""}{numberText(+ends.min.toFixed(1))}</span>
+    <span title={ends.below ? "Data below the scale" : ""}>{ends.below ? "◂ " : ""}{endText(ends.min)}</span>
     <button type="button" class="ramp" aria-label="Colour scale" title="Click: set scale, wheel: zoom, drag: move" style:background={paletteCss(display.palette)}
       onclick={onBarClick} oncontextmenu={onBarMenu} onwheel={onBarWheel} onpointerdown={onBarDown} onpointermove={onBarMove} onpointerup={onBarUp} onpointercancel={onBarUp}></button>
-    <span title={ends.above ? "Data above the scale" : ""}>{numberText(+ends.max.toFixed(1))} {frame?.channels[0]?.unit ?? ""}{ends.above ? " ▸" : ""}</span>
+    <span title={ends.above ? "Data above the scale" : ""}>{endText(ends.max)}{isLog(levelUnit) ? ` ${levelUnit}` : ""}{ends.above ? " ▸" : ""}</span>
   </div>
 </div>
 
@@ -477,32 +490,22 @@
     color: var(--text);
     flex: none;
   }
-  .display-button {
+  .caption :global(.display-button) {
     font-size: 0.85em;
     padding: 0.05rem 0.5rem;
   }
-  .popup {
-    position: absolute;
-    right: 0;
-    top: 1.6rem;
-    z-index: 5;
+  .settings {
     display: flex;
     flex-direction: column;
-    gap: 0.3rem;
-    background: var(--surface-2);
-    border: 1px solid var(--accent);
-    border-radius: var(--radius);
-    padding: 0.4rem;
-    min-width: 12rem;
-    color: var(--text);
+    gap: var(--gap);
   }
-  .popup label {
+  .settings label {
     display: flex;
     justify-content: space-between;
     align-items: center;
     gap: 0.5rem;
   }
-  .popup input {
+  .settings input {
     width: 6rem;
   }
   .stack {

@@ -2,7 +2,7 @@
 
 import type { DataKind } from "./data_kind";
 import type { LimitState } from "./plot";
-import { formatSI, levelNumber, levelText, numberText, readoutParts, readoutText } from "./format";
+import { fieldParts, fixedParts, formatParts, isLog, joined as partsText, levelParts, numberText, readoutParts, readoutText, type ValueParts } from "./format";
 import type { HeldSettings, MeasureHeader, TraceMode, TraceSetting } from "./measure";
 
 export type FieldUnit = "x" | "hz" | "s" | "m" | "percent" | "db" | "level" | "";
@@ -221,16 +221,24 @@ export function measurementOf(header: Pick<MeasureHeader, "measurement"> | null 
 const signs: Record<string, string> = { min: "≥ ", max: "≤ " };
 const sign = (bound: string | undefined): string => signs[bound ?? ""] ?? "";
 
+/** A level, a percentage, an angle or a ratio; null for the rest. */
+function plainParts(value: number, unit: string): ValueParts | null {
+  if (isLog(unit)) {
+    return levelParts(value, unit);
+  }
+  if (unit === "" && Number.isInteger(value)) {
+    return formatParts(value, unit); // a count
+  }
+  return unit === "%" || unit === "°" || unit === "" ? fixedParts(value, unit, unit === "" ? 4 : 3) : null;
+}
+
 /** A value in the frame's x unit has the decimals the point spacing carries. */
 function quantity(value: number, unit: string, xUnit = "", step = 0): string {
-  if (unit.toLowerCase().includes("db")) {
-    return levelText(value, unit);
+  const plain = plainParts(value, unit);
+  if (plain !== null) {
+    return unit === "°" ? `${plain.mantissa}°` : partsText(plain);
   }
-  if (unit === "%" || unit === "°" || unit === "") {
-    const text = numberText(Number(value.toPrecision(unit === "" ? 4 : 3)));
-    return unit === "%" ? `${text} %` : `${text}${unit}`;
-  }
-  return unit === xUnit ? readoutText(value, unit, step) : readoutText(Number(value.toPrecision(4)), unit, 0);
+  return unit === xUnit ? readoutText(value, unit, step) : partsText(fixedParts(value, unit, 4));
 }
 
 export const verdictOf = (passed: boolean | undefined): "PASS" | "FAIL" | "" => (passed === undefined ? "" : passed ? "PASS" : "FAIL");
@@ -299,16 +307,18 @@ export interface MeasurementHeadline {
   verdict?: { text: string; fail: boolean };
 }
 
-export function headlineOf(measurement: Measurement | null, step = 0): MeasurementHeadline | null {
+/** `step` and `xUnit` of the frame, as `valueText` takes them. */
+export function headlineOf(measurement: Measurement | null, step = 0, xUnit = ""): MeasurementHeadline | null {
   if (measurement === null) {
     return null;
   }
   const { value, unit } = measurement;
-  const parts = value !== undefined && (unit === "Hz" || unit === "s") ? readoutParts(value, unit, step) : null;
+  const parts =
+    value === undefined || isMargin(measurement) ? null : (plainParts(value, unit) ?? (unit === xUnit ? readoutParts(value, unit, step) : fixedParts(value, unit, 4)));
   const verdict = verdictOf(measurement.passed);
   return {
     label: measurement.label,
-    value: value === undefined ? "" : sign(measurement.bound) + (parts !== null ? parts.mantissa : isMargin(measurement) ? marginNumber(value) : levelNumber(value, unit)),
+    value: value === undefined ? "" : sign(measurement.bound) + (parts?.mantissa ?? marginNumber(value)),
     unit: value === undefined ? "" : (parts?.unit ?? unit),
     note: (value === undefined && measurement.reason) || measurement.warnings.join("; "),
     ...(verdict === "" ? {} : { verdict: { text: verdict, fail: verdict === "FAIL" } }),
@@ -343,10 +353,7 @@ export function takenParts(field: Field, rows: ResultRow[], xUnit: string, level
   if (read === undefined) {
     return null;
   }
-  if (field.unit !== "x" && field.unit !== "hz" && field.unit !== "s") {
-    return { text: levelNumber(read, unit), unit };
-  }
-  const parts = formatSI(read, unit);
+  const parts = field.unit === "level" || field.unit === "db" ? levelParts(read, unit) : fieldParts(read, unit);
   return { text: parts.mantissa, unit: parts.unit };
 }
 

@@ -1,7 +1,7 @@
 /** What the panel and the CSV show of `monitor.status`. */
 
 import {fileStamp} from "./export";
-import { formatSI, levelNumber, numberText, clockText, csvCell, safePart } from "./format";
+import { formatSI, levelCell, numberText, clockText, csvCell, safePart } from "./format";
 
 export interface MonitorEvent {
   id: number;
@@ -71,7 +71,7 @@ export function rows(events: MonitorEvent[], unit: string): Row[] {
           duration : length === null ? "" : durationText(length),
           note : event.note ?? "",
           frequency : frequency === null ? "" : `${frequency.mantissa} ${frequency.unit}`,
-          level : event.level === undefined ? "" : levelNumber(event.level, unit),
+          level : event.level === undefined ? "" : levelCell(event.level, unit),
           margin : event.margin === undefined ? "" : numberText(event.margin.toFixed(1)),
           x : event.x ?? null,
           over : event.end === null,

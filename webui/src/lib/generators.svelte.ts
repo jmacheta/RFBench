@@ -1,24 +1,29 @@
-/** The other devices with a generator, for the dialogs that drive one. */
+/** The other devices with a generator, for the dialogs that drive one. Only the chosen one gets a session. */
 
-import { listDevices } from "./devices";
+import { listDevices, openDevicesOf, type OpenDevice } from "./devices";
 import type { DeviceSession, SessionPool } from "./session.svelte";
 
 export class Generators {
-  private others = $state.raw<DeviceSession[]>([]);
+  list = $state.raw<OpenDevice[]>([]);
+  chosen = $state.raw<DeviceSession | null>(null);
   private wanted = false;
-  readonly list = $derived(this.others.filter((other) => other.jobs.generator === true));
 
-  /** Opens the sessions of every other open device. */
-  async open(session: DeviceSession, pool: SessionPool): Promise<void> {
+  async open(session: DeviceSession): Promise<void> {
     this.wanted = true;
-    const devices = await listDevices(session.client);
+    const devices = openDevicesOf(await listDevices(session.client));
     if (this.wanted) {
-      this.others = devices.filter((entry) => entry.device !== session.deviceId).map((entry) => pool.acquire(entry.device));
+      this.list = devices.filter((entry) => entry.generator && entry.id !== session.deviceId);
     }
+  }
+
+  /** "" or a text that is no listed device: none. */
+  use(id: string, pool: SessionPool): void {
+    this.chosen = this.list.some((entry) => entry.id === id) ? pool.acquire(id) : null;
   }
 
   close(): void {
     this.wanted = false;
-    this.others = [];
+    this.list = [];
+    this.chosen = null;
   }
 }

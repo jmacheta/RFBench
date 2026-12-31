@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { altKey, keyAction, key_help, type KeyContext, tabByArrow } from "./keys";
+import { altKey, shortcutOf, keyAction, keyContext, key_help, type KeyContext, tabByArrow } from "./keys";
+import { writeToCenter } from "./plot_gestures";
+import type { DeviceSession } from "./session.svelte";
 
 /** One peak marker active at 100 MHz on a 20 MHz window. */
 const context: KeyContext = {
@@ -26,8 +28,8 @@ describe("key actions", () => {
     expect(keyAction(press("ArrowDown", false), context)).toEqual({ type: "markers", markers: [{ id: "M1", kind: "peak" }, { id: "M2", kind: "peak_left", of: "M1" }], pick: "M2" });
   });
   it("adds a peak with p and a new x marker at the centre with n", () => {
-    expect(keyAction(press("p", false), context)).toEqual({ type: "markers", markers: [{ id: "M1", kind: "peak" }, { id: "M2", kind: "peak" }] });
-    expect(keyAction(press("n", false), context)).toEqual({ type: "markers", markers: [{ id: "M1", kind: "peak" }, { id: "M2", kind: "x", x: 100e6 }] });
+    expect(keyAction(press("p", false), context)).toEqual({ type: "markers", markers: [{ id: "M1", kind: "peak" }, { id: "M2", kind: "peak" }], pick: "M2" });
+    expect(keyAction(press("n", false), context)).toEqual({ type: "markers", markers: [{ id: "M1", kind: "peak" }, { id: "M2", kind: "x", x: 100e6 }], pick: "M2" });
   });
   it("removes the active marker with Delete and asks for the centre write with c", () => {
     expect(keyAction(press("Delete", false), context)).toEqual({ type: "markers", markers: [] });
@@ -79,6 +81,51 @@ describe("altKey", () => {
     expect(altKey({ key: "µ", code: "KeyM" })).toBe("m");
     expect(altKey({ key: "&", code: "Digit1" })).toBe("1");
     expect(altKey({ key: "ArrowLeft", code: "ArrowLeft" })).toBe("");
+  });
+});
+
+describe("p and n on a plot", () => {
+  const xs = [0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100];
+
+  it("put the marker on the tile's channel or trace", () => {
+    const tile = keyContext([], "", [], xs, { channel: "s21", traceNo: 2 });
+    expect(keyAction(press("p"), tile)).toMatchObject({ markers: [{ kind: "peak", channel: "s21", trace_no: 2 }] });
+    expect(keyAction(press("n"), tile)).toMatchObject({ markers: [{ kind: "x", channel: "s21", trace_no: 2, x: 50 }] });
+  });
+
+  it("take the centre and the tenth from the window on screen", () => {
+    const zoomed = keyContext([{ id: "M1", kind: "x", x: 5 }], "M1", [{ id: "M1", found: true, x: 5 }], xs, { shown: [0, 20] });
+    expect(keyAction(press("n"), zoomed)).toMatchObject({ markers: [{}, { x: 10 }] });
+    expect(keyAction(press("ArrowRight", true), zoomed)).toMatchObject({ markers: [{ x: 7 }] });
+  });
+});
+
+describe("writeToCenter", () => {
+  it("writes a frequency only", async () => {
+    const written: unknown[] = [];
+    const session = { schema: { parameters: [{ id: "center", tag: "spectrum.center" }] }, values: {}, command: (changes: unknown) => written.push(changes) } as unknown as DeviceSession;
+    await writeToCenter(session, 0.005, "s");
+    expect(written).toEqual([]);
+    await writeToCenter(session, 1e8, "Hz");
+    expect(written).toEqual([[["center", 1e8]]]);
+  });
+});
+
+describe("shortcutOf", () => {
+  const alt = { key: "s", code: "KeyS", altKey: true, ctrlKey: false, metaKey: false, repeat: false, target: null, getModifierState: () => false };
+  const field = (selector: string) => ({ matches: (asked: string) => asked.includes(selector) }) as unknown as EventTarget;
+
+  it("is the letter of Alt alone, also with the focus on a button", () => {
+    expect(shortcutOf(alt)).toBe("s");
+  });
+
+  it("is nothing while the user types, for AltGr, or for a held key", () => {
+    expect(shortcutOf({ ...alt, key: "ś", ctrlKey: true })).toBe("");
+    expect(shortcutOf({ ...alt, getModifierState: (name: string) => name === "AltGraph" })).toBe("");
+    expect(shortcutOf({ ...alt, metaKey: true })).toBe("");
+    expect(shortcutOf({ ...alt, repeat: true })).toBe("");
+    expect(shortcutOf({ ...alt, altKey: false })).toBe("");
+    expect(shortcutOf({ ...alt, target: field("textarea") })).toBe("");
   });
 });
 

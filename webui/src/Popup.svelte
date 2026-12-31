@@ -30,6 +30,12 @@
   let button = $state<HTMLButtonElement | null>(null);
   let panel = $state<HTMLDivElement | null>(null);
 
+  /** For a second way in; the first control takes the focus. */
+  export function open(): void {
+    panel?.showPopover();
+    panel?.querySelector<HTMLElement>("input:not(:disabled), select, button")?.focus();
+  }
+
   function place(event: ToggleEvent): void {
     if (event.newState === "open" && button !== null && panel !== null) {
       const box = button.getBoundingClientRect();

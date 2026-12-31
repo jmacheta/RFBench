@@ -1,7 +1,7 @@
 /** What the plot's corner and provenance line say. */
 
 import type { CornerForm } from "./vna";
-import { formatParts, formatSI, formatValue, levelNumber, levelText, numberText, readoutParts, readoutText, clockText } from "./format";
+import { formatParts, formatSI, formatValue, levelParts, levelText, numberText, readoutParts, readoutText, clockText } from "./format";
 import type { SchemaJson } from "./panel";
 import type { DecodedFrame } from "./protocol";
 import { type TraceSetting, type MarkerSetting, type PointFormats, type Readout, type MeasureHeader, measureOfFrame, type MemoryNote, type CornerRow } from "./measure";
@@ -202,7 +202,7 @@ export function cornerRows(readouts: Readout[], xUnit: string, activeId: string,
     let y = "";
     let yu = readout.unit;
     if (typeof readout.y === "number") {
-      y = levelNumber(readout.y, readout.unit);
+      ({ mantissa: y, unit: yu } = levelParts(readout.y, readout.unit));
     } else if (readout.y !== undefined) {
       const complex = complexCorner(readout.formats, format, xUnit === "Hz" ? (readout.x ?? 0) : 0);
       y = complex.y;

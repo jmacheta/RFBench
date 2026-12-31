@@ -78,6 +78,8 @@ export const views = [
 
 export type ViewId = (typeof views)[number]["id"];
 
+export const viewLabel = (id: string): string => views.find((view) => view.id === id)?.label ?? id;
+
 /** What a tile shows, before how: a spectrum device in its IQ mode has both. */
 export const dataOf = (view: string): "spectrum" | "iq" => (view.startsWith("iq_") ? "iq" : "spectrum");
 

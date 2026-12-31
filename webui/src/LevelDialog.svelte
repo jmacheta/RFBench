@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { getContext, tick } from "svelte";
+  import FileButton from "./FileButton.svelte";
+  import { getContext, tick, untrack } from "svelte";
   import { encodeFile } from "./lib/download";
   import LevelCurve from "./LevelCurve.svelte";
   import StoredLevels from "./StoredLevels.svelte";
@@ -45,7 +46,12 @@
   const run = $derived(session.levelRun);
   const step = $derived(run === null || run.check ? chosen : run.done === null ? 3 : 4);
   const generators = $derived(found.list);
-  const generator = $derived(generators.find((other) => other.deviceId === source) ?? null);
+  const generator = $derived(found.chosen);
+  $effect(() => {
+    const id = source;
+    void generators;
+    untrack(() => found.use(id, pool));
+  });
   const sourceName = $derived(source === "manual" ? "Generator set by hand" : generator === null ? "Generator" : generator.deviceName);
   const antenna = $derived(textOf("iq.antenna"));
   const receiver = $derived(textOf("iq.receiver"));
@@ -66,8 +72,14 @@
     if (lossFile === null && (lossDb === null || lossDb < 0)) {
       return "Enter the loss between the generator and the receiver in dB (0 for none), or choose an S2P file.";
     }
-    if ((level.trim() !== "" && levelDbm === null) || (start.trim() !== "" && startHz === null) || (stop.trim() !== "" && stopHz === null)) {
-      return "A field does not hold a number.";
+    const typed = [
+      { name: "Level", text: level, value: levelDbm },
+      { name: "Start", text: start, value: startHz },
+      { name: "Stop", text: stop, value: stopHz },
+    ];
+    const bad = typed.find((field) => field.text.trim() !== "" && field.value === null);
+    if (bad !== undefined) {
+      return `${bad.name}: not a number`;
     }
     if (source === "manual" && (startHz === null || stopHz === null)) {
       return "A generator set by hand needs a start and a stop frequency.";
@@ -101,7 +113,7 @@
     dialog?.showModal();
     await attempt(async () => {
       await refresh();
-      await found.open(session, pool);
+      await found.open(session);
     });
   }
 
@@ -210,8 +222,8 @@
     {#if step === 1}
       <fieldset>
         <legend>Where the known levels come from</legend>
-        {#each generators as entry (entry.deviceId)}
-          <label><input type="radio" name="level-source" checked={source === entry.deviceId} onchange={() => (source = entry.deviceId)} /> {entry.deviceName}</label>
+        {#each generators as entry (entry.id)}
+          <label><input type="radio" name="level-source" checked={source === entry.id} onchange={() => (source = entry.id)} /> {entry.name}</label>
         {/each}
         {#if generators.length === 0}
           <p class="dim">No open device has a generator. <a href="#/">Devices</a></p>
@@ -220,9 +232,9 @@
         <label><input type="radio" name="level-source" checked={source === "file"} onchange={() => (source = "file")} /> A file: CSV of Hz,dB or an exported calibration</label>
       </fieldset>
       {#if source === "file"}
-        <label class="file">Calibration file
-          <input type="file" accept=".json,.csv,text/csv,application/json" onchange={(event) => { const file = event.currentTarget.files?.[0]; event.currentTarget.value = ""; if (file !== undefined) { importFile(file); } }} />
-        </label>
+        <div class="file">Calibration file
+          <FileButton label="Calibration file" accept=".json,.csv,text/csv,application/json" onFile={importFile}>Choose…</FileButton>
+        </div>
         <p class="dim">CSV: Hz,dB. Applies to the current receiver, antenna and gains.</p>
       {/if}
       <div class="bar">
@@ -245,9 +257,9 @@
       <div class="grid">
         <label for="level-loss">Loss (dB)</label>
         <input id="level-loss" type="text" inputmode="decimal" bind:value={loss} disabled={lossFile !== null} />
-        <label for="level-s2p">or S2P file</label>
+        <span>or</span>
         <span>
-          <input id="level-s2p" type="file" accept=".s2p" onchange={(event) => { const file = event.currentTarget.files?.[0]; event.currentTarget.value = ""; if (file !== undefined) { void attempt(async () => (lossFile = { name: file.name, base64: await encodeFile(file) })); } }} />
+          <FileButton label="or S2P file" accept=".s2p" onFile={(file) => attempt(async () => (lossFile = { name: file.name, base64: await encodeFile(file) }))}>S2P file…</FileButton>
           {#if lossFile !== null}
             {lossFile.name} <button onclick={() => (lossFile = null)}>Remove</button>
           {/if}
@@ -266,7 +278,8 @@
         <input id="level-name" type="text" bind:value={name} />
       </div>
       {#if problem !== null}
-        <p role="alert">{problem}</p>
+        <!-- not an alert before the loss was typed -->
+        <p role={!input.both && lossFile === null && loss.trim() === "" ? undefined : "alert"}>{problem}</p>
       {/if}
       {#if run !== null && run.check}
         {#if checked === null}

@@ -17,7 +17,7 @@ The card on the left sets up the device. «  collapses it, and its width can be 
 
 - **Run/Stop** and **Single** (Alt+R, Alt+S act on the device of the focused tile).
 - **Preset** puts the device back to its start settings, after asking if an output is on. It also drops your markers,
-  extra traces, memories, limits and measurements for this device.
+  extra traces, memories, limits and measurements for this device; transducers, fixtures and the level offset stay.
 - **Auto set** finds the strongest signal and sets frequency and level for it. On a network analyzer it only clears
   markers and scales, so the calibration stays.
 - **Mode**, where the device has several, decides what the sections below hold.

@@ -127,6 +127,15 @@ test("an axis field reads a unit and a prefix, and says why it takes nothing", a
   await fields.getByLabel("Min").fill("abc");
   await fields.getByRole("button", { name: "Set", exact: true }).click();
   await expect(fields.getByRole("alert")).toHaveText("Min: not a number");
+  const danger = await page.evaluate(() => {
+    const probe = document.body.appendChild(document.createElement("i"));
+    probe.style.color = "var(--danger)";
+    const color = getComputedStyle(probe).color;
+    probe.remove();
+    return color;
+  });
+  await expect(fields.getByRole("alert")).toHaveCSS("color", danger);
+  await expect(fields.getByLabel("Min")).toHaveCSS("border-top-color", danger);
   await fields.getByLabel("Min").fill("-90 dBm");
   await fields.getByLabel("Max").fill("−10");
   await fields.getByRole("button", { name: "Set", exact: true }).click();

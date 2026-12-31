@@ -9,6 +9,7 @@
 #include <nlohmann/json.hpp>
 
 #include "calibration_internal.hpp"
+#include "jobs_internal.hpp"
 #include "server_internal.hpp"
 
 namespace rfbench::server {
@@ -142,6 +143,13 @@ void DeviceManager::Impl::do_list(MethodCall const &call) {
       nlohmann::json item{{"device", device_id}, {"address", entry->address}, {"label", entry->label}, {"serial", entry->serial}};
       if(Ecal::of(entry->cache.schema).has_value()) {
         item["role"] = "calibration_module";
+      }
+      // For a page that lists devices without becoming a user of them.
+      item["plots"] = std::ranges::any_of(entry->cache.schema.streams, [](device::Stream const &stream) {
+        return stream.kind == device::StreamKind::trace || (stream.kind == device::StreamKind::reading && !stream.channels.empty());
+      });
+      if(generates(entry->cache.schema)) {
+        item["generator"] = true;
       }
       listed.push_back(std::move(item));
     }

@@ -77,7 +77,7 @@
   $effect(() => {
     if (focusedListed) {
       const id = focusedStream;
-      untrack(() => measure.pickStream(id));
+      untrack(() => (measure.chosen = id));
     }
   });
   // Layer 2's level offset: a power level on screen, and no offset of the device's own.
@@ -140,20 +140,7 @@
       void session.preset();
     }
   }
-
-  // Bubble phase: whatever is in front has had the key.
-  function onKeydown(event: KeyboardEvent): void {
-    if (event.key !== "Escape" || event.defaultPrevented || document.querySelector("dialog[open], :popover-open") !== null) {
-      return;
-    }
-    if (!collapsed && session.openKeys.length > 0) {
-      session.closeLastKey();
-      event.preventDefault();
-    }
-  }
 </script>
-
-<svelte:window onkeydown={onKeydown} />
 
 {#snippet run()}
   {#if session.runParameter !== null}
@@ -301,7 +288,7 @@
         {@const open = session.openKeys.includes(chip.id)}
         {#if chip.id === "traces" && streams.length > 1}
           <label class="stream">Traces of
-            <select value={stream} aria-label="Stream of the traces, markers and measurements" onchange={(event) => measure.pickStream(event.currentTarget.value)}>
+            <select value={stream} aria-label="Stream of the traces, markers and measurements" onchange={(event) => (measure.chosen = event.currentTarget.value)}>
               {#each streams as candidate (candidate.id)}
                 <option value={candidate.id}>{candidate.label || candidate.id}</option>
               {/each}

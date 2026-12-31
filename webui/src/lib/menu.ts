@@ -1,4 +1,4 @@
-import { addMarker, deleteMarker, nextMarkerId, placeMarker, setReference } from "./markers";
+import { addPeak, deleteMarker, nextMarkerId, placeMarker, setReference } from "./markers";
 import type { MarkerSetting } from "./measure";
 import type { SchemaParameter } from "./panel";
 
@@ -126,11 +126,7 @@ export function plotMenu(context: MenuContext): MenuItem[] {
       if (x !== null) {
         add("Add marker here", () => setMarkers(placed()));
       }
-      add("Add peak marker", () => {
-        const list = addMarker(markers, "peak");
-        const added = { ...list[list.length - 1], ...(context.channel === undefined ? {} : { channel: context.channel }), ...(context.traceNo === undefined ? {} : { trace_no: context.traceNo }) };
-        setMarkers([...markers, added]);
-      });
+      add("Add peak marker", () => setMarkers(addPeak(markers, context.channel, context.traceNo)));
       if (x !== null && markers.some((candidate) => candidate.id === activeId)) {
         add(`Delta marker here from ${activeId}`, () => {
           const list = placed();

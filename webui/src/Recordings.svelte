@@ -121,7 +121,7 @@
                 <span class="detail">{entry.error}</span>
               {:else}
                 <span class="detail">{entry.device}</span>
-                <span class="detail">{date(entry.datetime)}{entry.gaps ? `, ${entry.gaps} gaps` : ""}{entry.recording ? ", recording" : ""}</span>
+                <span class="detail">{date(entry.datetime)}{entry.gaps ? `, gaps: ${entry.gaps}` : ""}{entry.recording ? ", recording" : ""}</span>
               {/if}
             </td>
             <td>{quantity(entry.center, "Hz")}</td>

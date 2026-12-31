@@ -137,6 +137,8 @@ test("the Display popup of a waterfall tile sets its rows, palette and scale, an
   expect(await canvas.evaluate((el: HTMLCanvasElement) => el.height)).toBe(80);
   await page.getByRole("button", { name: "Display" }).click();
   await expect(page.getByLabel("Palette")).toHaveValue("gray");
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("group", { name: "Waterfall display settings" })).toBeHidden();
   await hideWaterfall(page);
 });
 

@@ -253,7 +253,7 @@ test("the time view takes no marker keys", async ({ page }) => {
   await harmonicGrid(page);
   const plot = await tileView(page, "vna_time", "s21");
   await page.keyboard.press("Escape");
-  await expect(plot).toHaveAttribute("aria-label", "vna_time plot");
+  await expect(plot).toHaveAttribute("aria-label", /^Time domain S\d\d plot$/);
   await plot.focus();
   await page.keyboard.press("n");
   await tileView(page, "vna_logmag", "s21");

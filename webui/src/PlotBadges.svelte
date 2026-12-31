@@ -23,6 +23,8 @@
   const measure = $derived(measureOf(session));
   const hasLines = $derived((measure.of(streamId).limits?.length ?? 0) > 0);
   const hasRipple = $derived((measure.of(streamId).ripple?.length ?? 0) > 0);
+  // two PASS or FAIL side by side say which is which
+  const both = $derived(badges.limits !== null && hasLines && badges.ripple !== null && hasRipple);
   const showing = $derived(
     badges.overload || badges.partial || badges.gap || badges.input !== null || (badges.limits !== null && hasLines) || (badges.ripple !== null && hasRipple) || badges.gated !== null,
   );
@@ -73,7 +75,7 @@
         data-passed={badges.limits.passed === undefined ? "none" : String(badges.limits.passed)}
         title={limitTooltip(badges.limits)}
       >
-        {badges.limits.passed === undefined ? "NOT EVALUATED" : badges.limits.passed ? "PASS" : "FAIL"}
+        {both ? "LIMIT " : ""}{badges.limits.passed === undefined ? "NOT EVALUATED" : badges.limits.passed ? "PASS" : "FAIL"}
       </span>
     {/if}
     {#if badges.ripple !== null && hasRipple}
@@ -85,7 +87,7 @@
         data-passed={badges.ripple.passed === undefined ? "none" : String(badges.ripple.passed)}
         title={rippleTooltip(badges.ripple)}
       >
-        {badges.ripple.passed === undefined ? "NOT EVALUATED" : badges.ripple.passed ? "PASS" : "FAIL"}
+        {both ? "RIPPLE " : ""}{badges.ripple.passed === undefined ? "NOT EVALUATED" : badges.ripple.passed ? "PASS" : "FAIL"}
       </span>
     {/if}
     {#if badges.gated !== null}
@@ -133,7 +135,7 @@
     background: var(--ok);
   }
   .limits.skipped {
-    background: #5a6068;
+    background: var(--text-dim);
   }
   .gated {
     background: var(--warn);

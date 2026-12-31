@@ -82,8 +82,12 @@
       unopened = devices.filter((entry) => !entry.open && isModule(entry));
     } catch (reason) {
       error = errorMessage(reason);
+    } finally {
+      // a search that failed is over too
+      if (shown) {
+        listed = discovered = true;
+      }
     }
-    discovered = true;
   }
 
   async function listOpen(): Promise<void> {

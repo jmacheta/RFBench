@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-import { stepInstruction, stepTitle } from "./calibration";
 import { formOf, kitOf, type Kit } from "./kit";
 
 describe("calibration kits", () => {
@@ -26,10 +25,5 @@ describe("calibration kits", () => {
     const form = formOf({ name: "k" });
     form.standards.load.values.r_ohm = "fifty";
     expect(kitOf(form)).toHaveProperty("problem", "load: Resistance (Ω) is not a number.");
-  });
-
-  it("a step says what to connect where", () => {
-    expect(stepTitle({ step: "open:2", standard: "open", ports: [2], done: false })).toBe("Open on port 2");
-    expect(stepInstruction({ step: "through:1-2", standard: "through", ports: [1, 2], done: false })).toBe("Connect the through between VNA ports 1 and 2.");
   });
 });

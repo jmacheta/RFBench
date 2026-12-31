@@ -1,4 +1,5 @@
 import { numberText, formatQuantity } from "./format";
+import { tagged } from "./rendered";
 import type { Jobs, SchemaJson, SchemaParameter } from "./panel";
 import type { JsonValue } from "./panel";
 
@@ -11,8 +12,6 @@ export interface ModuleSchema {
   stable: SchemaParameter | null;
   temperature: SchemaParameter | null;
 }
-
-const tagged = (schema: SchemaJson, tag: string): SchemaParameter | undefined => (schema.parameters ?? []).find((parameter) => parameter.tag === tag);
 
 /** The parameters the dialog shows of a module; null for a device that is none. */
 export function moduleOf(schema: SchemaJson | null, jobs: Jobs): ModuleSchema | null {

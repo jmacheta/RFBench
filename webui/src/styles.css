@@ -235,6 +235,10 @@ button[aria-pressed="true"]:hover:not(:disabled) {
   outline-offset: 1px;
 }
 
+input[aria-invalid="true"] {
+  border-color: var(--danger);
+}
+
 input[type="checkbox"],
 input[type="radio"],
 input[type="range"] {

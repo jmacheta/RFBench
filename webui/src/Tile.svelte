@@ -8,7 +8,7 @@
   import Popup from "./Popup.svelte";
   import { outputOn } from "./lib/rail";
   import type { SessionPool } from "./lib/session.svelte";
-  import { baseStream, dataOf, isRunStream, noDataText, offersOf, runStream, views, viewsFor } from "./lib/views";
+  import { baseStream, dataOf, isRunStream, noDataText, offersOf, runStream, viewLabel, views, viewsFor } from "./lib/views";
   import type { ViewId } from "./lib/views";
   import { isStale } from "./lib/plot";
   import { viewComponents } from "./view_components";
@@ -112,7 +112,8 @@
   function offerLabel(offer: { stream: string; view: string }): string {
     const view = views.find((candidate) => candidate.id === offer.view)?.label ?? offer.view;
     const named = (schema?.streams ?? []).find((candidate) => candidate.id === offer.stream);
-    return streamCount > 1 ? `${view} · ${named?.label || offer.stream}` : view;
+    const stream = named?.label || offer.stream;
+    return streamCount > 1 && stream !== view ? `${view} · ${stream}` : view;
   }
 
   /** The result stands in the view list as its base. */
@@ -381,9 +382,9 @@
     {:else if plotless}
       <p class="panel-only">No plot for this device</p>
     {:else if stream === undefined}
-      <p>No trace streams.</p>
+      <p>Nothing to plot</p>
     {:else if !accepted || View === undefined}
-      <p>{tile.view} cannot show {stream.id}</p>
+      <p>{viewLabel(tile.view)} cannot show {stream.label || stream.id}</p>
     {:else}
       <!-- Another stream gets a fresh view, not the last stream's frame. -->
       {#each stream === undefined ? [] : [stream] as shown (`${shown.id}|${session.freshStarts}`)}

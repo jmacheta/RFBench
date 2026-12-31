@@ -151,6 +151,8 @@
   }
   .r[data-result] .num {
     grid-column: 2 / -1;
+    min-width: 9ch;
+    font-variant-numeric: tabular-nums;
   }
   .nf {
     grid-column: 2 / -1;

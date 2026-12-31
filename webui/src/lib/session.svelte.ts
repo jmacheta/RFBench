@@ -6,7 +6,7 @@ import { levelOffset, levelView, type LevelPoint, type LevelState } from "./leve
 import type { MonitorStatus } from "./monitor";
 import type { ResponsePoint, ResponseReference } from "./response";
 import { Profiles, RunState } from "./run.svelte";
-import { formatQuantity, levelNumber, display_digits, errorMessage, formatValue, clockText } from "./format";
+import { formatQuantity, levelText, display_digits, errorMessage, formatValue, clockText } from "./format";
 import { chips, runParameterOf } from "./groups";
 import { displayName } from "./name";
 import { actionModel, type ActionModel, type Jobs, type JsonValue, type SchemaJson, type SchemaParameter } from "./panel";
@@ -126,6 +126,8 @@ function doneText(event: DoneEvent, declared?: SchemaParameter[]): string {
 /** A shorter write would only make the card jump. */
 const pending_after_ms = 300;
 
+let openings = 0;
+
 export class DeviceSession {
   readonly client: ProtocolClient;
   readonly deviceId: string;
@@ -143,6 +145,7 @@ export class DeviceSession {
   commandError = $state<string | null>(null);
   // In the order they were opened: chip ids, measure, traces, markers.
   openKeys = $state<string[]>([]);
+  private readonly openedAt = new Map<string, number>();
   // a frame ends it
   progress = $state<{ fraction: number | null; note: string } | null>(null);
   running = $state<Record<string, Running>>({});
@@ -277,7 +280,13 @@ export class DeviceSession {
     };
   };
 
+  /** When the last of the open keys was opened, over every device of the page. */
+  get lastOpened(): number {
+    return this.openedAt.get(this.openKeys.at(-1) ?? "") ?? 0;
+  }
+
   toggleKey = (key: string): void => {
+    this.openedAt.set(key, ++openings);
     this.openKeys = this.openKeys.includes(key) ? this.openKeys.filter((open) => open !== key) : [...this.openKeys, key];
   };
 
@@ -687,7 +696,7 @@ export class DeviceSession {
         return "no signal found, nothing changed";
       }
       this.setUpFor(result);
-      return `${formatQuantity(result.frequency, "Hz", 6)}, ${levelNumber(result.level, result.unit)} ${result.unit}`;
+      return `${formatQuantity(result.frequency, "Hz", 6)}, ${levelText(result.level, result.unit)}`;
     };
     try {
       await this.startOperation("device.autoset", {}, { label: "Auto set", cancellable: true, done });

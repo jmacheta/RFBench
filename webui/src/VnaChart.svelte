@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { viewLabel } from "./lib/views";
   import { drawPlane, geometry, type PlaneLine } from "./lib/smith_chart";
   import { isLeftOut } from "./lib/picture_mode";
   import type { TileExports } from "./tile_ops";
@@ -258,7 +259,8 @@
   function onKeyDown(event: KeyboardEvent): void {
     if (frequencies.length >= 2) {
       markerKey(event, frequencies, measure.of(streamId).markers, measure.active(streamId), measureOfFrame(frame)?.markers ?? [], (action) =>
-        applyKeyAction(measure, streamId, action, (x) => void writeToCenter(session, x)),
+        applyKeyAction(measure, streamId, action, (x) => void writeToCenter(session, x, frame?.header.x.unit ?? "")),
+        { channel },
       );
     }
   }
@@ -306,7 +308,7 @@
       data-stream={stream.id}
       data-channel={channel}
       role="application"
-      aria-label={`${view} chart; the arrow keys move the marker`}
+      aria-label={`${viewLabel(view)} ${channel.toUpperCase()} chart; the arrow keys move the marker`}
       tabindex="0"
       title={key_help}
       onpointerdown={onPointerDown}

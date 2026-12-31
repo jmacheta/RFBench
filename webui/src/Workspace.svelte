@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { altKey } from "./lib/keys";
+  import { altKey, shortcutAllowed } from "./lib/keys";
   import { onDestroy, onMount, setContext, tick, untrack } from "svelte";
   import { SvelteMap } from "svelte/reactivity";
   import type { Attachment } from "svelte/attachments";
@@ -108,7 +108,15 @@
   let workspace = $state<Workspace>(loadWorkspace());
   let focusId = $state<string | null>(null);
   let maximizedId = $state<string | null>(null);
-  let notice = $state<string | null>(null);
+  let notice = $state<{ text: string; error: boolean } | null>(null);
+  // an error stays until it is closed
+  $effect(() => {
+    if (notice === null || notice.error) {
+      return;
+    }
+    const timer = setTimeout(() => (notice = null), 5000);
+    return () => clearTimeout(timer);
+  });
   // A layout names a device by its address; the session id is looked up here.
   let devices = $state<OpenDevice[]>([]);
   let listed = $state(false);
@@ -606,7 +614,7 @@
   function saveDefault(): void {
     if (tab !== undefined && kind !== null) {
       commit({ ...workspace, defaults: { ...workspace.defaults, [kind]: tab.root } });
-      notice = `Saved as the default for ${kind}.`;
+      notice = { text: "Saved as the default layout for this kind of device", error: false };
     }
   }
 
@@ -671,19 +679,19 @@
     try {
       const imported = parseWorkspace(await file.text());
       if (imported === null || imported.tabs.length === 0) {
-        notice = "The file is not a layout this version reads.";
+        notice = { text: "The file is not a layout this version reads.", error: true };
         return;
       }
       commit(imported);
       leaveFocus();
-      notice = `Imported ${imported.tabs.length} tab${imported.tabs.length === 1 ? "" : "s"}.`;
+      notice = { text: `Imported ${imported.tabs.length} tab${imported.tabs.length === 1 ? "" : "s"}.`, error: false };
     } catch (reason) {
-      notice = errorMessage(reason);
+      notice = { text: errorMessage(reason), error: true };
     }
   }
 
   function onKeydown(event: KeyboardEvent): void {
-    if (!event.altKey) {
+    if (!shortcutAllowed(event)) {
       return;
     }
     const key = altKey(event);
@@ -750,7 +758,7 @@
 <div class="device-screen" class:dragging>
   <TabBar {titles} active={workspace.active} onSelect={selectTab} onClose={removeTab} onAdd={newTab} canAdd={focusSchema !== null && offersOf(focusSchema).length > 0}>
     {#if notice !== null}
-      <span class="notice" role="status" title={notice}>{notice}</span>
+      <span class="notice" class:error={notice.error} role={notice.error ? "alert" : "status"} title={notice.text}>{notice.text}{#if notice.error}<button class="quiet" aria-label="Close" onclick={() => (notice = null)}>×</button>{/if}</span>
     {/if}
     <Popup label="Layout" text="Layout ▾">
       {#snippet children(close)}
@@ -925,6 +933,9 @@
     min-width: 0;
     overflow: hidden;
     padding: var(--pad);
+  }
+  .notice.error {
+    color: var(--danger);
   }
   .notice {
     min-width: 0;

@@ -127,6 +127,7 @@
     const key = [
       current.key,
       axisScale(current.data.x, current.data.xUnit).unit,
+      yScale(current).unit,
       ...current.data.series.map((series) => `${series.id}:${series.unit}:${series.color ?? ""}`),
       current.axis === null ? "auto" : "fixed",
       current.logX ?? "",
@@ -214,7 +215,8 @@
       },
     };
     const powers = (_u: uPlot, splits: number[]): string[] => splits.map((value) => (value === null || Math.abs(Math.log10(value) % 1) > 1e-9 ? "" : String(+value.toPrecision(1))));
-    const ticks = (_u: uPlot, splits: number[], _axis: number, _space: number, step: number): string[] => tickTexts(splits, step);
+    const level = yScale(current);
+    const ticks = (_u: uPlot, splits: number[], _axis: number, _space: number, step: number): string[] => tickTexts(splits.map((value) => value / level.factor), step / level.factor);
     const hooks: uPlot.Hooks.Arrays = {
       drawAxes: [(u) => underlay?.draw(u, plotXUnit)],
       draw: layers,
@@ -270,9 +272,17 @@
       ],
       axes: [
         { ...axisStyle("x", grid, axis_color), label: current.xName ?? (current.logX === "window" ? "Frequency" : axisTitle(time.unit)), ...(current.logX === "window" ? window_ticks : { values: current.logX === "decades" ? decades : x_ticks }) },
-        { ...axisStyle("y", grid, axis_color), label: axisTitle(data.series[0]?.unit ?? "", current.yName), values: current.logY === true ? powers : ticks },
+        { ...axisStyle("y", grid, axis_color), label: axisTitle(level.unit, current.yName), values: current.logY === true ? powers : ticks },
       ],
     };
+  }
+
+  /** V, W and A take a prefix, by the axis in force or else the values. */
+  function yScale(current: PlotUnit): { factor: number; unit: string } {
+    // axisScale looks at the largest only; a gap is skipped there
+    const largest = (values: ArrayLike<number>): number => (Array.prototype.reduce as (this: ArrayLike<number>, pick: (max: number, value: number) => number, from: number) => number).call(values, (max, value) => (Math.abs(value) > max ? Math.abs(value) : max), 0);
+    const values = current.axis === null ? current.data.series.map((series) => largest(series.values)) : [current.axis.min, current.axis.max];
+    return axisScale(values, current.data.series[0]?.unit ?? "");
   }
 
   function resetZoom(): void {
@@ -345,7 +355,7 @@
 
   function onKeyDown(event: KeyboardEvent): void {
     if (onKey !== undefined) {
-      markerKey(event, unit.xs, markers, activeId, unit.readouts, onKey);
+      markerKey(event, unit.xs, markers, activeId, unit.readouts, onKey, { traceNo: unit.trace, shown: zoom === null ? undefined : [zoom.min, zoom.max] });
     }
   }
 </script>

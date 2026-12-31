@@ -278,7 +278,7 @@ describe("measure header texts", () => {
   });
   it("writes a delta of a unit without a power scale in that unit", () => {
     const delta = (unit: string): string => cornerRows([{ id: "M2", channel: "t", found: true, unit, x: 1, y: 6000, dx: 0, dy: 5000, dy_unit: unit === "Hz" || unit === "%" ? unit : "dB", warnings: [] }], "s", "", 1)[0].delta;
-    expect(delta("Hz")).toMatch(/ 5 kHz$/);
+    expect(delta("Hz")).toMatch(/ 5.000 kHz$/);
     expect(delta("Hz")).not.toContain("dB");
     for (const unit of ["dBm", "W", "V"]) {
       expect(delta(unit)).toMatch(/ dB$/);
@@ -566,7 +566,7 @@ describe("MeasureState", () => {
     const pool = new SessionPool(client);
     const state = measureOf(pool.acquire("d1"));
     expect(state.chosen).toBe("");
-    state.pickStream("spectrum");
+    state.chosen = "spectrum";
     expect(measureOf(pool.acquire("d1")).chosen).toBe("spectrum");
     expect(measureOf(pool.acquire("d2")).chosen).toBe("");
   });
@@ -1204,4 +1204,12 @@ describe("the unit of a new limit line", () => {
     expect(lineUnit({ unit: "", complex: true }, false, "dBm")).toBe("dB");
     expect(lineUnit({ unit: "dBmV", complex: false }, true, "dBm")).toBe("dBmV");
   });
+});
+
+it("keeps what belongs to the setup at a preset, the level offset with it", async () => {
+  const { sent, state } = recorded();
+  await state.update("spectrum", { level_offset: 20, excursion: 3 });
+  await (state as unknown as { preset(): Promise<void> }).preset();
+  expect(sent.at(-1)).toMatchObject({ method: "measure.set", params: { level_offset: 20 } });
+  expect(state.of("spectrum").excursion).not.toBe(3);
 });

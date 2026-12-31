@@ -13,6 +13,8 @@ import { offTraceSwitches } from "./traces";
 /** They have a component of their own instead of the panel. */
 export const layer_chips: string[] = ["measure", "traces", "markers"];
 
+export const tagged = (schema: SchemaJson | null, tag: string): SchemaParameter | undefined => schema?.parameters?.find((entry) => entry.tag === tag);
+
 export function traceStreams(schema: SchemaJson | null): SchemaStream[] {
   // a constellation and a CCDF have no axis the cards' settings could act on
   return (schema?.streams ?? []).filter(

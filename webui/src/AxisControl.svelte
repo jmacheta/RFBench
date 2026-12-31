@@ -251,6 +251,9 @@
   .axis-fields label span {
     min-width: 2.5rem;
   }
+  .axis-fields small {
+    color: var(--danger);
+  }
   .row {
     display: flex;
     gap: 0.25rem;

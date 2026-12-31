@@ -35,6 +35,15 @@ describe("displayName of a serial cut inside a separator", () => {
   });
 });
 
+describe("displayName of a serial with words", () => {
+  it("takes whole parts from the end, and cuts only numbers", () => {
+    expect(displayName("Simulated receiver", "sim-receiver-1", "sim:receiver")).toBe("Simulated receiver · 1");
+    expect(displayName("Simulated analyzer", "sim-analyzer-1", "sim:analyzer")).toBe("Simulated analyzer · 1");
+    expect(displayName("Box", "abcdefgh", "d1")).toBe("Box · abcdefgh");
+    expect(displayName("Box", "lab-bench", "d1")).toBe("Box · bench");
+  });
+});
+
 describe("deviceOf", () => {
   it("reads the device of a link and nothing of a broken one", () => {
     expect(deviceOf("#/device/sim%3A1")).toBe("sim:1");
