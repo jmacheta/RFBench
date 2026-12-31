@@ -76,7 +76,7 @@ std::pair<double, double> SimDevice::hear_cable(device::Frame &frame) const {
 }
 
 SimDevice::~SimDevice() {
-  if(drives_cable) {
+  if(drives_cable && !options.keep_output) {
     set_cable_signal({});
   }
 }
