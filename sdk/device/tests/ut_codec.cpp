@@ -556,7 +556,7 @@ TEST(Codec, AHeaderWithABrokenFieldIsRejected) {
   struct Broken {
     std::string what;
     std::function<void(json &)> mutate;
-    std::string_view says; // part of the message
+    char const *says = ""; // part of the message
   };
   std::vector<Broken> const cases = {
       {"a time with an empty fraction", [](json &header) { header["time"] = "1970-01-01T00:00:00.Z"; }, "fraction"},

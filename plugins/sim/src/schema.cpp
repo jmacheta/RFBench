@@ -63,6 +63,117 @@ Group group_of(Mode mode) {
 
 } // namespace
 
+void SimDevice::describe_analyzer(Schema &schema) const {
+  auto const add = [&](Parameter parameter) { schema.parameters.push_back(std::move(parameter)); };
+  for(auto const &[id, label, tag] : {std::tuple{"sweep.start", "Start", "spectrum.start"}, std::tuple{"sweep.stop", "Stop", "spectrum.stop"},
+                                      std::tuple{"sweep.center", "Center", "spectrum.center"}, std::tuple{"sweep.span", "Span", "spectrum.span"}}) {
+    Parameter parameter = grouped(id, label, Type::real, "Hz", "spectrum");
+    parameter.description = "Part of the sweep window, in Hz.";
+    parameter.ranges = {{0, max_frequency_hz, 0}};
+    parameter.tag = tag;
+    parameter.shapes_data = true;
+    add(parameter);
+  }
+  Parameter points = grouped("sweep.points", "Points", Type::integer, "", "spectrum");
+  points.description = "Points per trace.";
+  points.ranges = {{static_cast<double>(min_sweep_points), static_cast<double>(max_sweep_points), 0}};
+  points.tag = "spectrum.points";
+  points.shapes_data = true;
+  add(points);
+  Parameter rbw = grouped("rbw", "RBW", Type::real, "Hz", "spectrum");
+  rbw.description = "Resolution bandwidth; requests are coerced to the 1-3-10 ladder.";
+  rbw.allowed = rbw_ladder();
+  rbw.tag = "spectrum.rbw";
+  rbw.shapes_data = true;
+  add(rbw);
+  Parameter rbw_auto = grouped("rbw.auto", "RBW auto", Type::boolean, "", "spectrum");
+  rbw_auto.description = "RBW = span / 500, coerced to the ladder.";
+  rbw_auto.auto_of = "rbw";
+  rbw_auto.shapes_data = true;
+  add(rbw_auto);
+  Parameter vbw = grouped("vbw", "VBW", Type::real, "Hz", "spectrum");
+  vbw.description = "Video bandwidth; below the RBW it smooths the noise.";
+  vbw.allowed = rbw_ladder();
+  vbw.tag = "spectrum.vbw";
+  vbw.shapes_data = true;
+  add(vbw);
+  Parameter vbw_auto = grouped("vbw.auto", "VBW auto", Type::boolean, "", "spectrum");
+  vbw_auto.description = "VBW = RBW.";
+  vbw_auto.auto_of = "vbw";
+  vbw_auto.shapes_data = true;
+  add(vbw_auto);
+  Parameter enbw = grouped("enbw_ratio", "ENBW ratio", Type::real, "", "spectrum");
+  enbw.description = "Equivalent noise bandwidth divided by RBW.";
+  enbw.access = Access::read;
+  enbw.tag = "spectrum.enbw_ratio";
+  enbw.shapes_data = true; // the noise density needs it beside the RBW
+  add(enbw);
+  Parameter detector = grouped("detector", "Detector", Type::choice, "", "spectrum");
+  detector.description = "What each point of the trace holds.";
+  detector.tag = "spectrum.detector";
+  detector.shapes_data = true;
+  detector.choices = {option("peak", "Peak"), option("sample", "Sample"), option("rms", "RMS")};
+  add(detector);
+  Parameter trace_mode = grouped("trace[1].mode", "Trace mode", Type::choice, "", "spectrum");
+  trace_mode.description = "Device-side trace processing; frames arrive already held.";
+  trace_mode.tag = "spectrum.trace_mode";
+  trace_mode.shapes_data = true;
+  trace_mode.choices = {option("clear_write", "Clear/write"), option("max_hold", "Max hold"), option("average", "Average")};
+  add(trace_mode);
+  Parameter sweep_time = grouped("sweep_time", "Sweep time", Type::real, "s", "spectrum");
+  sweep_time.description = "Duration of one sweep.";
+  sweep_time.ranges = {{min_sweep_time_s, max_sweep_time_s, 0}};
+  sweep_time.tag = "spectrum.sweep_time";
+  sweep_time.shapes_data = true;
+  add(sweep_time);
+  Parameter sweep_time_auto = grouped("sweep_time.auto", "Sweep time auto", Type::boolean, "", "spectrum");
+  sweep_time_auto.description = "Sweep time = 2 * span / RBW squared, clamped to 0.01-600 s.";
+  sweep_time_auto.auto_of = "sweep_time";
+  sweep_time_auto.shapes_data = true;
+  add(sweep_time_auto);
+  Parameter unit_power = grouped("unit.power", "Unit", Type::choice, "", "spectrum");
+  unit_power.description = "The unit of the level axis; the reference level and the frames follow it.";
+  unit_power.tag = "spectrum.level_unit";
+  unit_power.shapes_data = true; // a write of it moves the settings sequence and drops a pending sweep
+  unit_power.choices = {option("dBm"), option("dBµV"), option("dBmV"), option("V"), option("W")};
+  add(unit_power);
+  Parameter ref_level = grouped("ref_level", "Reference level", Type::real, settings.unit, "spectrum");
+  ref_level.description = "Top of the display's level axis, held by the plugin.";
+  ref_level.ranges = {{from_dbm(min_ref_level_dbm, settings.unit), from_dbm(max_ref_level_dbm, settings.unit), 0}};
+  ref_level.tag = "spectrum.ref_level";
+  ref_level.shapes_data = true; // a limit line relative to it reads it from the frame's provenance
+  add(ref_level);
+  Parameter display_range = grouped("display.range", "Display range", Type::real, "dB", "spectrum");
+  display_range.description = "Level span from the reference level down; the plot's y axis follows it.";
+  display_range.ranges = {{min_display_range_db, max_display_range_db, 0}};
+  display_range.tag = "spectrum.display_range";
+  add(display_range);
+  Parameter max_input = grouped("max_input_level", "Max input level", Type::real, "dBm", "");
+  max_input.description = "The maximum safe input level of the device, a plugin-side constant.";
+  max_input.access = Access::read;
+  max_input.tag = "device.max_input_level";
+  add(max_input);
+  Parameter trace2 = grouped("trace[2].enabled", "Trace 2", Type::boolean, "", "spectrum");
+  trace2.description = "Adds a second channel with the sample detector to every frame.";
+  trace2.shapes_data = true;
+  trace2.tag = "spectrum.trace_enabled";
+  add(trace2);
+  Parameter continuous = grouped("continuous", "Continuous", Type::boolean, "", "spectrum");
+  continuous.description = "The device sweeps on its own; when off it sweeps only when armed.";
+  continuous.tag = "spectrum.continuous";
+  add(continuous);
+  Action single = single_sweep_action("Arms one sweep; its frame comes from acquire.");
+  single.group = "spectrum";
+  schema.actions.push_back(single);
+  Stream spectrum{};
+  spectrum.id = "spectrum";
+  spectrum.label = "Spectrum";
+  spectrum.kind = StreamKind::trace;
+  spectrum.group = "spectrum";
+  spectrum.channels = settings.trace2 ? std::vector<Id>{"trace[1]", "trace[2]"} : std::vector<Id>{"trace[1]"};
+  schema.streams.push_back(spectrum);
+}
+
 Schema SimDevice::schema_for(Mode mode) const {
   Schema schema{};
   schema.device_label = "Simulated analyzer (sim)";
@@ -84,113 +195,7 @@ Schema SimDevice::schema_for(Mode mode) const {
     add(parameter);
   }
   if(mode == Mode::analyzer) {
-    for(auto const &[id, label, tag] : {std::tuple{"sweep.start", "Start", "spectrum.start"}, std::tuple{"sweep.stop", "Stop", "spectrum.stop"},
-                                        std::tuple{"sweep.center", "Center", "spectrum.center"}, std::tuple{"sweep.span", "Span", "spectrum.span"}}) {
-      Parameter parameter = grouped(id, label, Type::real, "Hz", "spectrum");
-      parameter.description = "Part of the sweep window, in Hz.";
-      parameter.ranges = {{0, max_frequency_hz, 0}};
-      parameter.tag = tag;
-      parameter.shapes_data = true;
-      add(parameter);
-    }
-    Parameter points = grouped("sweep.points", "Points", Type::integer, "", "spectrum");
-    points.description = "Points per trace.";
-    points.ranges = {{static_cast<double>(min_sweep_points), static_cast<double>(max_sweep_points), 0}};
-    points.tag = "spectrum.points";
-    points.shapes_data = true;
-    add(points);
-    Parameter rbw = grouped("rbw", "RBW", Type::real, "Hz", "spectrum");
-    rbw.description = "Resolution bandwidth; requests are coerced to the 1-3-10 ladder.";
-    rbw.allowed = rbw_ladder();
-    rbw.tag = "spectrum.rbw";
-    rbw.shapes_data = true;
-    add(rbw);
-    Parameter rbw_auto = grouped("rbw.auto", "RBW auto", Type::boolean, "", "spectrum");
-    rbw_auto.description = "RBW = span / 500, coerced to the ladder.";
-    rbw_auto.auto_of = "rbw";
-    rbw_auto.shapes_data = true;
-    add(rbw_auto);
-    Parameter vbw = grouped("vbw", "VBW", Type::real, "Hz", "spectrum");
-    vbw.description = "Video bandwidth; below the RBW it smooths the noise.";
-    vbw.allowed = rbw_ladder();
-    vbw.tag = "spectrum.vbw";
-    vbw.shapes_data = true;
-    add(vbw);
-    Parameter vbw_auto = grouped("vbw.auto", "VBW auto", Type::boolean, "", "spectrum");
-    vbw_auto.description = "VBW = RBW.";
-    vbw_auto.auto_of = "vbw";
-    vbw_auto.shapes_data = true;
-    add(vbw_auto);
-    Parameter enbw = grouped("enbw_ratio", "ENBW ratio", Type::real, "", "spectrum");
-    enbw.description = "Equivalent noise bandwidth divided by RBW.";
-    enbw.access = Access::read;
-    enbw.tag = "spectrum.enbw_ratio";
-    enbw.shapes_data = true; // the noise density needs it beside the RBW
-    add(enbw);
-    Parameter detector = grouped("detector", "Detector", Type::choice, "", "spectrum");
-    detector.description = "What each point of the trace holds.";
-    detector.tag = "spectrum.detector";
-    detector.shapes_data = true;
-    detector.choices = {option("peak", "Peak"), option("sample", "Sample"), option("rms", "RMS")};
-    add(detector);
-    Parameter trace_mode = grouped("trace[1].mode", "Trace mode", Type::choice, "", "spectrum");
-    trace_mode.description = "Device-side trace processing; frames arrive already held.";
-    trace_mode.tag = "spectrum.trace_mode";
-    trace_mode.shapes_data = true;
-    trace_mode.choices = {option("clear_write", "Clear/write"), option("max_hold", "Max hold"), option("average", "Average")};
-    add(trace_mode);
-    Parameter sweep_time = grouped("sweep_time", "Sweep time", Type::real, "s", "spectrum");
-    sweep_time.description = "Duration of one sweep.";
-    sweep_time.ranges = {{min_sweep_time_s, max_sweep_time_s, 0}};
-    sweep_time.tag = "spectrum.sweep_time";
-    sweep_time.shapes_data = true;
-    add(sweep_time);
-    Parameter sweep_time_auto = grouped("sweep_time.auto", "Sweep time auto", Type::boolean, "", "spectrum");
-    sweep_time_auto.description = "Sweep time = 2 * span / RBW squared, clamped to 0.01-600 s.";
-    sweep_time_auto.auto_of = "sweep_time";
-    sweep_time_auto.shapes_data = true;
-    add(sweep_time_auto);
-    Parameter unit_power = grouped("unit.power", "Unit", Type::choice, "", "spectrum");
-    unit_power.description = "The unit of the level axis; the reference level and the frames follow it.";
-    unit_power.tag = "spectrum.level_unit";
-    unit_power.shapes_data = true; // a write of it moves the settings sequence and drops a pending sweep
-    unit_power.choices = {option("dBm"), option("dBµV"), option("dBmV"), option("V"), option("W")};
-    add(unit_power);
-    Parameter ref_level = grouped("ref_level", "Reference level", Type::real, settings.unit, "spectrum");
-    ref_level.description = "Top of the display's level axis, held by the plugin.";
-    ref_level.ranges = {{from_dbm(min_ref_level_dbm, settings.unit), from_dbm(max_ref_level_dbm, settings.unit), 0}};
-    ref_level.tag = "spectrum.ref_level";
-    ref_level.shapes_data = true; // a limit line relative to it reads it from the frame's provenance
-    add(ref_level);
-    Parameter display_range = grouped("display.range", "Display range", Type::real, "dB", "spectrum");
-    display_range.description = "Level span from the reference level down; the plot's y axis follows it.";
-    display_range.ranges = {{min_display_range_db, max_display_range_db, 0}};
-    display_range.tag = "spectrum.display_range";
-    add(display_range);
-    Parameter max_input = grouped("max_input_level", "Max input level", Type::real, "dBm", "");
-    max_input.description = "The maximum safe input level of the device, a plugin-side constant.";
-    max_input.access = Access::read;
-    max_input.tag = "device.max_input_level";
-    add(max_input);
-    Parameter trace2 = grouped("trace[2].enabled", "Trace 2", Type::boolean, "", "spectrum");
-    trace2.description = "Adds a second channel with the sample detector to every frame.";
-    trace2.shapes_data = true;
-    trace2.tag = "spectrum.trace_enabled";
-    add(trace2);
-    Parameter continuous = grouped("continuous", "Continuous", Type::boolean, "", "spectrum");
-    continuous.description = "The device sweeps on its own; when off it sweeps only when armed.";
-    continuous.tag = "spectrum.continuous";
-    add(continuous);
-    Action single = single_sweep_action("Arms one sweep; its frame comes from acquire.");
-    single.group = "spectrum";
-    schema.actions.push_back(single);
-    Stream spectrum{};
-    spectrum.id = "spectrum";
-    spectrum.label = "Spectrum";
-    spectrum.kind = StreamKind::trace;
-    spectrum.group = "spectrum";
-    spectrum.channels = settings.trace2 ? std::vector<Id>{"trace[1]", "trace[2]"} : std::vector<Id>{"trace[1]"};
-    schema.streams.push_back(spectrum);
+    describe_analyzer(schema);
   } else if(mode == Mode::generator) {
     for(auto const &[id, label, parameter_unit, tag] : {std::tuple{"generator.frequency", "Frequency", "Hz", "generator.frequency"},
                                                         std::tuple{"generator.level", "Level", "dBm", "generator.level"}}) {

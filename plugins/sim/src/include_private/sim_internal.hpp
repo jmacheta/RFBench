@@ -243,6 +243,7 @@ private:
   };
 
   [[nodiscard]] device::Schema schema_for(Mode mode) const;
+  void describe_analyzer(device::Schema &schema) const;
 
   // The member behind an id; none where the value is calculated.
   using Setting = std::variant<std::monostate, double *, std::int64_t *, bool *, std::string *>;
