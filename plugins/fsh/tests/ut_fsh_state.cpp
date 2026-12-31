@@ -236,4 +236,22 @@ TEST(FshState, TheVideoTriggerIsOfferedInZeroSpanOnly) {
   EXPECT_EQ(wide.results[1].outcome, Outcome::rejected);
 }
 
+TEST(FshState, TheFramesAfterAShapingWriteCarryTheNewFlags) {
+  auto state = fake_state();
+  keep_settings(*state);
+  state->held["SAN"]["SWE:TIME"] = "0.001";
+  Session session{std::make_unique<FakeFsh>(state)};
+  ASSERT_TRUE(session.ok()) << session.message();
+  auto before = session.fresh_sink();
+  before.stop_after("TRAC:DATA? TRACE1\n", 2, StopReason::pause); // the watch goes on, as around a write
+  ASSERT_TRUE(session.device().acquire(before).has_value());
+  ASSERT_FALSE(before.frames().at(0).overload);
+  state->held["SAN"]["STAT:QUES:POW"] = "4";
+  session.write({{Id{"attenuation"}, Value{0.0}}});
+  auto after = session.fresh_sink();
+  after.idle_after_frames(1);
+  ASSERT_TRUE(session.device().acquire(after).has_value());
+  EXPECT_TRUE(after.frames().at(0).overload);
+}
+
 } // namespace

@@ -318,6 +318,7 @@ Result<WriteReport> FshDevice::write(Values const &changes, Progress &progress) 
   }
   finalize_results(changes, state, window);
   report_write_changes(report, state.shapes_sent);
+  flags_due = flags_due || (state.shapes_sent && sweeping); // without a watch the next poll is soon enough
   report.results = std::move(state.results);
   report.settings_sequence = sequence;
   return report;

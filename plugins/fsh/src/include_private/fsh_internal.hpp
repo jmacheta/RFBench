@@ -494,6 +494,7 @@ private:
   bool armed = false;
   std::uint64_t sequence = 1;
   SteadyTime last_status{};
+  bool flags_due = false; // after a shaping write: polled once a sweep with the new settings has run
 
   FshGpsState gps_state;
   FshGpsPosition gps_position; // reset while the receiver is off or not connected
