@@ -290,7 +290,9 @@ Result<Values> EsrDevice::measure_peaks(Progress &progress) {
     return fail(Code::invalid_argument, "the peak list is empty", "final_measurement");
   }
   abort_measurement();
-  if(auto const sent = send("FME:AUTO ON"); !sent.has_value()) { // else it waits for a key at every peak
+  taken = true; // the end of a continuous measurement cannot be waited for
+  // else it waits for a key at every peak
+  if(auto const sent = send("INIT2:CONT OFF;:FME:AUTO ON"); !sent.has_value()) {
     return std::unexpected(sent.error());
   }
   if(auto const sent = scpi.write("*CLS;:INIT2:FME;*OPC"); !sent.has_value()) {

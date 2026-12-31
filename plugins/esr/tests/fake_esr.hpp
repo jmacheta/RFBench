@@ -142,7 +142,7 @@ private:
       return "1";
     }
     if(name == "*ESR") {
-      if(ends.has_value() && Clock::now() >= *ends) {
+      if(ends.has_value() && Clock::now() >= *ends && !continuous()) {
         ends.reset();
         complete = true;
       }
