@@ -178,7 +178,7 @@ Result<std::shared_ptr<device::Frame const>> DeviceManager::Impl::SweepCalls::ta
     seconds = value->value_or(0);
   }
   // A device averages or holds over several sweeps: four times one, and the time a call may take.
-  auto const patience = call_timeout + std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(4 * seconds));
+  auto const patience = call_timeout + patience_of(4 * seconds);
   auto deadline = std::chrono::steady_clock::now() + patience;
   for(;;) {
     auto const frames = calls.take_frames(deadline, entry->id + " delivered no sweep with the new settings");

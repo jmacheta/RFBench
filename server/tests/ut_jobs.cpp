@@ -4,8 +4,10 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <memory>
 #include <set>
 #include <string>
@@ -13,6 +15,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include "job_internal.hpp"
 #include "jobs_internal.hpp"
 #include "manager_test.hpp"
 #include "rfbench/conformance/golden.hpp"
@@ -29,6 +32,20 @@ json jobs(json const &schema) {
   auto const decoded = device::schema_from_json(schema);
   EXPECT_TRUE(decoded.has_value()) << schema.dump();
   return decoded.has_value() ? jobs_of(*decoded) : json();
+}
+
+TEST(Jobs, ADevicesNumberThatIsNotFiniteIsNone) {
+  using namespace std::chrono_literals;
+  using rfbench::server::patience_of;
+  double const infinity = std::numeric_limits<double>::infinity();
+  double const none = std::numeric_limits<double>::quiet_NaN();
+  EXPECT_EQ(rfbench::server::number_in({{"rate", device::Value{none}}}, "rate"), std::nullopt);
+  EXPECT_EQ(rfbench::server::number_in({{"rate", device::Value{infinity}}}, "rate"), std::nullopt);
+  EXPECT_EQ(patience_of(none), 0s);
+  EXPECT_EQ(patience_of(-1), 0s);
+  EXPECT_EQ(patience_of(0.5), 500ms);
+  EXPECT_EQ(patience_of(infinity), 24h);
+  EXPECT_EQ(patience_of(1e300), 24h);
 }
 
 // The web UI's coverage test reads this file.

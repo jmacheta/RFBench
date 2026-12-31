@@ -1,8 +1,10 @@
 #ifndef RFBENCH_SERVER_JOB_INTERNAL_HPP
 #define RFBENCH_SERVER_JOB_INTERNAL_HPP
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <condition_variable>
 #include <deque>
 #include <expected>
@@ -33,7 +35,16 @@ inline std::unexpected<Error> failed(Code code, std::string message) {
 }
 inline std::optional<double> number_in(Values const &values, std::string_view id) {
   Value const *const value = device::find_value(values, id);
-  return value == nullptr ? std::nullopt : device::as_number(*value);
+  auto const number = value == nullptr ? std::nullopt : device::as_number(*value);
+  return number.has_value() && std::isfinite(*number) ? number : std::nullopt;
+}
+// A time a device states, as a wait: none for NaN or below 0, at most a day.
+[[nodiscard]] inline std::chrono::steady_clock::duration patience_of(double seconds) {
+  constexpr double day = 24 * 60 * 60;
+  if(!(seconds > 0)) {
+    return {};
+  }
+  return std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(std::min(seconds, day)));
 }
 inline bool writable(device::Parameter const *parameter) { return parameter != nullptr && parameter->access != device::Access::read; }
 
