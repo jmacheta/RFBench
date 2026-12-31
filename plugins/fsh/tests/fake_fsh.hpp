@@ -319,11 +319,11 @@ public:
 
   [[nodiscard]] bool transducer_selected() const {
     auto const held = state->held.find(state->mode);
-    return held == state->held.end() || std::ranges::any_of(std::initializer_list<char const *>{"CORR:TRAN1:SEL", "CORR:TRAN2:SEL"},
-                                                            [&](char const *name) {
-                                                              auto const found = held->second.find(name);
-                                                              return found != held->second.end() && found->second.size() > 2;
-                                                            });
+    return held == state->held.end() ||
+           std::ranges::any_of(std::initializer_list<char const *>{"CORR:TRAN1:SEL", "CORR:TRAN2:SEL"}, [&](char const *name) {
+             auto const found = held->second.find(name);
+             return found != held->second.end() && found->second.size() > 2;
+           });
   }
 
   // A query line all of whose parts are held, or a write of a held value.

@@ -66,8 +66,8 @@ protected:
 
   /** No test makes the plugin send a command of the "never send" list. */
   void TearDown() override {
-    constexpr std::array<std::string_view, 14> never{"SYST:SHUT", "SYST:REB",  "SYST:FIRM", "SYST:PASS", "SYST:COMM", "SYST:LXI", "SYST:IDEN",
-                                                     "SYST:LANG", "CAL:",      "*CAL",      "MMEM",      "DIAG",      "INP:ATT:PROT", "CAL "};
+    constexpr std::array<std::string_view, 14> never{"SYST:SHUT", "SYST:REB", "SYST:FIRM", "SYST:PASS", "SYST:COMM", "SYST:LXI",     "SYST:IDEN",
+                                                     "SYST:LANG", "CAL:",     "*CAL",      "MMEM",      "DIAG",      "INP:ATT:PROT", "CAL "};
     for(auto const &line : instrument->sent) {
       for(auto const part : std::views::split(line, std::string_view{";"})) {
         std::string_view command{part.begin(), part.end()};

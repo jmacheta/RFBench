@@ -86,11 +86,11 @@ void FshDevice::validate_entries(Values const &changes, WriteState &state, bool 
     auto const *const number = changes[index].first.starts_with("correction.transducer[1]") ? "1" : "2";
     check(index, state.valid.contains(std::string{"correction.transducer["} + number + "].select"));
   }
-  if(auto const found = state.valid.find("trigger.source");
-     in_mode == Mode::analyzer && found != state.valid.end() && changes[found->second].second == Value{std::string{"video"}} &&
-     plan_window(changes, state, in_mode).span != 0) {
-    state.results[found->second] = WriteResult{
-        .id = found->first, .outcome = Outcome::rejected, .value = Value{}, .message = "the video trigger works only in zero span"};
+  if(auto const found = state.valid.find("trigger.source"); in_mode == Mode::analyzer && found != state.valid.end() &&
+                                                            changes[found->second].second == Value{std::string{"video"}} &&
+                                                            plan_window(changes, state, in_mode).span != 0) {
+    state.results[found->second] =
+        WriteResult{.id = found->first, .outcome = Outcome::rejected, .value = Value{}, .message = "the video trigger works only in zero span"};
     state.valid.erase(found);
   }
 }

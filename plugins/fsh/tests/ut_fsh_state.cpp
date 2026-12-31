@@ -168,7 +168,6 @@ TEST(FshState, APresetForgetsTheTraceFormatAndTheArmedSweep) {
   EXPECT_EQ(session.log().count_writes("*CLS;:INIT;*OPC\n", "", mark), 0);
 }
 
-
 TEST(FshState, ARefusedWriteDuringASweepDoesNotEndIt) {
   auto state = fake_state();
   keep_settings(*state);
@@ -230,8 +229,7 @@ TEST(FshState, TheVideoTriggerIsOfferedInZeroSpanOnly) {
   EXPECT_EQ(both.results[0].outcome, Outcome::applied) << both.results[0].message;
   EXPECT_TRUE(both.schema_changed);
   EXPECT_TRUE(offers_video());
-  auto const wide =
-      session.write({{Id{"sweep.span"}, Value{1e6}}, {Id{"trigger.source"}, Value{std::string{"video"}}}});
+  auto const wide = session.write({{Id{"sweep.span"}, Value{1e6}}, {Id{"trigger.source"}, Value{std::string{"video"}}}});
   ASSERT_EQ(wide.results.size(), 2U);
   EXPECT_EQ(wide.results[1].outcome, Outcome::rejected);
 }
