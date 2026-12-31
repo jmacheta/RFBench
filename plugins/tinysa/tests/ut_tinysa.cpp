@@ -1288,7 +1288,7 @@ TEST(TinySa, ATinySaZeroSpanScanHasATimeAxis) {
 TEST(TinySa, ATinySaLongScanReportsBusy) {
   auto session = open_session("ATinySaScanLongerThanTenSecondsReportsBusy");
   ASSERT_TRUE(session->ok());
-  auto const batch = session->device().write(bounded_batch(3e3, 12.0, 88e6, 108e6), session->progress());
+  auto const batch = session->device().write(bounded_batch(3e3, 12.0, 93e6, 103e6), session->progress());
   ASSERT_TRUE(batch.has_value()) << batch.error().message;
   auto const before = std::chrono::steady_clock::now();
   session->progress().pause_after_frames(1);
@@ -1297,13 +1297,13 @@ TEST(TinySa, ATinySaLongScanReportsBusy) {
   auto const busy_ends = session->progress().busy_ends();
   ASSERT_FALSE(busy_ends.empty()) << "an estimate over 2 s announces busy before the scan";
   auto const first = busy_ends[0] - before;
-  EXPECT_GE(first, 27.97s); // the device's sweeptime 23.31 s × 1.2 + 0.5 s = 28.47 s, ±0.5 s
-  EXPECT_LE(first, 28.97s);
+  EXPECT_GE(first, 14.4s); // the device's sweeptime 12 s × 1.2 + 0.5 s = 14.9 s, ±0.5 s
+  EXPECT_LE(first, 15.4s);
   auto const frames = session->progress().frames();
   ASSERT_EQ(frames.size(), 1U);
   auto const *grid = std::get_if<Grid>(&frames[0]->x.points);
   ASSERT_TRUE(grid != nullptr);
-  EXPECT_DOUBLE_EQ(grid->start, 88e6);
+  EXPECT_DOUBLE_EQ(grid->start, 93e6);
   EXPECT_GT(session->progress().not_busy_count(), 0U) << "reading the scan's output clears busy";
 }
 
@@ -1350,7 +1350,7 @@ Values short_window() {
 TEST(TinySa, ATinySaShortScanAfterALongOneClearsBusy) {
   auto session = open_session("ATinySaScanLongerThanTenSecondsReportsBusy");
   ASSERT_TRUE(session->ok());
-  auto const batch = session->device().write(bounded_batch(3e3, 12.0, 88e6, 108e6), session->progress());
+  auto const batch = session->device().write(bounded_batch(3e3, 12.0, 93e6, 103e6), session->progress());
   ASSERT_TRUE(batch.has_value()) << batch.error().message;
   session->progress().pause_after_frames(1);
   auto const long_scan = session->device().acquire(session->progress());

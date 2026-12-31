@@ -1,45 +1,45 @@
 {"rfbench_serial_recording":1}
-{"t":0.338523,"dir":"tx","data":"\r"}
-{"t":0.339071,"dir":"rx","data":"\r\n?\r\nch> "}
-{"t":0.678238,"dir":"tx","data":"sweep\r"}
-{"t":0.680194,"dir":"rx","data":"sweep\r\n88000000 108000000 450\r\nch> "}
-{"t":0.680329,"dir":"tx","data":"version\r"}
-{"t":0.68306,"dir":"rx","data":"version\r\ntinySA4_v1.4-347-gb87432b\r\nHW Version:V0.5.4 max2871\r\nch> "}
-{"t":0.683383,"dir":"tx","data":"info\r"}
-{"t":0.685015,"dir":"rx","data":"info\r\ntinySA ULTRA+ ZS407\r\n2019-2026 Copyright @Erik Kaashoek\r\n2016-2020 Copyright @edy555\r\nSW licensed under GPL. See: https://github.com/erikkaashoek/tinySA\r\nVersion: tinySA4_v1.4-347-gb87432b\r\nBuild Time: Dec  7 2026 - 11:19:05\r\nKernel: 4.0.0\r\nCompiler: GCC 11.3.1 20220712\r\nArchitecture: ARMv7E-M Core Variant: Cortex-M4F\r\nPort Info: Advanced kernel mode\r\nPlatform: STM32F303xC Analog & DSP\r\nch> "}
-{"t":0.685091,"dir":"tx","data":"rbw\r"}
-{"t":0.69093,"dir":"rx","data":"rbw\r\nusage: rbw 0.2..850|auto\r\n10kHz\r\nch> "}
-{"t":0.691014,"dir":"tx","data":"attenuate\r"}
-{"t":0.694922,"dir":"rx","data":"attenuate\r\nusage: attenuate 0..31|auto\r\n   0\r\nch> "}
-{"t":0.694977,"dir":"tx","data":"sweeptime\r"}
-{"t":0.698877,"dir":"rx","data":"sweeptime\r\nusage: sweeptime 0.003..60\r\n4.159s\r\nch> "}
-{"t":0.698932,"dir":"tx","data":"trace\r"}
-{"t":0.703862,"dir":"rx","data":"trace\r\n1: dBm -20.000000000 10.000000000 \r\nch> "}
-{"t":0.703941,"dir":"tx","data":"vbat\r"}
-{"t":0.70786,"dir":"rx","data":"vbat\r\n4279 mV\r\nch> "}
-{"t":0.707933,"dir":"tx","data":"status\r"}
-{"t":0.708936,"dir":"rx","data":"status\r\nResumed\r\nch> "}
-{"t":0.709006,"dir":"tx","data":"trace\r"}
-{"t":0.711885,"dir":"rx","data":"trace\r\n1: dBm -20.000000000 10.000000000 \r\nch> "}
-{"t":0.711885,"dir":"tx","data":"mode low input\r"}
-{"t":0.711885,"dir":"rx","data":"mode low input\r\nch> "}
-{"t":0.712059,"dir":"tx","data":"trace reflevel -30\r"}
-{"t":0.715862,"dir":"rx","data":"trace reflevel -30\r\nch> "}
-{"t":0.715914,"dir":"tx","data":"trace scale 8\r"}
-{"t":0.830022,"dir":"rx","data":"trace scale 8\r\nch> "}
-{"t":0.830022,"dir":"tx","data":"rbw\r"}
-{"t":0.830022,"dir":"rx","data":"rbw\r\nusage: rbw 0.2..850|auto\r\n10kHz\r\nch> "}
-{"t":0.830022,"dir":"tx","data":"attenuate\r"}
-{"t":0.830022,"dir":"rx","data":"attenuate\r\nusage: attenuate 0..31|auto\r\n   0\r\nch> "}
-{"t":0.830022,"dir":"tx","data":"sweeptime\r"}
-{"t":0.830022,"dir":"rx","data":"sweeptime\r\nusage: sweeptime 0.003..60\r\n4.159s\r\nch> "}
-{"t":0.830142,"dir":"tx","data":"trace\r"}
-{"t":0.944245,"dir":"rx","data":"trace\r\n1: dBm -30.000000000 10.000000000 \r\nch> "}
-{"t":0.944603,"dir":"tx","data":"trace reflevel -20\r"}
-{"t":0.948385,"dir":"rx","data":"trace reflevel -20\r\nch> "}
-{"t":0.948545,"dir":"tx","data":"trace scale 10\r"}
-{"t":1.062456,"dir":"rx","data":"trace scale 10\r\nch> "}
-{"t":1.0626,"dir":"tx","data":"trace\r"}
-{"t":1.17609,"dir":"rx","data":"trace\r\n1: dBm -20.000000000 10.000000000 \r\nch> "}
-{"t":1.176245,"dir":"tx","data":"trace\r"}
-{"t":1.181073,"dir":"rx","data":"trace\r\n1: dBm -20.000000000 10.000000000 \r\nch> "}
+{"t":0.337155,"dir":"tx","data":"\r"}
+{"t":0.338595,"dir":"rx","data":"\r\n?\r\nch> "}
+{"t":0.676442,"dir":"tx","data":"sweep\r"}
+{"t":0.677955,"dir":"rx","data":"sweep\r\n88000000 108000000 450\r\nch> "}
+{"t":0.67821,"dir":"tx","data":"version\r"}
+{"t":0.681011,"dir":"rx","data":"version\r\ntinySA4_v1.4-347-gb87432b\r\nHW Version:V0.5.4 max2871\r\nch> "}
+{"t":0.681078,"dir":"tx","data":"info\r"}
+{"t":0.684101,"dir":"rx","data":"info\r\ntinySA ULTRA+ ZS407\r\n2019-2026 Copyright @Erik Kaashoek\r\n2016-2020 Copyright @edy555\r\nSW licensed under GPL. See: https://github.com/erikkaashoek/tinySA\r\nVersion: tinySA4_v1.4-347-gb87432b\r\nBuild Time: Dec  7 2026 - 11:19:05\r\nKernel: 4.0.0\r\nCompiler: GCC 11.3.1 20220712\r\nArchitecture: ARMv7E-M Core Variant: Cortex-M4F\r\nPort Info: Advanced kernel mode\r\nPlatform: STM32F303xC Analog & DSP\r\nch> "}
+{"t":0.684251,"dir":"tx","data":"rbw\r"}
+{"t":0.686879,"dir":"rx","data":"rbw\r\nusage: rbw 0.2..850|auto\r\n30kHz\r\nch> "}
+{"t":0.686965,"dir":"tx","data":"attenuate\r"}
+{"t":0.69199,"dir":"rx","data":"attenuate\r\nusage: attenuate 0..31|auto\r\n  10\r\nch> "}
+{"t":0.692076,"dir":"tx","data":"sweeptime\r"}
+{"t":0.695868,"dir":"rx","data":"sweeptime\r\nusage: sweeptime 0.003..60\r\n 711ms\r\nch> "}
+{"t":0.695956,"dir":"tx","data":"trace\r"}
+{"t":0.699523,"dir":"rx","data":"trace\r\n1: dBm -20.000000000 10.000000000 \r\nch> "}
+{"t":0.699561,"dir":"tx","data":"vbat\r"}
+{"t":0.702533,"dir":"rx","data":"vbat\r\n4261 mV\r\nch> "}
+{"t":0.702565,"dir":"tx","data":"status\r"}
+{"t":0.7036,"dir":"rx","data":"status\r\nResumed\r\nch> "}
+{"t":0.703644,"dir":"tx","data":"trace\r"}
+{"t":0.706537,"dir":"rx","data":"trace\r\n1: dBm -20.000000000 10.000000000 \r\nch> "}
+{"t":0.706633,"dir":"tx","data":"mode low input\r"}
+{"t":0.710518,"dir":"rx","data":"mode low input\r\nch> "}
+{"t":0.710551,"dir":"tx","data":"trace reflevel -30\r"}
+{"t":0.832549,"dir":"rx","data":"trace reflevel -30\r\nch> "}
+{"t":0.832651,"dir":"tx","data":"trace scale 8\r"}
+{"t":0.946796,"dir":"rx","data":"trace scale 8\r\nch> "}
+{"t":0.946897,"dir":"tx","data":"rbw\r"}
+{"t":1.059999,"dir":"rx","data":"rbw\r\nusage: rbw 0.2..850|auto\r\n30kHz\r\nch> "}
+{"t":1.060092,"dir":"tx","data":"attenuate\r"}
+{"t":1.063985,"dir":"rx","data":"attenuate\r\nusage: attenuate 0..31|auto\r\n  10\r\nch> "}
+{"t":1.064082,"dir":"tx","data":"sweeptime\r"}
+{"t":1.06799,"dir":"rx","data":"sweeptime\r\nusage: sweeptime 0.003..60\r\n 711ms\r\nch> "}
+{"t":1.068074,"dir":"tx","data":"trace\r"}
+{"t":1.071771,"dir":"rx","data":"trace\r\n1: dBm -30.000000000 10.000000000 \r\nch> "}
+{"t":1.071906,"dir":"tx","data":"trace reflevel -20\r"}
+{"t":1.075905,"dir":"rx","data":"trace reflevel -20\r\nch> "}
+{"t":1.075983,"dir":"tx","data":"trace scale 10\r"}
+{"t":1.188543,"dir":"rx","data":"trace scale 10\r\nch> "}
+{"t":1.188606,"dir":"tx","data":"trace\r"}
+{"t":1.30295,"dir":"rx","data":"trace\r\n1: dBm -20.000000000 10.000000000 \r\nch> "}
+{"t":1.303079,"dir":"tx","data":"trace\r"}
+{"t":1.306655,"dir":"rx","data":"trace\r\n1: dBm -20.000000000 10.000000000 \r\nch> "}
