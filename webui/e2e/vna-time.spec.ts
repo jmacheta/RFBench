@@ -223,7 +223,6 @@ test("the filter of the sim is a bandpass, and another reference impedance moves
   await expect(chip.getByRole("alert")).toHaveText("not above 0");
   await reference.blur();
   await expect(reference).toHaveValue("50");
-  await expect(chip.getByRole("alert")).toHaveCount(0);
   await reference.fill("75");
   await reference.press("Enter");
   await expect(chip).toContainText("Z0 75 Ω");

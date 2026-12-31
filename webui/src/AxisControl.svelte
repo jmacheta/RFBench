@@ -174,10 +174,10 @@
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
   <form class="axis-fields {side}" style:--offset="{width}px" aria-label="{name} range" onsubmit={apply} onkeydown={onFieldsKeydown}>
     {#if !fromZero}
-      <label>Min <input bind:this={first} bind:value={low} inputmode="decimal" aria-invalid={reason !== ""} /> <span>{lowUnit}</span></label>
-      <label>Max <input bind:value={high} inputmode="decimal" aria-invalid={reason !== ""} /> <span>{highUnit}</span></label>
+      <label>Min <input bind:this={first} bind:value={low} inputmode="decimal" data-revert="no" oninput={() => (reason = "")} aria-invalid={reason !== ""} /> <span>{lowUnit}</span></label>
+      <label>Max <input bind:value={high} inputmode="decimal" data-revert="no" oninput={() => (reason = "")} aria-invalid={reason !== ""} /> <span>{highUnit}</span></label>
     {:else}
-      <label>Max <input bind:this={first} bind:value={high} inputmode="decimal" aria-invalid={reason !== ""} /> <span>{highUnit}</span></label>
+      <label>Max <input bind:this={first} bind:value={high} inputmode="decimal" data-revert="no" oninput={() => (reason = "")} aria-invalid={reason !== ""} /> <span>{highUnit}</span></label>
     {/if}
     {#if reason !== ""}
       <small role="alert">{reason}</small>

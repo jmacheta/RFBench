@@ -1,7 +1,7 @@
 <script lang="ts">
   import { fieldParts, numberText, parseQuantity } from "./lib/format";
 
-  /** Box and unit column of a `.pgrid`; a refused text stays under its reason until the field is left. */
+  /** Box and unit column of a `.pgrid`; a reason stays until the field is focused, edited or its value changes. */
   let {
     id,
     label,
@@ -34,6 +34,11 @@
 
   const shown = $derived(value === undefined ? { mantissa: "", unit: emptyUnit } : plain ? { mantissa: numberText(value), unit } : fieldParts(value, unit));
   let reason = $state("");
+  const held = $derived(value);
+  $effect(() => {
+    void held;
+    reason = "";
+  });
 
   function commit(input: HTMLInputElement): void {
     if (onClear !== undefined && input.value.trim() === "") {
@@ -50,9 +55,9 @@
     input.value = shown.mantissa; // also when the value stays as it was
   }
 
+  /** The box goes back; the reason stays, so that leaving with Tab is not silent. */
   function leave(input: HTMLInputElement): void {
     if (reason !== "") {
-      reason = "";
       input.value = shown.mantissa;
     }
   }
@@ -72,6 +77,8 @@
   data-step={step}
   value={shown.mantissa}
   onchange={(event) => commit(event.currentTarget)}
+  onfocus={() => (reason = "")}
+  oninput={() => (reason = "")}
   onfocusout={(event) => leave(event.currentTarget)}
 />
 <span class="unitcol">{shown.unit}</span>

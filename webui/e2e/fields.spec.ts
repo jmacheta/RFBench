@@ -12,7 +12,7 @@ test.afterEach(async ({ page }) => {
   await server.stop();
 });
 
-/** A wrong text stays under its reason until the field is left; then the old value is back. */
+/** A wrong text stays in the box until the field is left; the reason stays until the field is focused again. */
 async function refuses(page: Page, scope: Locator, label: string, text: string, reason: string): Promise<void> {
   const field = scope.getByLabel(label, { exact: true });
   const old = await field.inputValue();
@@ -22,7 +22,17 @@ async function refuses(page: Page, scope: Locator, label: string, text: string, 
   await expect(page.locator(`[id="${await field.getAttribute("id")}-reason"]`)).toHaveText(reason);
   await field.blur();
   await expect(field).toHaveValue(old);
+  await expect(page.getByRole("alert")).toHaveText(reason);
+  await field.focus();
   await expect(page.getByRole("alert")).toHaveCount(0);
+  // Tab alone, without Enter, must not be silent.
+  await field.fill(text);
+  await field.press("Tab");
+  await expect(field).toHaveValue(old);
+  await expect(page.getByRole("alert")).toHaveText(reason);
+  await field.focus();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await field.blur();
 }
 
 async function open(page: Page, address: string, mode?: string): Promise<void> {
@@ -115,7 +125,7 @@ test("an axis field reads a unit and a prefix, and says why it takes nothing", a
   await handle.click();
   const fields = page.getByRole("form", { name: "Level range" });
   await fields.getByLabel("Min").fill("abc");
-  await fields.getByLabel("Min").press("Enter");
+  await fields.getByRole("button", { name: "Set", exact: true }).click();
   await expect(fields.getByRole("alert")).toHaveText("Min: not a number");
   await fields.getByLabel("Min").fill("-90 dBm");
   await fields.getByLabel("Max").fill("−10");
@@ -130,9 +140,9 @@ test("a table cell says why it takes nothing", async ({ page }) => {
   const cell = own.getByRole("table", { name: "Ranges" }).locator('input[inputmode="decimal"]').first();
   const old = await cell.inputValue();
   await cell.fill("abc");
-  await cell.press("Enter");
-  await expect(own.getByRole("alert")).toHaveText("not a number");
-  await cell.blur();
+  await cell.press("Tab");
   await expect(cell).toHaveValue(old);
+  await expect(own.getByRole("alert")).toHaveText("not a number");
+  await cell.focus();
   await expect(own.getByRole("alert")).toHaveCount(0);
 });

@@ -254,6 +254,11 @@
 
   // By `row.column`: why a cell's text was not taken.
   let cellErrors = $state<Record<string, string>>({});
+  const tableText = $derived(JSON.stringify(shownValue));
+  $effect(() => {
+    void tableText;
+    cellErrors = {};
+  });
 
   function writeCell(table: TableValue, row: number, column: number, box: HTMLInputElement): void {
     const old = table.rows[row][column];
@@ -274,7 +279,6 @@
 
   function leaveCell(table: TableValue, row: number, column: number, box: HTMLInputElement): void {
     if (cellErrors[`${row}.${column}`]) {
-      cellErrors[`${row}.${column}`] = "";
       box.value = cellText(table, table.rows[row][column], column);
     }
   }
@@ -306,7 +310,7 @@
     </select>
   {:else}
     {@const reason = cellErrors[`${row}.${column}`]}
-    <input type="text" inputmode={typeof cell === "number" ? "decimal" : undefined} aria-label={name} aria-invalid={!!reason} title={cellText(table, cell, column)} value={cellText(table, cell, column)} onchange={(event) => writeCell(table, row, column, event.currentTarget)} onfocusout={(event) => leaveCell(table, row, column, event.currentTarget)} />
+    <input type="text" inputmode={typeof cell === "number" ? "decimal" : undefined} aria-label={name} aria-invalid={!!reason} title={cellText(table, cell, column)} value={cellText(table, cell, column)} onchange={(event) => writeCell(table, row, column, event.currentTarget)} onfocusout={(event) => leaveCell(table, row, column, event.currentTarget)} onfocus={() => (cellErrors[`${row}.${column}`] = "")} oninput={() => (cellErrors[`${row}.${column}`] = "")} />
     {#if reason}<span class="cell-reason" role="alert">{reason}</span>{/if}
   {/if}
 {/snippet}
