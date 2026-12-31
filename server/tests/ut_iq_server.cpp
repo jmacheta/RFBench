@@ -100,7 +100,7 @@ TEST_F(IqServer, TheViewsOfTheSimsIqStreamReachTheClientWithItsSettingsAndItsMar
   EXPECT_EQ(headers["rx.constellation"]["channels"][0]["complex"], true);
 }
 
-TEST_F(IqServer, TheCcdfsLevelsReachTheClient) {
+TEST_F(IqServer, TheCcdfLevelsReachTheClient) {
   ASSERT_TRUE(ask(client, "device.watch", {{"streams", {{"rx.ccdf", "latest"}}}}).contains("result"));
   nlohmann::json header;
   auto const end = std::chrono::steady_clock::now() + limit;

@@ -30,8 +30,14 @@ target_link_libraries(rfbench_plugin_rsa PRIVATE rfbench_rsa)
 
 if (RFBENCH_TESTS)
   add_executable(
-    rfbench_ut_rsa tests/ut_rsa.cpp tests/ut_rsa_acquire.cpp tests/ut_rsa_dpx.cpp tests/ut_rsa_iq.cpp tests/ut_rsa_reference.cpp
-                   tests/ut_rsa_modes.cpp tests/ut_rsa_write.cpp
+    rfbench_ut_rsa
+    tests/ut_rsa.cpp
+    tests/ut_rsa_acquire.cpp
+    tests/ut_rsa_dpx.cpp
+    tests/ut_rsa_iq.cpp
+    tests/ut_rsa_modes.cpp
+    tests/ut_rsa_reference.cpp
+    tests/ut_rsa_write.cpp
   )
   target_link_libraries(rfbench_ut_rsa PRIVATE rfbench_rsa rfbench_test_support GTest::gtest_main)
   target_compile_definitions(
