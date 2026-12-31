@@ -125,7 +125,7 @@ class DeviceManager::Impl::ResponseSequence {
 public:
   ResponseSequence(DeviceManager::Impl &manager, std::shared_ptr<Job> run, JobCalls::Entry receiving, JobCalls::Entry generating, LevelReceiver with,
                    ResponseRequest request)
-      : tone(manager, std::move(run), std::move(receiving), std::move(generating), std::move(with), request.settle), request(request) {}
+      : tone(manager, std::move(run), std::move(receiving), std::move(generating), std::move(with), request.settle), request(std::move(request)) {}
 
   void operator()() {
     auto result = JobCalls::guarded([this] { return sweep(); });

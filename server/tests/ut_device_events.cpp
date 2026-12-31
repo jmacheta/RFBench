@@ -212,7 +212,6 @@ TEST_F(EvTest, AWatchedCallPastItsExpectedEndIsReportedUnresponsive) {
   std::string const device = open_device(client, "evtest:plain");
   ASSERT_FALSE(device.empty());
   watch(client, device);
-  int const id = ++next_id;
   auto const started = call("device.run", {{"device", device}, {"action", "slow"}});
   ASSERT_TRUE(started.contains("result")) << started.dump();
   // The running action passes its lowered expected end.
@@ -243,7 +242,6 @@ TEST_F(EvTest, AReadThatReachesTheDeviceAnswersWithItsError) {
   client = hello();
   std::string const device = open_device(client, "evtest:plain");
   ASSERT_FALSE(device.empty());
-  int const id = ++next_id;
   auto const answer = call("device.read", {{"device", device}, {"ids", nlohmann::json::array({"broken"})}, {"refresh", true}});
   ASSERT_TRUE(answer.contains("error")) << answer.dump();
   EXPECT_EQ(answer["error"]["code"], "device_error");
@@ -255,7 +253,6 @@ TEST_F(EvTest, AWriteThatReachesTheDeviceAnswersWithItsError) {
   client = hello();
   std::string const device = open_device(client, "evtest:plain");
   ASSERT_FALSE(device.empty());
-  int const id = ++next_id;
   auto const answer = call("device.write", {{"device", device}, {"changes", nlohmann::json::array({nlohmann::json::array({"broken", 1.0})})}});
   ASSERT_TRUE(answer.contains("error")) << answer.dump();
   EXPECT_EQ(answer["error"]["code"], "device_error");
@@ -267,7 +264,6 @@ TEST_F(EvTest, AnActionThatFailsAnswersDoneWithTheError) {
   client = hello();
   std::string const device = open_device(client, "evtest:plain");
   ASSERT_FALSE(device.empty());
-  int const id = ++next_id;
   auto const started = call("device.run", {{"device", device}, {"action", "fail"}});
   ASSERT_TRUE(started.contains("result")) << started.dump();
   std::string const operation = started["result"].value("operation", std::string{});

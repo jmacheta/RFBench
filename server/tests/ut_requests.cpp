@@ -273,7 +273,6 @@ TEST_F(Server, HelloWithAnUnsupportedProtocolIsRefused) {
   client = manager->connect();
   std::vector<nlohmann::json> const params{nlohmann::json{{"protocol", 1}}, nlohmann::json{{"protocol", "2"}},
                                            nlohmann::json{{"protocol", 4294967298}}};
-  int id = 0;
   for(auto const &one : params) {
     auto const answer = call("hello", one);
     ASSERT_TRUE(answer.contains("error")) << answer.dump();
@@ -309,7 +308,6 @@ TEST_F(Server, DeviceOpenRefusesAMissingBadOrUnknownAddress) {
       {nlohmann::json{{"address", "nocolon"}}, "invalid_argument", "an address is <plugin>:<locator>[?<key>=<value>[&...]]: nocolon"},
       {nlohmann::json{{"address", "bogus:device"}}, "invalid_argument", "there is no plugin named bogus"},
   };
-  int id = 1;
   for(auto const &one : refused) {
     auto const answer = call("device.open", one.params);
     ASSERT_TRUE(answer.contains("error")) << one.params.dump();
@@ -347,7 +345,6 @@ TEST_F(Server, DeviceWatchRefusesBadStreams) {
       {nlohmann::json{{"streams", {{"spectrum", 5}}}}, "the mode of spectrum is not a string"},
       {nlohmann::json{{"streams", {{"spectrum", "sometimes"}}}}, "the mode of spectrum is not latest, all or none"},
   };
-  int id = 1;
   for(auto const &[extra, message] : refused) {
     nlohmann::json params{{"device", device}};
     for(auto const &[key, value] : extra.items()) {
@@ -369,7 +366,6 @@ TEST_F(Server, DeviceReadRefusesBadParameters) {
       {nlohmann::json{{"ids", nlohmann::json::array({5})}}, "an entry of ids is not a string"},
       {nlohmann::json{{"refresh", 1}}, "refresh is not a boolean"},
   };
-  int id = 1;
   for(auto const &[extra, message] : refused) {
     nlohmann::json params{{"device", device}};
     for(auto const &[key, value] : extra.items()) {
@@ -390,7 +386,6 @@ TEST_F(Server, DeviceWriteRefusesBadChanges) {
       {nlohmann::json{{"changes", 5}}, "changes is not an array"},
       {nlohmann::json{{"changes", nlohmann::json::array({nlohmann::json::array({"rbw"})})}}, "a change is not an [id, value] pair"},
   };
-  int id = 1;
   for(auto const &[extra, message] : refused) {
     nlohmann::json params{{"device", device}};
     for(auto const &[key, value] : extra.items()) {
@@ -431,7 +426,6 @@ TEST_F(Server, DeviceRunRefusesABadActionOrArguments) {
       {nlohmann::json{{"device", device}, {"action", 5}}, "there is no action"},
       {nlohmann::json{{"device", device}, {"action", "self_test"}, {"arguments", 5}}, "arguments is not an object"},
   };
-  int id = 1;
   for(auto const &[params, message] : refused) {
     auto const answer = call("device.run", params);
     ASSERT_TRUE(answer.contains("error")) << params.dump();
@@ -460,7 +454,6 @@ TEST_F(Server, OperationCancelRefusesAMissingOrUnknownOperation) {
       {nlohmann::json{{"operation", 5}}, "there is no operation"},
       {nlohmann::json{{"operation", "o9"}}, "there is no operation o9"},
   };
-  int id = 1;
   for(auto const &[params, message] : refused) {
     auto const answer = call("operation.cancel", params);
     ASSERT_TRUE(answer.contains("error")) << params.dump();

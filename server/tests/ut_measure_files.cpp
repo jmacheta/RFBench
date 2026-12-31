@@ -62,7 +62,6 @@ TEST_F(Server, LimitImportParsesCsvAndExportReturnsTheLine) {
   std::string const device = open_device(client, "sim:analyzer");
   ASSERT_FALSE(device.empty());
   watch(client, device);
-  int id = 60;
   auto const answer =
       call("measure.limit.import",
            {{"device", device}, {"stream", "spectrum"}, {"file", file_json("# unit=dBm interp=lin kind=upper\nx,y\n9e6,-10\n1.1e8,-30\n")}});
@@ -130,7 +129,6 @@ TEST_F(Server, LimitImportMergesJsonLinesAndRefusesBrokenRules) {
   std::string const device = open_device(client, "sim:analyzer");
   ASSERT_FALSE(device.empty());
   watch(client, device);
-  int id = 70;
   // The JSON import replaces L1 by its id and appends a second.
   call("measure.set", {{"device", device}, {"stream", "spectrum"}, {"limits", nlohmann::json::array({limit_params(-50.0)})}});
   auto const flat = [](std::string const &id, std::string const &kind, double level) {
@@ -200,7 +198,6 @@ TEST_F(Server, LimitImportRefusesMalformedFiles) {
       {too_large, "the file is too large"},
       {nine_lines, "more than 8 limit lines"},
   };
-  int id = 80;
   for(auto const &[file, reason] : refused) {
     auto const answer = call("measure.limit.import", {{"device", device}, {"stream", "spectrum"}, {"file", file_json(file)}});
     ASSERT_TRUE(answer.contains("error")) << file << " " << answer.dump();
@@ -266,7 +263,6 @@ TEST_F(Server, ATransducerFileWithAMissingOrOutOfRangeNumberIsRefused) {
   client = hello();
   std::string const device = open_device(client, "sim:analyzer");
   ASSERT_FALSE(device.empty());
-  int id = 500;
   for(std::string const row : {"100,", ",1", "100,1e999", "1e999,1"}) {
     auto const answer = call("measure.transducer.import",
                              {{"device", device}, {"stream", "spectrum"}, {"file", file_json("# kind=loss name=x\nf,db\n1,1\n" + row + "\n")}});
@@ -360,7 +356,6 @@ TEST_F(Server, RippleImportParsesCsvAndExportReturnsTheTable) {
   std::string const device = open_device(client, "sim:analyzer");
   ASSERT_FALSE(device.empty());
   watch(client, device);
-  int id = 100;
   auto const answer = call("measure.ripple.import",
                            {{"device", device}, {"stream", "spectrum"}, {"file", file_json("# trace=1 format=logmag\nf1,f2,max\n9e6,1.08e8,0.5\n")}});
   ASSERT_TRUE(answer.contains("result")) << answer.dump();
@@ -405,7 +400,6 @@ TEST_F(Server, RippleImportRefusesMalformedFiles) {
        "ripple R1: format is not logmag, phase, delay, swr, mag, re, im or unwrap"},
       {R"({"id": "R1", "trace_no": 13, "bands": [{"f1": 0, "f2": 1, "max": 1}]})", "ripple R1: trace_no is not within 1-12"},
   };
-  int id = 110;
   for(auto const &[file, reason] : refused) {
     auto const answer = call("measure.ripple.import", {{"device", device}, {"stream", "spectrum"}, {"file", file_json(file)}});
     ASSERT_TRUE(answer.contains("error")) << file << " " << answer.dump();
@@ -451,7 +445,6 @@ TEST_F(Server, MeasureLoadRefusesAMalformedOrMismatchedFile) {
       {frame_file(load_test_frame("spectrum", "trace[1]", "dBµV")), "the file's channels do not match the stream's"},
       {frame_file(load_test_frame("spectrum", "trace[1]", "dBm", true)), "the file's frame is 2-D"},
   };
-  int id = 86;
   for(auto const &[file, why] : refused) {
     auto const answer = call("measure.load", {{"device", device}, {"stream", "spectrum"}, {"file", file}});
     EXPECT_EQ(answer["error"]["code"], "bad_request") << file.dump();
@@ -491,7 +484,6 @@ TEST_F(Server, MeasureStoreFromATraceRecordsItsMode) {
               }).has_value());
   std::vector<std::pair<std::uint32_t, std::string>> const refusals{
       {13, "trace is not within 1-12"}, {1, "trace 1 is blank"}, {3, "trace 3 is blank"}};
-  int id = 110;
   for(auto const &[trace, message] : refusals) {
     auto const answer = call("measure.store", {{"device", device}, {"stream", "spectrum"}, {"trace", trace}});
     EXPECT_EQ(answer["error"]["code"], "bad_request");
@@ -555,7 +547,6 @@ TEST_F(Server, AStoreKeepsTheChannelOfTheNamedTraceAlone) {
   ASSERT_TRUE(live.has_value());
   ASSERT_EQ(live->second.channels.size(), 3U);
   EXPECT_NE(channel_levels(last, 0), channel_levels(last, 1));
-  int id = 160;
   for(std::uint32_t const trace : {1U, 2U, 3U}) {
     auto const answer = call("measure.store", {{"device", device}, {"stream", "spectrum"}, {"trace", trace}});
     ASSERT_TRUE(answer.contains("result")) << answer.dump();
@@ -576,7 +567,6 @@ TEST_F(Server, AStoredVnaMemoryCarriesTheServersDelay) {
   ASSERT_FALSE(device.empty());
   watch(client, device);
   ASSERT_TRUE(wait_frame_header(*manager, client, [](nlohmann::json const &) { return true; }).has_value());
-  int id = 140;
   auto const stored = call("measure.store", {{"device", device}, {"stream", "s_parameters"}});
   ASSERT_TRUE(stored.contains("result")) << stored.dump();
   auto const measure = file_measure(stored["result"]["file"]);
@@ -657,7 +647,6 @@ TEST_F(Server, MeasureLoadRefusesAFileHeaderWhoseTraceModeIsNotValid) {
       {file({{"trace_mode", "blank"}}), "the file's trace_mode is not a trace mode"},
       {file(nlohmann::json::object()), "the file's trace_mode is not a trace mode"},
   };
-  int id = 131;
   for(auto const &[bad_file, message] : refused) {
     auto const answer = call("measure.load", {{"device", device}, {"stream", "spectrum"}, {"file", bad_file}});
     EXPECT_EQ(answer["error"]["code"], "bad_request");

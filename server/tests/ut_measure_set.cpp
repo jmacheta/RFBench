@@ -101,7 +101,6 @@ TEST_F(Server, MeasureSetRefusesSettingsThatBreakARule) {
   for(auto const &[settings, why] : written) {
     refused.emplace_back(nlohmann::json::parse(settings), why);
   }
-  int id = 60;
   for(auto const &[given, why] : refused) {
     nlohmann::json params{{"device", device}, {"stream", "spectrum"}};
     params.update(given);
@@ -230,7 +229,6 @@ TEST_F(Server, EveryMeasureMethodWithABadStreamIsRefused) {
   std::string const device = open_device(client, "sim:analyzer?speed=1000");
   ASSERT_FALSE(device.empty());
   // measure.set: see MeasureSetRefusesSettingsThatBreakARule.
-  int id = 1;
   for(char const *const method : {"measure.reset", "measure.store", "measure.clear", "measure.save", "measure.load"}) {
     auto const answer = call(method, {{"device", device}, {"stream", "nope"}});
     ASSERT_TRUE(answer.contains("error")) << method;
@@ -290,7 +288,6 @@ TEST_F(Server, MeasureSetRefusesMeasurementErrors) {
        "measurement: ranges 1: channel widths need the channel width"},
       {flat_of({{"id", "peak_table"}, {"peaks", 0}}), "measurement: peaks is not within 1-100"},
   };
-  int id = 1;
   for(auto const &[extra, message] : refused) {
     nlohmann::json params{{"device", device}, {"stream", "spectrum"}};
     for(auto const &[key, value] : extra.items()) {
@@ -333,7 +330,6 @@ TEST_F(Server, MeasureSetRefusesTimeDomainErrors) {
                            {"gate", nlohmann::json{{"on", true}, {"start", 0}, {"stop", 1}, {"shape", "rect"}, {"type", "nope"}}}}),
        "time_domain gate type is not bandpass or notch"},
   };
-  int id = 1;
   for(auto const &[extra, message] : refused) {
     nlohmann::json params{{"device", device}, {"stream", "spectrum"}};
     for(auto const &[key, value] : extra.items()) {

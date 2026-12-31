@@ -343,8 +343,8 @@ TEST_F(Server, StopOnFailStopsTheContinuousRun) {
 TEST_F(Server, ADeviceStopsMeasuringWhenItsLastWatcherLeaves) {
   using Leave = std::function<void(ClientId const &, std::string const &)>;
   std::vector<std::pair<char const *, Leave>> const ways{
-      {"unwatch", [this](ClientId const &client, std::string const &device) { call("device.unwatch", {{"device", device}}); }},
-      {"close", [this](ClientId const &client, std::string const &device) { call("device.close", {{"device", device}}); }},
+      {"unwatch", [this](ClientId const &client, std::string const &device) { call("device.unwatch", {{"device", device}}, client); }},
+      {"close", [this](ClientId const &client, std::string const &device) { call("device.close", {{"device", device}}, client); }},
       {"disconnect", [this](ClientId const &client, std::string const &) { manager->disconnect(client); }},
   };
   ClientId const keeper = hello(); // holds the device open without watching
@@ -499,7 +499,6 @@ TEST_F(Server, TheTimeDomainReachesTheFrameHeaderAndProvenance) {
   ASSERT_TRUE(axis_x.contains("start") && axis_x.contains("stop") && axis_x.contains("count")) << axis_x.dump();
   double const delta_f = (axis_x["stop"].get<double>() - axis_x["start"].get<double>()) / (axis_x["count"].get<int>() - 1);
   double const alias_free = 1.0 / delta_f;
-  int id = 50;
   call("measure.set", {{"device", device}, {"stream", "s_parameters"}, {"time_domain", nlohmann::json{{"mode", "bandpass"}, {"window", "rect"}}}});
   auto const plain = wait_frame_header(*manager, client, [](nlohmann::json const &head) {
     return head.contains("measure") && head["measure"].contains("time_domain") && !head["measure"].contains("time_gate");

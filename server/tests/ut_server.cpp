@@ -94,7 +94,6 @@ TEST_F(Server, DiscoverOrderIsSortedAndStable) {
   client = hello();
   std::vector<std::vector<std::string>> rounds;
   for(int round = 0; round < 5; ++round) {
-    int const id = ++next_id;
     auto const answer = call("devices.discover");
     ASSERT_TRUE(answer.contains("result")) << answer.dump();
     std::vector<std::tuple<std::string, std::string, std::string>> keys;
@@ -116,7 +115,6 @@ TEST_F(Server, DevicesListSaysWhatADeviceHasForAPage) {
   client = hello();
   ASSERT_FALSE(open_device(client, "sim:analyzer").empty());
   ASSERT_FALSE(open_device(client, "sim:ecal").empty());
-  int const id = ++next_id;
   auto const listed = call("devices.list");
   std::map<std::string, nlohmann::json> items;
   for(auto const &device : listed["result"]["devices"]) {
@@ -135,7 +133,6 @@ TEST_F(Server, DevicesListIsSortedByAddressNotById) {
   std::string const first = open_device(client, "sim:analyzer?seed=1");
   ASSERT_FALSE(first.empty());
   ASSERT_FALSE(second.empty());
-  int const id = ++next_id;
   auto const listed = call("devices.list");
   auto const &devices = listed["result"]["devices"];
   ASSERT_EQ(devices.size(), 2U);
@@ -275,7 +272,7 @@ TEST_F(Server, TheFrameHeaderCarriesTheInputWarning) {
   ASSERT_TRUE(clean.has_value());
   EXPECT_FALSE(clean->contains("input_warning"));
 
-  auto const write = [&](int id, double tone_dbm) {
+  auto const write = [&](double tone_dbm) {
     call("device.write", {{"device", device}, {"changes", nlohmann::json::array({nlohmann::json::array({"tone.level", tone_dbm})})}});
   };
   auto const with_state = [](std::string const &state) {
@@ -283,7 +280,7 @@ TEST_F(Server, TheFrameHeaderCarriesTheInputWarning) {
   };
 
   // 5 dB below the maximum.
-  write(6, 15.0);
+  write(15.0);
   auto const near = wait_frame_header(*manager, client, with_state("near"));
   ASSERT_TRUE(near.has_value()) << "no near-warning frame arrived";
   EXPECT_DOUBLE_EQ((*near)["input_warning"]["max"], 20.0);
@@ -291,7 +288,7 @@ TEST_F(Server, TheFrameHeaderCarriesTheInputWarning) {
   EXPECT_GE(level, 10.0);
   EXPECT_LT(level, 20.0);
 
-  write(7, 30.0);
+  write(30.0);
   auto const over = wait_frame_header(*manager, client, with_state("over"));
   ASSERT_TRUE(over.has_value()) << "no over-warning frame arrived";
   EXPECT_GE((*over)["input_warning"]["level"].get<double>(), 20.0);
