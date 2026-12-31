@@ -37,12 +37,17 @@ test("DPX mode shows the persistence with its traces and markers and the spectro
   const plot = first.locator("[data-y-min]");
   await expect(plot).toHaveAttribute("data-y-min", "-100");
   await expect(plot).toHaveAttribute("data-y-max", "0");
+  const spectrogram = page.locator("[data-tile-id]").nth(1).getByLabel("Colour scale maximum");
+  await expect(spectrogram).toHaveValue(/\d/);
+  const highest = Number((await spectrogram.inputValue()).replace("−", "-"));
   // The bitmap moves with the traces' level offset.
   await openGroup(page, "Amplitude");
   const offset = page.getByLabel("Level offset", { exact: true });
   await offset.fill("20");
   await offset.press("Enter");
   await expect(plot).toHaveAttribute("data-y-max", "20");
+  // and so does the spectrogram's scale, which the server does not correct
+  await expect.poll(async () => Number((await spectrogram.inputValue()).replace("−", "-"))).toBe(highest + 20);
   await offset.fill("0");
   await offset.press("Enter");
   await expect(plot).toHaveAttribute("data-y-max", "0");

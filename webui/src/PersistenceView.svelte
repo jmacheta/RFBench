@@ -13,7 +13,7 @@
   import { deviceTraceParameters } from "./lib/rendered";
   import { baseNumber } from "./lib/traces";
   import { channelLabel } from "./lib/views";
-  import { colorHits, hitRange, traceStreamFor, type Underlay } from "./lib/spectral2d";
+  import { colorHits, hitRange, traceCorrections, traceStreamFor, type Underlay } from "./lib/spectral2d";
   import { palettes } from "./lib/waterfall";
 
   let {
@@ -32,6 +32,7 @@
 
   const schema = $derived(session.schema as SchemaJson);
   const traces = $derived(traceStreamFor(schema, stream));
+  const corrections = $derived(traceCorrections(schema, stream, (id) => measureOf(session).of(id)));
   const palette = $derived(typeof settings.palette === "string" && settings.palette in palettes ? settings.palette : "turbo");
   const manual = $derived(axisSetting(settings, "colour", "hits"));
 
@@ -46,8 +47,7 @@
       return null;
     }
     const xs = axisValues(current.header.x);
-    const offset = traces === undefined ? 0 : (measureOf(session).of(traces.id).level_offset ?? 0);
-    const ys = axisValues(current.header.y).map((level) => level + offset);
+    const ys = axisValues(current.header.y).map((level) => level + corrections.offset);
     const window = [xs[0], xs[xs.length - 1], xs.length, ys[0], ys[ys.length - 1], ys.length].join(":");
     held = { window, range: hitRange(hits, held?.window === window ? held.range : null) };
     return { hits, xs, ys, range: held.range };
@@ -109,6 +109,7 @@
     {#each legend as entry (entry.channel)}
       <span><span class="swatch" style:background="var(--uplot-trace-{entry.color})"></span>{entry.text}</span>
     {/each}
+    {#if corrections.transducers}<span>without transducers</span>{/if}
   </p>
   {#if traces === undefined}
     <p>No data</p>
