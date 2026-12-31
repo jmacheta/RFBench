@@ -157,15 +157,16 @@ public:
       if(auto const error = session->lost(); error.has_value()) {
         return std::unexpected(*error);
       }
+      if(session->mirror.schema_version != seen_schema) {
+        sink.schema_changed();
+        return {};
+      }
       if(!watching || !streaming || watched_schema != session->mirror.schema_version) {
         if(auto const watched = watch(modes(true), sink); !watched.has_value()) {
           return std::unexpected(watched.error());
         }
         streaming = true;
-      }
-      if(session->mirror.schema_version != seen_schema) {
-        sink.schema_changed();
-        return {};
+        continue; // it may have brought another schema
       }
       if(armed.has_value()) {
         if(auto const swept = sweep_armed(sink); !swept.has_value()) {
