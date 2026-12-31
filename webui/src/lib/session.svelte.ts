@@ -1,6 +1,6 @@
+import { tick, untrack } from "svelte";
 /** One session a device for the page, so a device is watched once however many panels show it. */
 
-import { tick } from "svelte";
 import { downloadBlob, base64Blob } from "./download";
 import { levelOffset, levelView, type LevelPoint, type LevelState } from "./level";
 import type { MonitorStatus } from "./monitor";
@@ -226,7 +226,7 @@ export class DeviceSession {
     set.add(listener);
     this.frameListeners.set(stream, set);
     const last = this.lastFrames.get(stream);
-    if (last !== undefined && this.continuous === false) {
+    if (last !== undefined && untrack(() => this.continuous) === false) {
       queueMicrotask(() => set.has(listener) && this.lastFrames.get(stream) === last && listener(last));
     }
     return () => {

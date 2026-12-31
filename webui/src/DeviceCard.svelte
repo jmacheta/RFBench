@@ -121,9 +121,10 @@
     });
   }
   let uncalibrated = $state(false);
+  const described = $derived(session.schema !== null); // a new schema must not reset the chip
   $effect(() => {
     uncalibrated = false;
-    return session.schema === null ? undefined : session.onFrame(stream, (frame) => (uncalibrated = frame.header.uncalibrated));
+    return !described ? undefined : session.onFrame(stream, (frame) => (uncalibrated = frame.header.uncalibrated));
   });
   const status = $derived(stateChips(session.schema, session.values, uncalibrated));
   const calibratable = $derived(session.jobs.vna !== undefined);
