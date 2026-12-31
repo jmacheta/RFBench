@@ -18,6 +18,22 @@ constexpr std::chrono::milliseconds write_timeout{1000};
 
 using win32::system_error;
 
+// On an open port these are what a pulled USB device answers; for an open, access denied means another program has it.
+[[nodiscard]] std::unexpected<Error> transfer_error(char const *what, DWORD code) {
+  auto error = system_error(what, code);
+  switch(code) {
+  case ERROR_ACCESS_DENIED:
+  case ERROR_OPERATION_ABORTED:
+  case ERROR_INVALID_HANDLE:
+  case ERROR_FILE_NOT_FOUND:
+    error.error().status = Status::disconnected;
+    break;
+  default:
+    break;
+  }
+  return error;
+}
+
 } // namespace
 
 struct SerialPort::Impl {
@@ -42,19 +58,20 @@ struct SerialPort::Impl {
 
   /** `started`: what ReadFile or WriteFile returned. On a timeout the transfer is cancelled, and the count is what arrived before. */
   [[nodiscard]] Result<std::size_t> finish(BOOL started, OVERLAPPED &transfer, std::chrono::milliseconds timeout, char const *what) const {
+    bool cancelled = false;
     if(started == FALSE) {
       if(DWORD const code = GetLastError(); code != ERROR_IO_PENDING) {
-        return system_error(what, code);
+        return transfer_error(what, code);
       }
       constexpr std::chrono::milliseconds longest{INFINITE - 1};
       if(WaitForSingleObject(done, static_cast<DWORD>(std::min(timeout, longest).count())) == WAIT_TIMEOUT) {
-        CancelIoEx(port, &transfer);
+        cancelled = CancelIoEx(port, &transfer) != FALSE;
       }
     }
     DWORD count = 0;
     if(GetOverlappedResult(port, &transfer, &count, TRUE) == FALSE) {
-      if(DWORD const code = GetLastError(); code != ERROR_OPERATION_ABORTED) {
-        return system_error(what, code);
+      if(DWORD const code = GetLastError(); !cancelled || code != ERROR_OPERATION_ABORTED) {
+        return transfer_error(what, code);
       }
     }
     return count;
