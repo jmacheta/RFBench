@@ -263,11 +263,17 @@
     {
       "access": "read_write",
       "allowed": [],
+      "applies_when": {
+        "id": "trace[1].mode",
+        "values": [
+          "average"
+        ]
+      },
       "auto_of": "",
       "choices": [],
       "columns": [],
       "default_value": 10,
-      "description": "the frames the average mode averages.",
+      "description": "how many frames the average reaches back.",
       "group": "",
       "id": "trace[1].average_count",
       "label": "Sweep count",
