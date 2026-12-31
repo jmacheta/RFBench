@@ -2163,10 +2163,10 @@ protected:
     }
     ASSERT_LE(chip_gain(), tx_gain_limit_db);
   }
-  // The driver reports no stream time, so the blocks it still holds are read through.
+  // The first frame: what the driver held from before a write is the plugin's to drop.
   Frame trace() {
     CountingSink sink;
-    sink.stop_after_trace_frames(8);
+    sink.stop_after_trace_frames(1);
     sink.deadline(std::chrono::steady_clock::now() + 30s);
     auto const result = dev().acquire(sink);
     EXPECT_TRUE(result.has_value()) << (result.has_value() ? "" : result.error().message);

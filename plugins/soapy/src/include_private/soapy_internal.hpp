@@ -333,6 +333,8 @@ private:
   // What was received before now is dropped.
   void mark_stale() RFBENCH_PRE(stream != nullptr);
   void drain_queue();
+  // What the plutosdr's own buffers can still hold from before a write; 0 where they were made anew.
+  [[nodiscard]] std::size_t queued_samples() const;
   [[nodiscard]] device::Result<void> send_held_settings(double lo_hz);
   void convert_cs16(std::size_t count) RFBENCH_PRE(count <= read_buffer.size() && 2 * count <= cs16_buffer.size());
   void prepare_trace();

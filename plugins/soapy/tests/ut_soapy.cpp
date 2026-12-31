@@ -2891,6 +2891,22 @@ TEST_F(Soapy, ASoapySweepDropsWhatWasReceivedBeforeTheRetune) {
   }
 }
 
+// The module's own buffers, four queued and one in hand, still hold the old LO and gain.
+TEST_F(Soapy, ASoapyAPlutoWriteInARunDropsWhatItsOwnBuffersHold) {
+  fake::fake().set_pluto();
+  fake::fake().no_stream_time = true;
+  fake::fake().tone_amplitude = 0;
+  fake::fake().noise_sigma = 1e-4;
+  open("plutosdr");
+  acquire_trace_until(1);
+  double const rate = real(values(), "rf.sample_rate");
+  fake::fake().stale_flight = 5 * std::bit_ceil(static_cast<std::size_t>(rate / 60));
+  (void)written({{Id{"sweep.center"}, Value{110e6}}});
+  EXPECT_DOUBLE_EQ(real(values(), "rf.sample_rate"), rate);
+  acquire_trace_until(probe.trace_frames() + 1);
+  EXPECT_LT(std::ranges::max(probe.last_trace_points()), -60.0F) << "the first frame after a retune";
+}
+
 TEST_F(Soapy, ASoapyReadInPiecesMakesWholeBlocks) {
   open_with_rectangle();
   fake::fake().tone_period = 512;
