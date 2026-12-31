@@ -423,6 +423,20 @@ TEST(LibreVna, ADerivedBitsGoOutAsTheGuiDerivesThem) {
   EXPECT_TRUE(session.fake->sa_asc);
 }
 
+// Below 1 Hz of spacing per point the firmware's DFT sends no result.
+TEST(LibreVna, ANarrowSpanRunsWithoutTheDft) {
+  Session session;
+  ASSERT_TRUE(session.open()) << session.error.message;
+  write_ok(session, {{"mode", text("analyzer")}, {"sweep.center", 433.92e6}, {"sweep.span", 100e3}}, "100 kHz");
+  session.sink.request_after_frames(1, StopReason::pause);
+  ASSERT_TRUE(session.device->acquire(session.sink).has_value());
+  EXPECT_TRUE(session.fake->sa_use_dft);
+  write_ok(session, {{"sweep.span", 500.0}}, "500 Hz");
+  session.sink.request_after_frames(2, StopReason::pause);
+  ASSERT_TRUE(session.device->acquire(session.sink).has_value());
+  EXPECT_FALSE(session.fake->sa_use_dft);
+}
+
 TEST(LibreVna, ALibreVnaReferenceWriteSendsOnePacket) {
   Session session;
   ASSERT_TRUE(session.open()) << session.error.message;
