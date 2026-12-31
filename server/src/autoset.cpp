@@ -25,86 +25,17 @@
 namespace rfbench::server {
 namespace {
 
-constexpr double clear_db = 15;      // a signal stands so far above the median of the sweep
+using measure::Look;
+using measure::look_at;
+using Peak = measure::SignalPeak;
+
 constexpr double step_db = 10;       // of the attenuation or gain, the reference level's grid and its distance to the signal
 constexpr double same_level_db = 5;  // a signal at the input keeps its level when the attenuation changes
 constexpr double top_reference = 30; // dBm
 constexpr double narrowest_span_hz = 1e6;
 constexpr double image_span_hz = 100e6; // a removal of images that takes time is on from here down
 constexpr double width_share = 10;      // the span is so many times the signal's width
-constexpr std::size_t most_candidates = 20;
-constexpr std::size_t most_tried = 5; // the others are images
-
-struct Peak {
-  double x = 0;
-  double level = 0;
-};
-
-struct Look {
-  std::vector<double> axis;
-  std::vector<double> levels;
-  std::vector<Peak> peaks; // the highest first, all `clear_db` above the median
-  std::string channel;
-  std::string unit;
-  double floor = 0;
-  bool overload = false;
-  bool zero = false; // a line at 0 Hz, the receiver's own oscillator, was taken off the peaks
-
-  [[nodiscard]] double spacing() const { return axis.size() < 2 ? 0 : (axis.back() - axis.front()) / static_cast<double>(axis.size() - 1); }
-
-  // The highest within two points.
-  [[nodiscard]] double level_at(double frequency) const {
-    double best = floor;
-    for(std::size_t point = 0; point < axis.size(); ++point) {
-      if(std::abs(axis[point] - frequency) <= 2 * spacing()) {
-        best = std::max(best, levels[point]);
-      }
-    }
-    return best;
-  }
-
-  // Of what stays above half the way down to the median, at most 20 dB below the peak.
-  [[nodiscard]] double width_at(Peak const &peak) const {
-    double const edge = std::max(peak.level - 20, (peak.level + floor) / 2);
-    auto const top = static_cast<std::size_t>(std::ranges::find(axis, peak.x) - axis.begin());
-    RFBENCH_ASSERT(top < axis.size());
-    std::size_t low = top;
-    std::size_t high = top;
-    while(low > 0 && levels[low - 1] > edge) {
-      --low;
-    }
-    while(high + 1 < levels.size() && levels[high + 1] > edge) {
-      ++high;
-    }
-    return axis[high] - axis[low] + spacing();
-  }
-};
-
-std::optional<Look> look_at(device::Frame const &frame) {
-  auto const &channel = frame.channels.front();
-  auto const *const levels = std::get_if<std::vector<float>>(&channel.data);
-  if(levels == nullptr || levels->size() < 3 || !channel.unit.starts_with("dB")) {
-    return std::nullopt;
-  }
-  Look out{.axis = frequencies_of(frame, levels->size()),
-           .levels = {levels->begin(), levels->end()},
-           .peaks = {},
-           .channel = channel.id,
-           .unit = channel.unit,
-           .floor = 0,
-           .overload = frame.overload,
-           .zero = false};
-  if(out.axis.size() != out.levels.size()) {
-    return std::nullopt;
-  }
-  std::ranges::replace_if(out.levels, [](double level) { return !std::isfinite(level); }, -std::numeric_limits<double>::infinity());
-  auto const found = measure::signals_in(out.levels, clear_db);
-  out.floor = found.floor;
-  for(std::size_t const point : found.points | std::views::take(most_candidates)) {
-    out.peaks.push_back({.x = out.axis[point], .level = out.levels[point]});
-  }
-  return out;
-}
+constexpr std::size_t most_tried = 5;   // the others are images
 
 std::pair<double, double> ends_of(device::Schema const &schema, device::Id const &id) {
   std::pair out{std::numeric_limits<double>::infinity(), -std::numeric_limits<double>::infinity()};

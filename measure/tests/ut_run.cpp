@@ -921,4 +921,52 @@ TEST(RunTimes, AnEmissionIsMeasuredAgainInItsLimitsBandwidthElseInItsOwnWindowsR
   EXPECT_DOUBLE_EQ(limited.rbw, 100e3);
   EXPECT_DOUBLE_EQ(limited.width, 1e6); // ten RBWs, more than two bandwidths
 }
+TEST(RunTrace, APartAnswersForItsLowerEdgeAndTheLastPartForBoth) {
+  Trace const trace{.x = {0, 10, 20, 30}, .level = {1, 2, 3, 4}};
+  EXPECT_EQ(clip(trace, {.from = 10, .to = 20}, false).x, (std::vector<double>{10}));
+  EXPECT_EQ(clip(trace, {.from = 10, .to = 20}, true).level, (std::vector<double>{2, 3}));
+  // a thousandth of the spacing is the same point
+  EXPECT_EQ(clip(trace, {.from = 10.005, .to = 20.005}, false).x, (std::vector<double>{10}));
+  EXPECT_TRUE(clip(trace, {.from = 40, .to = 50}, true).x.empty());
+  EXPECT_TRUE(clip({}, {.from = 0, .to = 1}, true).x.empty());
+}
+
+TEST(RunTrace, ASweepReachesAPartsEdgesWithinOneSpacing) {
+  Trace const trace{.x = {0, 10, 20, 30}, .level = {1, 2, 3, 4}};
+  EXPECT_EQ(spacing(trace), 10);
+  EXPECT_EQ(spacing({.x = {5}, .level = {1}}), 0);
+  EXPECT_TRUE(reaches(trace, {.from = -10, .to = 40}));
+  EXPECT_FALSE(reaches(trace, {.from = -10.1, .to = 30}));
+  EXPECT_FALSE(reaches(trace, {.from = 0, .to = 40.1}));
+  EXPECT_FALSE(reaches({}, {.from = 0, .to = 1}));
+}
+
+TEST(RunTrace, JoinedPartsKeepTheWorstAndAPartWithoutPointsChangesNothing) {
+  auto const judged = [](double at_x, double margin) {
+    return Judged{.x = {at_x}, .level = {0}, .limit = {margin}, .margin = {margin}, .margins = {margin}};
+  };
+  Joined const one = Joined{}.with({.x = {1}, .level = {0}}, judged(1, 3));
+  Joined const two = one.with({.x = {2}, .level = {0}}, judged(2, 3));
+  EXPECT_EQ(two.trace.x, (std::vector<double>{1, 2}));
+  ASSERT_TRUE(two.worst.has_value());
+  EXPECT_EQ(two.worst->x, 2) << "of equal margins the later one";
+  Joined const none = two.with({}, {.margins = {std::nullopt}});
+  EXPECT_EQ(none.trace.x, two.trace.x);
+  EXPECT_EQ(none.worst->x, 2);
+  EXPECT_EQ(none.margins, two.margins);
+}
+
+TEST(RunTrace, ASweepWithoutAStatedRbwTakesThePointSpacing) {
+  rfbench::device::Frame frame;
+  frame.x = rfbench::device::Axis{.points = rfbench::device::Grid{.start = 100, .stop = 120, .count = 3}, .unit = "Hz"};
+  frame.channels.push_back(rfbench::device::Channel{.id = "a", .unit = "dBm", .data = std::vector<float>{-10, -20, -30}});
+  auto const swept = read_sweep(frame, {});
+  ASSERT_TRUE(swept.has_value());
+  EXPECT_EQ(swept->trace.x, (std::vector<double>{100, 110, 120}));
+  EXPECT_EQ(swept->rbw, 10);
+  EXPECT_TRUE(swept->rbw_assumed);
+  frame.channels.front().unit = "dBFS";
+  EXPECT_FALSE(read_sweep(frame, {}).has_value());
+}
+
 } // namespace

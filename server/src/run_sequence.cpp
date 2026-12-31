@@ -19,8 +19,7 @@
 namespace rfbench::server {
 namespace {
 
-constexpr double point_slack = 1e-3; // of the spacing: what a point may miss an edge of a part by
-constexpr double most_rise = 1.2;    // of the time left from one sweep to the next
+constexpr double most_rise = 1.2; // of the time left from one sweep to the next
 
 /** The choice of a parameter that stands for `tag_value`. */
 std::optional<std::string> choice_for(std::optional<device::Parameter> const &parameter, std::string const &tag_value) {
@@ -39,35 +38,6 @@ std::string tag_value_of_choice(device::Parameter const &parameter, std::string 
   auto const found = std::ranges::find(parameter.choices, id, &device::Choice::id);
   return found == parameter.choices.end() || found->tag_value.empty() ? id : found->tag_value;
 }
-
-// One sweep as the run reads it.
-struct Swept {
-  measure::Trace trace; // x of the frame, levels in dBm
-  double rbw = 0;
-  double noise_bandwidth = 0;
-};
-
-void append(measure::Trace &into, measure::Trace const &more) {
-  into.x.insert(into.x.end(), more.x.begin(), more.x.end());
-  into.level.insert(into.level.end(), more.level.begin(), more.level.end());
-}
-
-/** The parts of a window so far: their points, the worst finding and each limit's smallest margin. */
-struct Joined {
-  measure::Trace trace;
-  std::optional<measure::Finding> worst;
-  std::vector<std::optional<double>> margins;
-
-  [[nodiscard]] Joined with(measure::Trace const &own, measure::Judged const &judged) const {
-    Joined out = *this;
-    append(out.trace, own);
-    if(auto const found = measure::worst_of(judged); found && (!out.worst || found->margin <= out.worst->margin)) {
-      out.worst = found;
-    }
-    measure::take_smallest(out.margins, judged.margins);
-    return out;
-  }
-};
 
 } // namespace
 
@@ -351,7 +321,7 @@ private:
   }
 
   // One sweep with the client's corrections, in dBm.
-  Result<Swept> sweep(std::size_t index) {
+  Result<measure::RunSweep> sweep(std::size_t index) {
     auto const taken = sweeps.take_sweep();
     if(!taken) {
       return std::unexpected(taken.error());
@@ -378,29 +348,14 @@ private:
     for(auto const &warning : corrected.warnings) {
       warn(index, warning);
     }
-    auto const &channel = corrected.frame->channels.front();
-    auto const *const values = std::get_if<std::vector<float>>(&channel.data);
-    auto const unit = measure::LevelUnit::of(channel.unit);
-    if(values == nullptr || !unit) {
-      return failed(Code::invalid_argument, "the sweep is no level in " + data->unit + " but in " + channel.unit);
+    auto out = measure::read_sweep(*corrected.frame, *schema);
+    if(!out) {
+      return failed(Code::invalid_argument, "the sweep is no level in " + data->unit + " but in " + corrected.frame->channels.front().unit);
     }
-    Swept out{.trace = {.x = frequencies_of(*corrected.frame, values->size()), .level = {}}};
-    out.trace.level.reserve(values->size());
-    for(float const value : *values) {
-      out.trace.level.push_back(unit->dbm(static_cast<double>(value)));
-    }
-    auto const provenance = [&](char const *tag) -> std::optional<double> {
-      auto const *const parameter = device::find_tagged(schema->parameters, tag);
-      auto const *const value = parameter == nullptr ? nullptr : device::find_value(frame->provenance, parameter->id);
-      return value == nullptr ? std::nullopt : device::as_number(*value);
-    };
-    auto const rbw = provenance("spectrum.rbw");
-    if(!rbw && out.trace.x.size() > 1) {
+    if(out->rbw_assumed) {
       warn(index, "no RBW in the provenance, the point spacing is used");
     }
-    out.rbw = rbw.value_or(out.trace.x.size() > 1 ? out.trace.x[1] - out.trace.x[0] : 1);
-    out.noise_bandwidth = out.rbw * provenance("spectrum.enbw_ratio").value_or(1);
-    return out;
+    return std::move(*out);
   }
 
   // The limits as the step `index` reads them.
@@ -460,7 +415,7 @@ private:
       return std::unexpected(done.error());
     }
     double noise_bandwidth = 0;
-    Joined done_parts;
+    measure::Joined done_parts;
     double const width = (window.to - window.from) / static_cast<double>(*parts);
     for(std::size_t part = 0; part < *parts; ++part) {
       bool const last = part + 1 == *parts;
@@ -476,7 +431,7 @@ private:
       }
       measure::Hold hold;
       measure::Trace own;
-      Joined joined;
+      measure::Joined joined;
       for(std::size_t turn = 0; turn < conditions.sweeps; ++turn) {
         auto const swept = sweep(index);
         if(!swept) {
@@ -484,7 +439,7 @@ private:
         }
         noise_bandwidth = swept->noise_bandwidth;
         check_reach(index, swept->trace, {.from = low, .to = high});
-        auto const kept = clip(swept->trace, {.from = low, .to = high}, last);
+        auto const kept = measure::clip(swept->trace, {.from = low, .to = high}, last);
         own.x = kept.x;
         hold.add(kept.level, conditions.trace_mode);
         own.level = hold.levels();
@@ -507,31 +462,12 @@ private:
     return noise_bandwidth;
   }
 
-  static double spacing_of(measure::Trace const &trace) {
-    return trace.x.size() > 1 ? (trace.x.back() - trace.x.front()) / static_cast<double>(trace.x.size() - 1) : 0;
-  }
-
   void check_reach(std::size_t index, measure::Trace const &trace, measure::Interval part) {
-    double const spacing = spacing_of(trace);
-    if(trace.x.empty() || trace.x.front() - part.from > spacing || part.to - trace.x.back() > spacing) {
+    if(!measure::reaches(trace, part)) {
       warn(index,
            trace.x.empty() ? std::string{"a sweep has no points"} : std::format("only {:g} to {:g} Hz was swept", trace.x.front(), trace.x.back()));
       update([&] { data->result.steps[index].covered = false; }, false);
     }
-  }
-
-  // The points a part answers for: its upper edge is the next part's.
-  static measure::Trace clip(measure::Trace const &trace, measure::Interval part, bool last) {
-    double const slack = point_slack * spacing_of(trace);
-    measure::Trace out;
-    for(std::size_t point = 0; point < trace.x.size(); ++point) {
-      double const at_x = trace.x[point];
-      if(at_x >= part.from - slack && (at_x < part.to - slack || (last && at_x <= part.to + slack))) {
-        out.x.push_back(at_x);
-        out.level.push_back(trace.level[point]);
-      }
-    }
-    return out;
   }
 
   /** Its emissions. */
@@ -616,7 +552,7 @@ private:
     measure::ProfileStep const &step = about(index);
     measure::Trace joined;
     for(RunWindow const &window : data->result.steps[index].windows) {
-      append(joined, window.trace);
+      measure::append(joined, window.trace);
     }
     auto const [found, fits, holed] = measure::judge_occupied(step, joined, data->result.inputs);
     if(holed) {
@@ -659,7 +595,7 @@ private:
       return done;
     }
     measure::Hold hold;
-    Swept last;
+    measure::RunSweep last;
     for(std::size_t turn = 0; turn < conditions.sweeps; ++turn) {
       auto swept = sweep(index);
       if(!swept) {

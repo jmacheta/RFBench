@@ -4,9 +4,65 @@
 #include <cmath>
 #include <limits>
 
+#include "measure_internal.hpp"
 #include "rfbench/measure/run.hpp"
 
 namespace rfbench::measure {
+
+void append(Trace &into, Trace const &more) {
+  into.x.insert(into.x.end(), more.x.begin(), more.x.end());
+  into.level.insert(into.level.end(), more.level.begin(), more.level.end());
+}
+
+double spacing(Trace const &trace) { return trace.x.size() > 1 ? (trace.x.back() - trace.x.front()) / static_cast<double>(trace.x.size() - 1) : 0; }
+
+bool reaches(Trace const &trace, Interval part) {
+  double const slack = spacing(trace);
+  return !trace.x.empty() && !(trace.x.front() - part.from > slack) && !(part.to - trace.x.back() > slack);
+}
+
+Trace clip(Trace const &trace, Interval part, bool last) {
+  constexpr double point_slack = 1e-3; // of the spacing: what a point may miss an edge of a part by
+  double const slack = point_slack * spacing(trace);
+  Trace out;
+  for(std::size_t point = 0; point < trace.x.size(); ++point) {
+    double const at_x = trace.x[point];
+    if(at_x >= part.from - slack && (at_x < part.to - slack || (last && at_x <= part.to + slack))) {
+      out.x.push_back(at_x);
+      out.level.push_back(trace.level[point]);
+    }
+  }
+  return out;
+}
+
+std::optional<RunSweep> read_sweep(device::Frame const &frame, device::Schema const &schema) {
+  auto const *const values = frame.channels.empty() ? nullptr : std::get_if<std::vector<float>>(&frame.channels.front().data);
+  auto const unit = frame.channels.empty() ? std::nullopt : LevelUnit::of(frame.channels.front().unit);
+  if(values == nullptr || !unit) {
+    return std::nullopt;
+  }
+  RunSweep out{.trace = {.x = x_values(frame.x, values->size()), .level = {}}};
+  out.trace.level.reserve(values->size());
+  for(float const value : *values) {
+    out.trace.level.push_back(unit->dbm(static_cast<double>(value)));
+  }
+  auto const rbw = number_of(frame, schema, "spectrum.rbw");
+  out.rbw_assumed = !rbw && out.trace.x.size() > 1;
+  out.rbw = rbw.value_or(out.trace.x.size() > 1 ? out.trace.x[1] - out.trace.x[0] : 1);
+  out.noise_bandwidth = out.rbw * number_of(frame, schema, "spectrum.enbw_ratio").value_or(1);
+  return out;
+}
+
+Joined Joined::with(Trace const &own, Judged const &judged) const {
+  Joined out = *this;
+  append(out.trace, own);
+  if(auto const found = worst_of(judged); found && (!out.worst || found->margin <= out.worst->margin)) {
+    out.worst = found;
+  }
+  take_smallest(out.margins, judged.margins);
+  return out;
+}
+
 namespace {
 
 constexpr double gap_spacings = 1.5; // farther apart than that is a gap

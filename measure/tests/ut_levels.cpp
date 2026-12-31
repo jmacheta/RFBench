@@ -32,4 +32,20 @@ TEST(Signals, AStepOfARisingSlopeIsNone) {
 TEST(Signals, NoLevelsNoSignals) { EXPECT_TRUE(signals_in({}, 15).points.empty()); }
 
 } // namespace
+TEST(Look, ReadsALevelWithinTwoPointsAndTheWidthAroundAPeak) {
+  device::Frame frame;
+  frame.x = device::Axis{.points = device::Grid{.start = 0, .stop = 8, .count = 9}, .unit = "Hz"};
+  frame.channels.push_back(device::Channel{.id = "a", .unit = "dBm", .data = std::vector<float>{-90, -90, -90, -45, -40, -45, -90, -90, -90}});
+  auto const look = look_at(frame);
+  ASSERT_TRUE(look.has_value());
+  ASSERT_EQ(look->peaks.size(), 1U);
+  EXPECT_EQ(look->peaks.front().x, 4);
+  EXPECT_EQ(look->level_at(6), -40);
+  EXPECT_EQ(look->level_at(7), -45);
+  EXPECT_EQ(look->level_at(20), -90) << "the floor where there is no point";
+  EXPECT_EQ(look->width_at(look->peaks.front()), 3);
+  frame.channels.front().unit = "V";
+  EXPECT_FALSE(look_at(frame).has_value());
+}
+
 } // namespace rfbench::measure

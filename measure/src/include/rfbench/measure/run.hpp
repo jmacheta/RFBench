@@ -234,6 +234,29 @@ private:
   std::vector<std::size_t> counts; // values each point has had
 };
 
+/** Appends the points of `more`. */
+void append(Trace &into, Trace const &more);
+
+/** Hz from point to point on average; 0 with less than two. */
+[[nodiscard]] double spacing(Trace const &trace);
+
+/** Whether the trace has points to both edges of `part`, give or take its spacing. */
+[[nodiscard]] bool reaches(Trace const &trace, Interval part);
+
+/** The points a part of a window answers for: its upper edge is the next part's, unless it is the `last`. */
+[[nodiscard]] Trace clip(Trace const &trace, Interval part, bool last) RFBENCH_PRE(trace.x.size() == trace.level.size());
+
+/** One sweep as a run reads it: x of the frame, levels in dBm. */
+struct RunSweep {
+  Trace trace;
+  double rbw = 0;
+  double noise_bandwidth = 0; // RBW · ENBW ratio
+  bool rbw_assumed = false;   // the frame states no RBW, `rbw` is the point spacing
+};
+
+/** The first channel of the frame; nullopt: it holds no level that goes to dBm. */
+[[nodiscard]] std::optional<RunSweep> read_sweep(device::Frame const &frame, device::Schema const &schema);
+
 /** What a trace is judged with. */
 struct JudgeRules {
   std::vector<RunLimit> limits;
@@ -445,6 +468,16 @@ struct RunResult {
 
 /** The smaller of two margins per limit. */
 void take_smallest(std::vector<std::optional<double>> &into, std::vector<std::optional<double>> const &more);
+
+/** The parts of a window so far: their points, the worst finding and each limit's smallest margin. */
+struct Joined {
+  Trace trace;
+  std::optional<Finding> worst;
+  std::vector<std::optional<double>> margins;
+
+  /** These and one more part. */
+  [[nodiscard]] Joined with(Trace const &own, Judged const &judged) const;
+};
 
 /** Whether the noise is so close under the limit that it decides. */
 [[nodiscard]] bool noise_near_limit(Judged const &judged);
