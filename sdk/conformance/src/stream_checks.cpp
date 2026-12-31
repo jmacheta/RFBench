@@ -23,39 +23,36 @@ using device::StopReason;
 
 using Clock = std::chrono::steady_clock;
 
-/** False when the write or the action fails. */
+/** False when the write fails. */
 bool start_running(Session &session) {
-  Fixture const &fixture = session.fixture();
-  if(!fixture.running.has_value()) {
+  device::Values const &running = session.fixture().running;
+  if(running.empty()) {
     return true;
   }
-  if(!fixture.running->values.empty()) {
-    auto report = session.write(fixture.running->values);
-    if(!report.has_value()) {
-      ADD_FAILURE() << "the running values do not write: " << report.error().message;
-      return false;
-    }
-    for(auto const &result : report->results) {
-      EXPECT_NE(result.outcome, device::Outcome::rejected) << result.id << " is rejected: " << result.message;
-    }
+  auto const report = session.write(running);
+  if(!report.has_value()) {
+    ADD_FAILURE() << "the running values do not write: " << report.error().message;
+    return false;
   }
-  if(fixture.running->action.has_value()) {
-    auto ran = session.run(*fixture.running->action, {});
-    if(!ran.has_value()) {
-      ADD_FAILURE() << "the running action " << *fixture.running->action << " failed: " << ran.error().message;
-      return false;
-    }
+  for(auto const &result : report->results) {
+    EXPECT_NE(result.outcome, device::Outcome::rejected) << result.id << " is rejected: " << result.message;
   }
   return true;
 }
 
+struct Stopped {
+  Clock::duration after;           // the stop request, to the return
+  Clock::duration longest_unasked; // without a stop_requested() call
+};
+
 /**
- * As the runner does: a call that returns without a stop is called again until the first-frame limit is spent. The time from
- * the stop request to the return; nothing when the stop did not fire.
+ * As the runner does: a call that returns without a stop is called again until the first-frame limit is spent. Nothing when
+ * the stop did not fire.
  */
-std::optional<Clock::duration> acquire_until_stop(Session &session, StopReason reason) {
+std::optional<Stopped> acquire_until_stop(Session &session, StopReason reason) {
   Fixture const &fixture = session.fixture();
   auto const started = Clock::now();
+  Clock::duration unasked{0};
   while(true) {
     auto result = session.acquire(fixture.first_frame_limit, reason);
     // A close ends the call with cancelled; any other error is a failure.
@@ -64,8 +61,9 @@ std::optional<Clock::duration> acquire_until_stop(Session &session, StopReason r
       ADD_FAILURE() << "acquire failed: " << result.error().message;
       return std::nullopt;
     }
+    unasked = std::max(unasked, session.probe.longest_unasked());
     if(session.probe.requested_at().has_value()) {
-      return Clock::now() - *session.probe.requested_at();
+      return Stopped{.after = Clock::now() - *session.probe.requested_at(), .longest_unasked = unasked};
     }
     if(session.probe.timed_out() || Clock::now() - started > fixture.first_frame_limit) {
       ADD_FAILURE() << "no frame within the first-frame limit of " << fixture.first_frame_limit.count() << " ms";
@@ -119,8 +117,11 @@ bool stop_within(Session &session, StopReason reason, char const *name) {
   if(!elapsed.has_value()) {
     return false;
   }
-  EXPECT_LE(*elapsed, test_support::latency(fixture.stop_limit))
-      << name << " ended acquire after " << std::chrono::duration_cast<std::chrono::milliseconds>(*elapsed).count() << " ms";
+  auto const limit = test_support::latency(fixture.stop_limit);
+  auto const in_ms = [](Clock::duration time) { return std::chrono::duration_cast<std::chrono::milliseconds>(time).count(); };
+  EXPECT_LE(elapsed->after, limit) << name << " ended acquire after " << in_ms(elapsed->after) << " ms";
+  // the stop above comes from a frame's callback, where it is easy to see
+  EXPECT_LE(elapsed->longest_unasked, limit) << "acquire did not ask for a stop for " << in_ms(elapsed->longest_unasked) << " ms";
   return true;
 }
 
@@ -154,6 +155,62 @@ void check_cancel(Session &session, Schema const &schema) {
   if(session.probe.requested_at().has_value()) {
     EXPECT_LE(Clock::now() - *session.probe.requested_at(), test_support::latency(fixture.stop_limit))
         << cancel.id << " took longer than the stop limit to cancel";
+  }
+}
+
+/** Nothing when the fixture has no safe write of a shapes_data parameter. */
+SafeWrite const *shaping_write(Fixture const &fixture, Schema const &schema) {
+  auto const found = std::ranges::find_if(fixture.safe_writes, [&](SafeWrite const &safe) {
+    auto const *const parameter = device::find_parameter(schema.parameters, safe.id);
+    return parameter != nullptr && parameter->shapes_data;
+  });
+  return found == fixture.safe_writes.end() ? nullptr : &*found;
+}
+
+/** The frames reach the settings sequence of a write, and then hold what the device reads. */
+void check_frames_follow_a_write(Fixture const &fixture, SafeWrite const &safe) {
+  // the device that takes any command; a replay fixture has none and opts out of the random writes
+  Session session{fixture, Check::random_writes};
+  // every value is read after an open, as the runner does
+  if(!session.opened() || !session.read({}).has_value() || !start_running(session)) {
+    ADD_FAILURE() << "the device that takes the write of " << safe.id << " does not start";
+    return;
+  }
+  auto const report = session.write({{safe.id, safe.value}});
+  if(!report.has_value()) {
+    ADD_FAILURE() << safe.id << ": the write failed: " << report.error().message;
+    return;
+  }
+  auto const started = Clock::now();
+  std::optional<Frame> frame; // a copy: the next call clears the probe's
+  while(!frame.has_value()) {
+    if(!acquire_until_stop(session, StopReason::idle).has_value()) {
+      return;
+    }
+    auto const found = std::ranges::find(session.probe.frames, session.latest_sequence, &Frame::settings_sequence);
+    if(found != session.probe.frames.end()) {
+      frame = *found;
+    } else if(Clock::now() - started > fixture.first_frame_limit) {
+      ADD_FAILURE() << "no frame of the settings sequence of the write of " << safe.id;
+      return;
+    }
+  }
+  Schema const schema = session.schema();
+  auto const all = session.read({});
+  if(!all.has_value()) {
+    ADD_FAILURE() << "read of every value failed: " << all.error().message;
+    return;
+  }
+  for(auto const &parameter : schema.parameters) {
+    if(!parameter.shapes_data || parameter.access != device::Access::read_write) {
+      continue;
+    }
+    auto const *const carried = device::find_value(frame->provenance, parameter.id);
+    auto const *const held = device::find_value(*all, parameter.id);
+    if(carried != nullptr && held != nullptr) {
+      EXPECT_TRUE(value_equal(*held, *carried)) << frame->stream << ": the frame's provenance has another value of " << parameter.id
+                                                << " than the device reads";
+    }
   }
 }
 
@@ -203,6 +260,11 @@ void check_acquire(Fixture const &fixture) {
   for(auto const &frame : session.probe.frames) {
     check_frame_layout(frame, schema, session.latest_sequence);
     check_x_unit(frame, fixture);
+  }
+  session.close(); // a device may allow one instance per process
+  bool const replayed = std::ranges::any_of(fixture.opt_outs, [](OptOut const &opt_out) { return opt_out.check == Check::random_writes; });
+  if(auto const *const safe = shaping_write(fixture, schema); safe != nullptr && !replayed) {
+    check_frames_follow_a_write(fixture, *safe);
   }
 }
 

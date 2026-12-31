@@ -74,16 +74,31 @@ Result<Started> spawn(std::filesystem::path const &program, std::vector<std::str
   }
   // only the listed handles: a program started on another thread must not get this one's channel
   SIZE_T bytes = 0;
-  InitializeProcThreadAttributeList(nullptr, 1, 0, &bytes);
+  InitializeProcThreadAttributeList(nullptr, 1, 0, &bytes); // fails by design: it tells the size
   std::vector<char> storage(bytes);
   // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): the API's opaque buffer
   auto *const attributes = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(storage.data());
-  InitializeProcThreadAttributeList(attributes, 1, 0, &bytes);
-  UpdateProcThreadAttribute(attributes, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, inherit.data(), inherit.size() * sizeof(HANDLE), nullptr, nullptr);
+  if(InitializeProcThreadAttributeList(attributes, 1, 0, &bytes) == FALSE) {
+    return win32::system_error("start " + program.string(), GetLastError());
+  }
+  if(UpdateProcThreadAttribute(attributes, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, inherit.data(), inherit.size() * sizeof(HANDLE), nullptr, nullptr) ==
+     FALSE) {
+    DWORD const failure = GetLastError();
+    DeleteProcThreadAttributeList(attributes);
+    return win32::system_error("start " + program.string(), failure);
+  }
+  // without the job the program would outlive a killed parent
   HANDLE const job = CreateJobObjectW(nullptr, nullptr);
   JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
   limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-  SetInformationJobObject(job, JobObjectExtendedLimitInformation, &limits, sizeof(limits));
+  if(job == nullptr || SetInformationJobObject(job, JobObjectExtendedLimitInformation, &limits, sizeof(limits)) == FALSE) {
+    DWORD const failure = GetLastError();
+    DeleteProcThreadAttributeList(attributes);
+    if(job != nullptr) {
+      CloseHandle(job);
+    }
+    return win32::system_error("make a job for " + program.string(), failure);
+  }
   STARTUPINFOEXW startup{};
   startup.StartupInfo.cb = sizeof(startup);
   startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
@@ -102,8 +117,14 @@ Result<Started> spawn(std::filesystem::path const &program, std::vector<std::str
     CloseHandle(job);
     return win32::system_error("start " + program.string(), failure);
   }
-  AssignProcessToJobObject(job, started.hProcess);
-  ResumeThread(started.hThread);
+  if(AssignProcessToJobObject(job, started.hProcess) == FALSE || ResumeThread(started.hThread) == static_cast<DWORD>(-1)) {
+    DWORD const code = GetLastError();
+    TerminateProcess(started.hProcess, 1);
+    CloseHandle(started.hThread);
+    CloseHandle(started.hProcess);
+    CloseHandle(job);
+    return win32::system_error("start " + program.string(), code);
+  }
   CloseHandle(started.hThread);
   return Started{.pid = started.dwProcessId, .process = started.hProcess, .job = job};
 }
@@ -120,6 +141,9 @@ HANDLE open_null() {
 // 0 on a timeout.
 template <class Start> Result<std::size_t> transfer(HANDLE handle, std::chrono::milliseconds timeout, Start start) {
   HANDLE const done = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+  if(done == nullptr) {
+    return std::unexpected{Error{.status = Status::failed, .message = "no event for the channel"}};
+  }
   OVERLAPPED overlapped{};
   overlapped.hEvent = done;
   DWORD count = 0;

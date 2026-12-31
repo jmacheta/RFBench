@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <chrono>
 #include <csignal>
@@ -12,6 +13,7 @@
 #include <string_view>
 #include <thread>
 #include <tuple>
+#include <vector>
 
 #include <gtest/gtest.h>
 #ifndef _WIN32
@@ -24,6 +26,7 @@
 #include "posix_io.hpp"
 #endif
 
+#include "read_until.hpp"
 #include "rfbench/test_support/latency.hpp"
 #include "rfbench/test_support/posix.hpp"
 #include "rfbench/transport/announce.hpp"
@@ -542,7 +545,7 @@ TEST(TcpSocket, ConnectsWritesReadsAndIsRecordedLikeAnyStream) {
   EXPECT_EQ((*replayed)->read_until("\n", 1s).value(), "*IDN?\n");
 }
 
-TEST(TcpSocket, ReportsAPortThatNobodyListensOnAndAPeerThatCloses) {
+TEST(TcpSocket, ReportsAPortThatNobodyListensOnAndAHostThatIsNotThere) {
   std::uint16_t port = 0;
   {
     UpperServer const server;
@@ -555,6 +558,95 @@ TEST(TcpSocket, ReportsAPortThatNobodyListensOnAndAPeerThatCloses) {
   }
   EXPECT_FALSE(rfbench::transport::TcpSocket::connect("127.0.0.1", port, 1s).has_value());
   EXPECT_FALSE(rfbench::transport::TcpSocket::connect("no.such.host.invalid", port, 1s).has_value());
+}
+
+#ifndef _WIN32
+// A listener that accepts only what the test asks it to.
+struct SilentServer {
+  SilentServer() : listener(::socket(AF_INET, SOCK_STREAM, 0)) {
+    sockaddr_in address{};
+    address.sin_family = AF_INET;
+    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    socklen_t size = sizeof(address);
+    // NOLINTBEGIN(cppcoreguidelines-pro-type-reinterpret-cast): the socket interface takes struct sockaddr *, and sockaddr_in is its IPv4 form
+    // NOLINTNEXTLINE(clang-analyzer-unix.StdCLibraryFunctions): a failed socket() fails the bind and the test with it
+    EXPECT_EQ(::bind(listener, reinterpret_cast<sockaddr *>(&address), sizeof(address)), 0);
+    EXPECT_EQ(::getsockname(listener, reinterpret_cast<sockaddr *>(&address), &size), 0);
+    // NOLINTEND(cppcoreguidelines-pro-type-reinterpret-cast)
+    EXPECT_EQ(::listen(listener, 0), 0);
+    port = ntohs(address.sin_port);
+  }
+  SilentServer(SilentServer const &) = delete;
+  SilentServer &operator=(SilentServer const &) = delete;
+  SilentServer(SilentServer &&) = delete;
+  SilentServer &operator=(SilentServer &&) = delete;
+  ~SilentServer() { rfbench::test_support::close_socket(listener); }
+
+  [[nodiscard]] rfbench::transport::Result<rfbench::transport::TcpSocket> connect(std::chrono::milliseconds timeout) const {
+    return rfbench::transport::TcpSocket::connect("127.0.0.1", port, timeout);
+  }
+
+  rfbench::test_support::socket_t listener;
+  std::uint16_t port = 0;
+};
+
+TEST(TcpSocket, AConnectThatIsNotAnsweredTimesOut) {
+  SilentServer const server;
+  std::vector<rfbench::transport::TcpSocket> queued; // Linux drops the SYN once the accept queue is full
+  for(int attempt = 0; attempt < 8; ++attempt) {
+    auto socket = server.connect(200ms);
+    if(!socket.has_value()) {
+      EXPECT_EQ(socket.error().status, Status::timeout) << socket.error().message;
+      return;
+    }
+    queued.push_back(*std::move(socket));
+  }
+  ADD_FAILURE() << "every connect was answered";
+}
+
+TEST(TcpSocket, AWriteToAPeerThatDoesNotReadTimesOut) {
+  SilentServer const server;
+  auto socket = server.connect(1s);
+  ASSERT_TRUE(socket.has_value()) << socket.error().message;
+  auto const written = socket->write(std::string(std::size_t{64} << 20U, 'x'));
+  ASSERT_FALSE(written.has_value());
+  EXPECT_EQ(written.error().status, Status::timeout) << written.error().message;
+}
+
+TEST(TcpSocket, APeerThatClosesInTheMiddleOfAReadDisconnects) {
+  SilentServer const server;
+  auto socket = server.connect(1s);
+  ASSERT_TRUE(socket.has_value()) << socket.error().message;
+  auto const connection = ::accept(server.listener, nullptr, nullptr);
+  EXPECT_EQ(rfbench::test_support::send_text(connection, "half"), 4);
+  rfbench::test_support::close_socket(connection);
+  auto const reply = socket->read_until("\n", 1s);
+  ASSERT_FALSE(reply.has_value());
+  EXPECT_EQ(reply.error().status, Status::disconnected) << reply.error().message;
+}
+#endif
+
+TEST(ReadUntil, GivesUpAtTheDeadlineWhileBytesKeepComing) {
+  auto const begin = std::chrono::steady_clock::now();
+  std::string pending;
+  auto const reply = rfbench::transport::read_until(
+      [&](std::span<char> buffer, std::chrono::milliseconds /*left*/) -> rfbench::transport::Result<std::size_t> {
+        std::this_thread::sleep_for(1ms);
+        buffer[0] = std::chrono::steady_clock::now() - begin < rfbench::test_support::latency(2s) ? 'x' : '\n';
+        return 1;
+      },
+      pending, "\n", 50ms);
+  ASSERT_FALSE(reply.has_value());
+  EXPECT_EQ(reply.error().status, Status::timeout);
+  EXPECT_FALSE(pending.empty()) << "what came stays for the next call";
+}
+
+TEST(Scpi, AnAbortEndsAQueryAtOnce) {
+  bool const aborted = true;
+  auto scpi = scpi_replay("scpi_abort.jsonl", R"({"dir":"tx","data":"*IDN?\n"}
+)",
+                          aborted);
+  EXPECT_EQ(scpi->query("*IDN?").error().status, Status::aborted);
 }
 
 TEST(UdpSocket, ReceivesWhatItSendsToItselfCutAt512Bytes) {
@@ -618,6 +710,30 @@ TEST(Scpi, ReadsTheWholeErrorQueueAndReportsTheFirst) {
   EXPECT_TRUE(scpi->check_errors().has_value());
 }
 
+TEST(Scpi, ALateReplyIsNoErrorAndTheNextQueryGetsItsOwn) {
+  bool const aborted = false;
+  // the first reply to TRACE? comes after SYST:ERR? was sent
+  auto scpi = scpi_replay("scpi_late.jsonl",
+                          R"({"dir":"tx","data":"TRACE?\n"}
+{"dir":"tx","data":"SYST:ERR?\n"}
+{"dir":"rx","data":"-80.1,-79.2\n"}
+{"dir":"rx","data":"0,\"No error\"\n"}
+{"dir":"tx","data":"FREQ?\n"}
+{"dir":"rx","data":"1000\n"}
+{"dir":"tx","data":"SYST:ERR?\n"}
+{"dir":"rx","data":"-80.3,-79.4\n"}
+{"dir":"rx","data":"-222,\"Data out of range\"\n"}
+{"dir":"tx","data":"SYST:ERR?\n"}
+{"dir":"rx","data":"0,\"No error\"\n"}
+)",
+                          aborted, {.timeout = 50ms});
+  EXPECT_EQ(scpi->query("TRACE?").value_or("none"), "-80.1,-79.2");
+  EXPECT_EQ(scpi->query("FREQ?").value_or("none"), "1000");
+  auto const checked = scpi->check_errors();
+  ASSERT_FALSE(checked.has_value());
+  EXPECT_EQ(checked.error().message, R"(the instrument reports -222,"Data out of range")") << "the late line is skipped";
+}
+
 #ifndef _WIN32
 TEST(UsbDevices, ListsTheDevicesWithTheirIdsAndSkipsInterfaces) {
   auto const root = temporary("usb_devices");
@@ -649,11 +765,14 @@ TEST(ChildProcess, RunsAProgramAndStopsIt) {
 
 TEST(ChildProcess, StopKillsAProgramThatIgnoresSigterm) {
   // sh traps SIGTERM away; stop() escalates to SIGKILL after the grace time and reaps the process.
-  auto started = rfbench::transport::ChildProcess::start_with_channel("/bin/sh", {"-c", "trap '' TERM; while :; do sleep 0.1; done"});
+  auto started = rfbench::transport::ChildProcess::start_with_channel("/bin/sh", {"-c", "trap '' TERM; echo >&3; while :; do sleep 0.1; done"});
   ASSERT_TRUE(started.has_value());
+  std::array<char, 1> trapped{};
+  ASSERT_TRUE(started->channel.read_some(trapped, rfbench::test_support::latency(5s)).has_value()); // before that SIGTERM ends it
   auto const begin = std::chrono::steady_clock::now();
   started->process.stop(200ms);
   EXPECT_FALSE(started->process.is_running());
+  EXPECT_EQ(started->process.how_it_ended(), "signal 9");
   EXPECT_LT(std::chrono::steady_clock::now() - begin, rfbench::test_support::latency(2s)) << "the kill ends the program within the grace time";
 }
 #else

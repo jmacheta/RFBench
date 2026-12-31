@@ -164,6 +164,24 @@ void check_value(Parameter const &parameter, Value const &value) {
   }
 }
 
+void check_outcome(Value const &asked, device::WriteResult const &result, Values const &changed) {
+  if(std::holds_alternative<std::monostate>(result.value)) {
+    return; // a write-only value
+  }
+  if(result.outcome == Outcome::applied) {
+    EXPECT_TRUE(device::took(asked, result.value) || value_equal(asked, result.value)) // the second near zero
+        << result.id << " is applied, but holds another value than asked";
+    return;
+  }
+  bool const moved_window = device::is_window_id(result.id) && std::ranges::any_of(changed, [&](auto const &entry) {
+                              return entry.first != result.id && device::is_window_id(entry.first);
+                            });
+  if(result.outcome == Outcome::coerced && !moved_window) {
+    // exact: a device's coercion can be finer than took()'s tolerance
+    EXPECT_FALSE(device::same_value(asked, result.value)) << result.id << " is coerced, but holds what was asked";
+  }
+}
+
 bool value_equal(Value const &left, Value const &right) {
   auto const left_number = as_number(left);
   auto const right_number = as_number(right);
@@ -294,6 +312,7 @@ void check_write(Fixture const &fixture) {
     }
     auto const &result = report->results.front();
     EXPECT_NE(result.outcome, Outcome::rejected) << safe.id << " is rejected: " << result.message;
+    check_outcome(safe.value, result, report->changed);
     Value const *const changed = device::find_value(report->changed, safe.id);
     if(changed == nullptr) {
       ADD_FAILURE() << safe.id << " is not in changed";

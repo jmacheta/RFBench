@@ -149,27 +149,39 @@ private:
   std::filesystem::path directory;
 };
 
+// A request that does not decode is the server's mistake; what the device throws later is its own.
+template <class Decode> auto decoded(Decode const &decode) {
+  try {
+    return decode();
+  } catch(json::exception const &) {
+    throw Malformed{"a malformed request"};
+  }
+}
+
+template <class Value> Value field(json const &request, char const *key) {
+  return decoded([&] { return request.at(key).get<Value>(); });
+}
+
 json device_call(device::Device &device, json const &request, Relay &relay) {
-  auto const call = request.at("call").get<std::string>();
+  auto const call = field<std::string>(request, "call");
   auto const failed = [](device::Error const &error) { return json{{"error", device::to_json(error)}}; };
   if(call == "schema") {
     return {{"result", device::to_json(device.schema())}};
   }
   if(call == "read") {
-    auto const ids = request.at("ids").get<std::vector<device::Id>>();
+    auto const ids = field<std::vector<device::Id>>(request, "ids");
     auto const values = device.read(std::span<device::Id const>{ids}, relay);
     return values.has_value() ? json{{"result", device::to_json(*values)}} : failed(values.error());
   }
   if(call == "write") {
     auto const parameters = device.schema().parameters;
     device::Values changes;
-    for(auto const &entry : request.at("changes")) {
-      auto const id = entry.at(0).get<std::string>();
-      auto decoded = device::values_from_json(json{{id, entry.at(1)}}, parameters);
-      if(!decoded.has_value()) {
-        return failed(decoded.error());
+    for(auto const &entry : field<json>(request, "changes")) {
+      auto value = decoded([&] { return device::values_from_json(json{{entry.at(0).get<std::string>(), entry.at(1)}}, parameters); });
+      if(!value.has_value()) {
+        return failed(value.error());
       }
-      changes.push_back(std::move(decoded->front()));
+      changes.push_back(std::move(value->front()));
     }
     auto const report = device.write(changes, relay);
     if(!report.has_value()) {
@@ -178,11 +190,12 @@ json device_call(device::Device &device, json const &request, Relay &relay) {
     return {{"result", host::report_to_json(*report)}};
   }
   if(call == "run") {
-    auto const action = request.at("action").get<std::string>();
+    auto const action = field<std::string>(request, "action");
     auto const schema = device.schema();
     auto const found = std::ranges::find(schema.actions, action, &device::Action::id);
+    auto const given = field<json>(request, "arguments");
     auto const arguments =
-        device::values_from_json(request.at("arguments"), found == schema.actions.end() ? std::vector<device::Parameter>{} : found->arguments);
+        decoded([&] { return device::values_from_json(given, found == schema.actions.end() ? std::vector<device::Parameter>{} : found->arguments); });
     if(!arguments.has_value()) {
       return failed(arguments.error());
     }
@@ -206,6 +219,18 @@ class HostedPlugin {
 public:
   HostedPlugin(Server &server, std::filesystem::path module, std::string name)
       : server(server), module(std::move(module)), name(std::move(name)), relay(server) {}
+  HostedPlugin(HostedPlugin const &) = delete;
+  HostedPlugin &operator=(HostedPlugin const &) = delete;
+  HostedPlugin(HostedPlugin &&) = delete;
+  HostedPlugin &operator=(HostedPlugin &&) = delete;
+
+  // also on the way out by an exception
+  ~HostedPlugin() {
+    try {
+      close();
+    } catch(...) { // NOLINT(bugprone-empty-catch): the process ends, and nobody is left to tell
+    }
+  }
 
   // Why the module is not the plugin asked for, or nothing; a loaded one stays.
   std::optional<json> load() {
@@ -228,7 +253,8 @@ public:
     json reply;
     try {
       if(call == "discover") {
-        reply = {{"result", host::found_to_json(library->driver().discover(host::context_from_json(request.at("context"))))}};
+        auto const context = decoded([&] { return host::context_from_json(request.at("context")); });
+        reply = {{"result", host::found_to_json(library->driver().discover(context))}};
       } else if(call == "open" && device == nullptr) {
         reply = open(request);
       } else if(device != nullptr) {
@@ -237,8 +263,6 @@ public:
         throw Malformed{"a call without a device"};
       }
     } catch(Malformed const &) {
-      throw;
-    } catch(json::exception const &) {
       throw;
     } catch(std::exception const &e) {
       reply = failure(device::Code::device_error, e.what());
@@ -265,10 +289,11 @@ public:
 
 private:
   json open(json const &request) {
-    forwarded = std::make_unique<ForwardedHost>(server, host::enum_from(request.at("log_level"), device::Level::error),
-                                                request.at("data_directory").get<std::string>());
+    auto const level = decoded([&] { return host::enum_from(request.at("log_level"), device::Level::error); });
+    forwarded = std::make_unique<ForwardedHost>(server, level, field<std::string>(request, "data_directory"));
+    auto const address = field<std::string>(request, "address");
     opened = true;
-    auto result = library->driver().open(request.at("address").get<std::string>(), *forwarded, relay);
+    auto result = library->driver().open(address, *forwarded, relay);
     if(!result.has_value()) {
       return {{"error", device::to_json(result.error())}};
     }
@@ -303,7 +328,6 @@ void serve(Server &server, std::filesystem::path const &module, std::string cons
     }
     server.send(plugin.answer(call, *request));
   }
-  plugin.close(); // the server went away
 }
 
 } // namespace

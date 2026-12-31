@@ -56,7 +56,7 @@ std::vector<Fixture> fixtures() {
   receiver.x_units = {{"scan", "Hz"}, {"level", "s"}};
   // the bottom of the grid moves no level
   receiver.shapes_data_deviations = {{"ref_level", false}};
-  receiver.running = rfbench::conformance::Running{.values = {{"continuous", Value{true}}}, .action = std::nullopt};
+  receiver.running = {{"continuous", Value{true}}};
   receiver.safe_writes = {
       {"receiver.frequency", Value{30.0e6}, Value{1.0e12}, "FREQ:CENT"},
       {"receiver.attenuation", Value{20.0}, Value{500.0}, "INP:ATT"},

@@ -13,7 +13,6 @@ using namespace rfbench::device;
 namespace {
 
 constexpr auto slice = std::chrono::milliseconds(10);
-constexpr unsigned error_bits = 0x3CU; // of *ESR?: query, device, execution and command error
 constexpr std::size_t float_bytes = 4;
 
 /** Nothing while the header is not whole. */
@@ -58,24 +57,11 @@ Result<std::vector<double>> parse_esr_list(std::string_view reply) {
 
 /** A refused query gets no reply, only an error in the queue, which is read after `refusal_wait`. */
 Result<std::string> EsrDevice::ask(std::string_view query) {
-  stream->discard_input();
-  auto reply = scpi.write(query).and_then([this] { return scpi.read_reply(options.refusal_wait); });
-  if(reply.has_value()) {
-    return *std::move(reply);
-  }
-  if(reply.error().status != transport::Status::timeout) {
-    return std::unexpected(to_device_error(reply.error()));
-  }
-  reply = scpi.write("SYST:ERR?").and_then([this] { return scpi.read_reply(options.reply_limit); });
+  auto reply = scpi.query(query, options.refusal_wait);
   if(!reply.has_value()) {
     return std::unexpected(to_device_error(reply.error()));
   }
-  if(!reply->contains(",\"")) { // a slow reply; that to SYST:ERR? follows it
-    std::ignore = scpi.read_reply(options.reply_limit);
-    return *std::move(reply);
-  }
-  std::ignore = scpi.check_errors(); // empties the queue
-  return fail(Code::device_error, std::format("no reply to '{}': {}", query, *reply));
+  return *std::move(reply);
 }
 
 Result<void> EsrDevice::send(std::string_view command) {
@@ -147,7 +133,7 @@ Result<bool> EsrDevice::measurement_ended() {
     return fail(Code::device_error, std::format("it answers '{}' to *ESR?", *reply));
   }
   auto const bits = static_cast<unsigned>(*number);
-  if((bits & error_bits) != 0) { // also of an error already read; only one still queued counts
+  if((bits & transport::event_status_errors) != 0) { // also of an error already read; only one still queued counts
     if(auto const checked = scpi.check_errors(); !checked.has_value()) {
       return std::unexpected(to_device_error(checked.error()));
     }

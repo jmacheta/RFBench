@@ -37,7 +37,7 @@ std::vector<Fixture> fixtures() {
     return driver.open("file:conformance", host, progress);
   };
   player.x_units = {{"rx", "s"}};
-  player.running = rfbench::conformance::Running{.values = {{"continuous", device::Value{true}}}, .action = std::nullopt};
+  player.running = {{"continuous", device::Value{true}}};
   player.safe_writes = {
       {"position", device::Value{middle_s}, device::Value{far_outside_s}, "a position outside the file is coerced to its end"},
       {"loop", device::Value{false}, std::nullopt, "an in-range write the device accepts"},

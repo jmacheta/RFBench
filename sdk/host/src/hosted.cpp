@@ -209,14 +209,7 @@ public:
   }
 
   // Throws when the host is gone; the runner makes a device_error of it.
-  device::Schema schema() override {
-    device::SilentProgress progress;
-    auto const result = value_or_throw(process->call({{"call", "schema"}}, progress, nullptr, steady_clock::now() + schema_patience));
-    auto decoded = value_or_throw(device::schema_from_json(result));
-    process->set_types(decoded.parameters);
-    actions = decoded.actions;
-    return decoded;
-  }
+  device::Schema schema() override { return value_or_throw(fetch_schema()); }
 
   using device::Device::read;
   device::Result<device::Values> read(std::span<device::Id const> ids, device::Progress &progress) override {
@@ -238,12 +231,13 @@ public:
       return std::unexpected(result.error());
     }
     try {
-      return report_from_json(*result, [this](bool schema_changed) {
-        if(schema_changed) {
-          std::ignore = schema();
+      // a host that ends here says so, as it would during the write
+      if(result->at("schema_changed").get<bool>()) {
+        if(auto const read_again = fetch_schema(); !read_again.has_value()) {
+          return std::unexpected(read_again.error());
         }
-        return process->types();
-      });
+      }
+      return report_from_json(*result, [this](bool) { return process->types(); });
     } catch(std::exception const &e) {
       return std::unexpected(
           device::Error{.code = device::Code::io_error, .message = std::string{"a malformed write result: "} + e.what(), .id = ""});
@@ -273,6 +267,20 @@ public:
   }
 
 private:
+  device::Result<device::Schema> fetch_schema() {
+    device::SilentProgress progress;
+    auto const result = process->call({{"call", "schema"}}, progress, nullptr, steady_clock::now() + schema_patience);
+    if(!result.has_value()) {
+      return std::unexpected(result.error());
+    }
+    auto decoded = device::schema_from_json(*result);
+    if(decoded.has_value()) {
+      process->set_types(decoded->parameters);
+      actions = decoded->actions;
+    }
+    return decoded;
+  }
+
   std::unique_ptr<Process> process;
   std::vector<device::Action> actions;
 };

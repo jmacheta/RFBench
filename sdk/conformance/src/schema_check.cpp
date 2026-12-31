@@ -207,6 +207,16 @@ void check_applies_when(Parameter const &parameter, std::vector<Parameter> const
   }
 }
 
+/** The switch that sets a parameter automatically. */
+void check_auto_of(Parameter const &parameter, std::vector<Parameter> const &all) {
+  if(parameter.auto_of.empty()) {
+    return;
+  }
+  Parameter const *const other = device::find_parameter(all, parameter.auto_of);
+  EXPECT_TRUE(other != nullptr && other != &parameter) << parameter.id << ": auto_of names no other parameter: " << parameter.auto_of;
+  EXPECT_EQ(parameter.type, Type::boolean) << parameter.id << ": auto_of on a parameter that is no boolean";
+}
+
 // "gain.*" stands for every id that begins with "gain.".
 bool names(std::string_view row_id, std::string_view id) {
   return row_id.ends_with('*') ? id.starts_with(row_id.substr(0, row_id.size() - 1)) : id == row_id;
@@ -312,6 +322,26 @@ template <class Range> void expect_known_groups(Range const &range, Schema const
   }
 }
 
+void check_action_fields(Schema const &schema) {
+  for(auto const &action : schema.actions) {
+    for(auto const *const fields : {&action.arguments, &action.results}) {
+      expect_unique(*fields, "argument or result");
+      std::ranges::for_each(*fields, check_fields_fit_type);
+    }
+  }
+}
+
+void check_streams(Schema const &schema) {
+  for(auto const &stream : schema.streams) {
+    EXPECT_FALSE(stream.channels.empty()) << stream.id << ": a stream without channels";
+    EXPECT_EQ(std::set<device::Id>(stream.channels.begin(), stream.channels.end()).size(), stream.channels.size())
+        << stream.id << ": two channels share an id";
+    EXPECT_TRUE(stream.channel_labels.empty() || stream.channel_labels.size() == stream.channels.size())
+        << stream.id << ": not one label per channel";
+    EXPECT_TRUE(stream.source.empty()) << stream.id << ": a source, which only the server sets";
+  }
+}
+
 void check_groups(Schema const &schema) {
   for(auto const &group : schema.groups) {
     EXPECT_TRUE(group.parent.empty() || std::ranges::contains(schema.groups, group.parent, &device::Group::id))
@@ -408,12 +438,15 @@ void check_schema(Fixture const &fixture) {
   for(auto const &parameter : schema.parameters) {
     check_fields_fit_type(parameter);
     check_applies_when(parameter, schema.parameters);
+    check_auto_of(parameter, schema.parameters);
   }
   expect_unique(schema.parameters, "parameter");
   expect_unique(schema.groups, "group");
   expect_unique(schema.actions, "action");
   expect_unique(schema.streams, "stream");
   check_groups(schema);
+  check_action_fields(schema);
+  check_streams(schema);
   if(std::ranges::any_of(schema.streams, [](auto const &stream) { return stream.kind == device::StreamKind::iq; })) {
     for(auto const *tag : {"iq.center", "iq.sample_rate"}) {
       EXPECT_TRUE(device::find_tagged(schema.parameters, tag) != nullptr) << "a schema with an iq stream has no parameter tagged " << tag;

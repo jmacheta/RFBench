@@ -359,7 +359,11 @@ TEST(Host, ACrashedHostClosesItsDeviceAndTheDeviceOpensAgain) {
   auto const closed = server.event("device.closed", crashing);
   ASSERT_TRUE(closed.has_value());
   EXPECT_EQ((*closed)["params"]["reason"]["code"], "disconnected") << *closed;
-  EXPECT_NE((*closed)["params"]["reason"]["message"].get<std::string>().find("hostile plugin host"), std::string::npos) << *closed;
+  auto const message = (*closed)["params"]["reason"]["message"].get<std::string>();
+  EXPECT_NE(message.find("hostile plugin host"), std::string::npos) << *closed;
+#ifndef _WIN32
+  EXPECT_NE(message.find("signal 6"), std::string::npos) << *closed;
+#endif
   EXPECT_TRUE(server.streams(other, "s_parameters")) << "the other device goes on";
   auto const again = server.open("hostile:x?abort=acquire");
   EXPECT_FALSE(again.empty());
@@ -375,6 +379,51 @@ TEST(Host, AResultBeyondTheMessageLimitEndsTheHostInsteadOfTheCallWaiting) {
   EXPECT_TRUE(server.event("device.closed", device, 60s).has_value()); // over 64 MB of text are made first
   server.manager.reset();
   EXPECT_NO_CHILDREN();
+}
+
+TEST(Host, AHostThatGivesUpEndsItsSessionFirst) {
+  auto const file = fresh_file();
+  Listener listener;
+  auto driver = hostile();
+  auto device = driver.open("hostile:x?big=run&linger=" + file.string(), listener, listener);
+  ASSERT_TRUE(device.has_value()) << device.error().message;
+  EXPECT_FALSE((*device)->run("count", {}, listener).has_value());
+  device->reset();
+  EXPECT_TRUE(std::filesystem::exists(file));
+  std::filesystem::remove(file);
+}
+
+TEST(Host, AnExceptionOfTheJsonLibraryOutOfThePluginIsADeviceError) {
+  Listener listener;
+  auto driver = hostile();
+  auto device = driver.open("hostile:x?throw=json", listener, listener);
+  ASSERT_TRUE(device.has_value()) << device.error().message;
+  auto const results = (*device)->run("count", {}, listener);
+  ASSERT_FALSE(results.has_value());
+  EXPECT_EQ(results.error().code, device::Code::device_error) << results.error().message;
+  EXPECT_TRUE((*device)->read({}, listener).has_value()) << "the host goes on";
+}
+
+TEST(Host, AHostThatEndsBetweenAWriteAndItsSchemaIsDisconnected) {
+  Listener listener;
+  auto driver = hostile();
+  auto device = driver.open("hostile:x?abort=schema", listener, listener);
+  ASSERT_TRUE(device.has_value()) << device.error().message;
+  auto const report = (*device)->write({{"level", 5.0}}, listener);
+  ASSERT_FALSE(report.has_value());
+  EXPECT_EQ(report.error().code, device::Code::disconnected) << report.error().message;
+}
+
+TEST(Host, AFrameBeyondTheMessageLimitIsLeftOutAndSaid) {
+  Listener listener;
+  auto driver = hostile();
+  auto device = driver.open("hostile:x?big=frame", listener, listener);
+  ASSERT_TRUE(device.has_value()) << device.error().message;
+  std::ignore = (*device)->schema();
+  auto const acquired = (*device)->acquire(listener);
+  ASSERT_TRUE(acquired.has_value()) << acquired.error().message;
+  EXPECT_FALSE(listener.frames.empty()) << "the frames after it arrive";
+  EXPECT_TRUE(std::ranges::any_of(listener.logs, [](std::string const &line) { return line.contains("beyond the message limit"); }));
 }
 
 TEST(Host, TwoHostsRunAtOnceAndDiscoveryListsAsInProcess) {
@@ -458,7 +507,7 @@ TEST(Host, AHungCloseEndsItsHost) {
   auto const device = server.open("hostile:x?hang=close");
   server.watch(device);
   EXPECT_TRUE(server.call("device.close", {{"device", device}}).contains("result"));
-  EXPECT_TRUE(server.event("device.closed", device, 8s).has_value()); // a hung close gets no wait for a session
+  EXPECT_TRUE(server.event("device.closed", device, test_support::latency(8s)).has_value()); // a hung close gets no wait for a session
   expect_bounded_shutdown(server);
 }
 

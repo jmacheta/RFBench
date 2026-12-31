@@ -101,12 +101,11 @@ std::vector<Fixture> fixtures() {
   // the empty command is the bare line end that syncs the shell; the rest are queries
   fixture.read_only = {"", "version", "info", "sweep", "rbw", "attenuate", "sweeptime", "trace", "vbat", "status", "calc 1", "ext_gain"};
   // the recording holds it between the open and the scan
-  fixture.running = rfbench::conformance::Running{.values = {{"sweep.center", Value{98e6}},
-                                                             {"sweep.span", Value{1e6}},
-                                                             {"sweep.points", Value{std::int64_t{200}}},
-                                                             {"rbw.auto", Value{true}},
-                                                             {"sweep_time", Value{0.1}}},
-                                                  .action = std::nullopt};
+  fixture.running = {{"sweep.center", Value{98e6}},
+                     {"sweep.span", Value{1e6}},
+                     {"sweep.points", Value{std::int64_t{200}}},
+                     {"rbw.auto", Value{true}},
+                     {"sweep_time", Value{0.1}}};
   fixture.x_units = {{"spectrum", "Hz"}};
   fixture.level_unit = "dBm";
   fixture.shapes_data_deviations = {{"ref_level", false}};

@@ -88,19 +88,18 @@ std::vector<Fixture> fixtures() {
   fixture.shapes_data_deviations = {{"ref_level", true}};
   fixture.x_units = {{"spectrum", "Hz"}};
   // The values the unit tests write before a sweep (AFshSweepsOnce).
-  fixture.running = rfbench::conformance::Running{.values = {{"sweep.center", Value{433.92e6}},
-                                                             {"sweep.span", Value{2e6}},
-                                                             {"rbw.auto", Value{false}},
-                                                             {"rbw", Value{30e3}},
-                                                             {"vbw.auto", Value{true}},
-                                                             {"trace[1].mode", Value{std::string{"clear_write"}}},
-                                                             {"trace[1].average_count", Value{std::int64_t{1}}},
-                                                             {"ref_level", Value{-30.0}},
-                                                             {"attenuation.auto", Value{false}},
-                                                             {"attenuation", Value{10.0}},
-                                                             {"preamp", Value{false}},
-                                                             {"sweep_time.auto", Value{true}}},
-                                                  .action = std::nullopt};
+  fixture.running = {{"sweep.center", Value{433.92e6}},
+                     {"sweep.span", Value{2e6}},
+                     {"rbw.auto", Value{false}},
+                     {"rbw", Value{30e3}},
+                     {"vbw.auto", Value{true}},
+                     {"trace[1].mode", Value{std::string{"clear_write"}}},
+                     {"trace[1].average_count", Value{std::int64_t{1}}},
+                     {"ref_level", Value{-30.0}},
+                     {"attenuation.auto", Value{false}},
+                     {"attenuation", Value{10.0}},
+                     {"preamp", Value{false}},
+                     {"sweep_time.auto", Value{true}}};
   fixture.opt_outs = {{Check::stop, "cancel", "the fake ends a marker action's sweep at once"}};
   return {fixture};
 }

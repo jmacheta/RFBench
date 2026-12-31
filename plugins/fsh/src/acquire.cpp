@@ -496,7 +496,7 @@ Result<bool> FshDevice::operation_ended(std::string const &reply_text) {
   if(std::from_chars(text.data(), text.data() + text.size(), bits).ec != std::errc{}) {
     return std::unexpected(device_error("*ESR? answers '" + reply_text + "'"));
   }
-  if((bits & error_bits) != 0) {
+  if((bits & transport::event_status_errors) != 0) {
     if(auto const queue = scpi.check_errors(); !queue.has_value()) {
       return std::unexpected(lift(queue.error()));
     }

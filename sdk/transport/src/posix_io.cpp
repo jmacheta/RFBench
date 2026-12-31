@@ -1,13 +1,14 @@
 #include "posix_io.hpp"
 
 #include <algorithm>
-#include <array>
 #include <cerrno>
 #include <limits>
 #include <system_error>
 
 #include <poll.h>
 #include <unistd.h>
+
+#include "read_until.hpp"
 
 namespace rfbench::transport::posix {
 
@@ -56,35 +57,29 @@ Result<bool> wait_for(int descriptor, short events, std::chrono::milliseconds ti
 }
 
 Result<std::string> read_until(int descriptor, std::string &pending, std::string_view delimiter, std::chrono::milliseconds timeout) {
-  constexpr std::chrono::milliseconds longest{std::numeric_limits<int>::max()}; // a longer one would overflow the clock
-  auto const deadline = std::chrono::steady_clock::now() + std::min(timeout, longest);
-  std::size_t searched = 0; // the bytes of pending that cannot start the delimiter
-  while(true) {
-    if(auto const found = pending.find(delimiter, searched); found != std::string::npos) {
-      std::string reply = pending.substr(0, found + delimiter.size());
-      pending.erase(0, reply.size());
-      return reply;
-    }
-    searched = pending.size() >= delimiter.size() ? pending.size() - delimiter.size() + 1 : 0;
-    auto const left =
-        std::max(std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now()), std::chrono::milliseconds{0});
-    auto const ready = wait_for(descriptor, POLLIN, left);
-    if(!ready.has_value()) {
-      return std::unexpected{ready.error()};
-    }
-    if(!ready.value()) {
-      return std::unexpected{Error{.status = Status::timeout, .message = "no " + std::to_string(delimiter.size()) + "-byte delimiter in time"}};
-    }
-    std::array<char, 4096> chunk{};
-    ssize_t const count = ::read(descriptor, chunk.data(), chunk.size());
-    if(count > 0) {
-      pending.append(chunk.data(), static_cast<std::size_t>(count));
-    } else if(count == 0) { // readable and empty: the other end hung up
-      return std::unexpected{Error{.status = Status::disconnected, .message = "the connection was closed"}};
-    } else if(errno != EAGAIN && errno != EINTR) {
-      return connection_error("read");
-    }
-  }
+  return transport::read_until(
+      [descriptor](std::span<char> buffer, std::chrono::milliseconds left) -> Result<std::size_t> {
+        while(true) {
+          auto const ready = wait_for(descriptor, POLLIN, left);
+          if(!ready.has_value()) {
+            return std::unexpected{ready.error()};
+          }
+          if(!ready.value()) {
+            return 0;
+          }
+          ssize_t const count = ::read(descriptor, buffer.data(), buffer.size());
+          if(count > 0) {
+            return static_cast<std::size_t>(count);
+          }
+          if(count == 0) { // readable and empty: the other end hung up
+            return std::unexpected{Error{.status = Status::disconnected, .message = "the connection was closed"}};
+          }
+          if(errno != EAGAIN && errno != EINTR) {
+            return connection_error("read");
+          }
+        }
+      },
+      pending, delimiter, timeout);
 }
 
 } // namespace rfbench::transport::posix

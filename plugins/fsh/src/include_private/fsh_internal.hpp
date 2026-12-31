@@ -53,7 +53,6 @@ constexpr auto slice = std::chrono::milliseconds(50);
 // The estimate adds 0.3 s to every sweep, and the progress never reaches 1 before the frame; the error bits are *ESR? query,
 // device, execution and command error.
 constexpr auto progress_interval = std::chrono::milliseconds(200);
-constexpr unsigned error_bits = 0x3CU;
 constexpr double sweep_overhead_s = 0.3;
 constexpr double max_progress_fraction = 0.99;
 struct Model {

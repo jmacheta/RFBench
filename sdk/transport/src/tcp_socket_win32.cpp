@@ -9,6 +9,7 @@
 #include <winsock2.h>
 #include <ws2tcpip.h>
 
+#include "read_until.hpp"
 #include "rfbench/transport/tcp_socket.hpp"
 #include "win32_io.hpp"
 
@@ -99,8 +100,9 @@ Result<TcpSocket> TcpSocket::connect(std::string const &host, std::uint16_t port
       int size = sizeof(code);
       // a refused connection is POLLERR and POLLHUP, and its reason is SO_ERROR
       // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): Winsock's signature
-      if(getsockopt(descriptor, SOL_SOCKET, SO_ERROR, reinterpret_cast<char *>(&code), &size) != 0 || code != 0) {
-        return socket_error("connect to " + where, code);
+      bool const asked = getsockopt(descriptor, SOL_SOCKET, SO_ERROR, reinterpret_cast<char *>(&code), &size) == 0;
+      if(!asked || code != 0) {
+        return socket_error("connect to " + where, asked ? code : WSAGetLastError());
       }
       if(!ready.has_value()) {
         return std::unexpected{ready.error()};
@@ -146,7 +148,7 @@ Result<void> TcpSocket::write(std::string_view data) {
 }
 
 Result<std::string> TcpSocket::read_until(std::string_view delimiter, std::chrono::milliseconds timeout) {
-  return win32::read_until(
+  return transport::read_until(
       [this](std::span<char> buffer, std::chrono::milliseconds left) -> Result<std::size_t> {
         auto const ready = wait_for(impl->descriptor, POLLRDNORM, left);
         if(!ready.has_value()) {

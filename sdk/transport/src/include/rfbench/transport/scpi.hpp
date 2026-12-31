@@ -4,6 +4,7 @@
 #include <chrono>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -17,6 +18,9 @@ namespace rfbench::transport {
  * event status register (*ESR?, whose query, device, execution and command error bits are errors).
  */
 enum class ScpiErrors { queue, event_status };
+
+/** The error bits of *ESR?: query, device-dependent, execution and command error. */
+inline constexpr unsigned event_status_errors = 0x3CU;
 
 /** What differs between instruments' SCPI; a SCPI profile describes it. */
 struct ScpiDialect {
@@ -59,13 +63,24 @@ public:
 
   /**
    * Sends a query and reads its reply. A query that gets no reply in time is checked against the instrument's errors, so that one it
-   * refused fails with Status::device rather than a timeout.
+   * refused fails with Status::device rather than a timeout. With an error queue, a reply that comes after that question is still
+   * returned.
    *
    * @param query the query without its terminator
    *
    * @return the reply without its terminator, or why there is none
    */
   [[nodiscard]] Result<std::string> query(std::string_view query);
+
+  /**
+   * query() with another first wait, for an instrument that says nothing to a query it refuses.
+   *
+   * @param query the query without its terminator
+   * @param wait how long before the errors are asked for
+   *
+   * @return the reply without its terminator, or why there is none
+   */
+  [[nodiscard]] Result<std::string> query(std::string_view query, std::chrono::milliseconds wait);
 
   /**
    * Reads the instrument's errors: the whole queue, or the event status register, which reading clears.
@@ -85,6 +100,8 @@ public:
 
 private:
   [[nodiscard]] std::string_view error_query() const;
+  // Reads the error queue to its end; `line` is a reply to SYST:ERR? already read.
+  [[nodiscard]] Result<void> read_queue(std::optional<std::string> line);
 
   std::unique_ptr<Stream> stream;
   ScpiDialect dialect;

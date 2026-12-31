@@ -71,6 +71,9 @@ public:
     action.cancellable = true;
     out.actions = {action};
     out.streams = {{.id = "s", .label = "S", .kind = device::StreamKind::trace, .channels = {"c"}, .group = "g", .source = {}}};
+    if((is("a write changes the schema silently") && this->mode == "b") || (is("acquire changes the schema silently") && acquired)) {
+      out.parameters[0].ranges.front().max = 11;
+    }
     break_schema(out);
     return out;
   }
@@ -142,10 +145,14 @@ public:
   }
 
   device::Result<void> acquire(device::Sink &sink) override {
+    acquired = true;
     if(is("acquire fails")) {
       return std::unexpected(device::Error{.code = device::Code::io_error, .message = "no sweep", .id = ""});
     }
     while(sink.stop_requested() == StopReason::none) {
+      if(is("deaf between frames")) {
+        std::this_thread::sleep_for(rfbench::test_support::latency(std::chrono::milliseconds(150)));
+      }
       if(!is("no frame")) {
         sink.frame(make_frame());
       }
@@ -220,6 +227,22 @@ private:
       out.actions.push_back(out.actions.front());
     } else if(is("two streams share an id")) {
       out.streams.push_back(out.streams.front());
+    } else if(is("auto of no parameter")) {
+      mode.auto_of = "colour";
+    } else if(is("auto on a number")) {
+      level.auto_of = "mode";
+    } else if(is("an argument without choices")) {
+      out.actions[0].arguments = {parameter("how", Type::choice)};
+    } else if(is("two results share an id")) {
+      out.actions[0].results = {parameter("n", Type::real), parameter("n", Type::real)};
+    } else if(is("a stream without channels")) {
+      out.streams[0].channels.clear();
+    } else if(is("two channels share an id")) {
+      out.streams[0].channels = {"c", "c"};
+    } else if(is("more labels than channels")) {
+      out.streams[0].channel_labels = {"one", "two"};
+    } else if(is("a source")) {
+      out.streams[0].source = "iq";
     } else if(is("go is not cancellable")) {
       out.actions[0].cancellable = false;
       out.actions[0].long_running = false;
@@ -250,6 +273,9 @@ private:
           return {.id = id, .outcome = Outcome::rejected, .value = Value{level}, .message = "too high"};
         }
       }
+      if(is("applied to another value")) {
+        taken -= 0.5;
+      }
       level = taken;
       if(!is("the sequence stays")) {
         ++sequence;
@@ -257,7 +283,8 @@ private:
       if(!is("not in changed")) {
         changed.emplace_back(id, Value{is("changed differs") ? taken + 1 : taken});
       }
-      return {.id = id, .outcome = outcome, .value = Value{taken}, .message = ""};
+      Outcome const said = is("coerced to what was asked") && outcome == Outcome::applied ? Outcome::coerced : outcome;
+      return {.id = id, .outcome = said, .value = Value{taken}, .message = ""};
     }
     if(id == "mode" && (std::get<std::string>(asked) == "a" || std::get<std::string>(asked) == "b")) {
       mode = std::get<std::string>(asked);
@@ -267,6 +294,9 @@ private:
       changed.emplace_back(id, Value{mode});
       return {.id = id, .outcome = Outcome::applied, .value = Value{mode}, .message = ""};
     }
+    if(id == "rbw" && is("a read-only write is taken")) {
+      return {.id = id, .outcome = Outcome::coerced, .value = Value{100.0}, .message = ""};
+    }
     return refused(id == "mode" ? Value{mode} : Value{});
   }
 
@@ -274,12 +304,15 @@ private:
     device::Frame frame;
     frame.stream = is("frame of an unknown stream") ? "t" : "s";
     frame.settings_sequence = is("frame from the future") ? sequence + 1 : sequence;
+    if(is("the frames stay at the first sequence")) {
+      frame.settings_sequence = 1;
+    }
     frame.x = device::Axis{.points = device::Grid{.start = 0, .stop = 1, .count = 2}, .unit = is("wrong x unit") ? "s" : "Hz"};
     frame.channels = {
         device::Channel{.id = is("wrong channel") ? "d" : "c", .unit = "dBm", .data = std::vector<float>(is("short channel") ? 1 : 2, -1.0F)}};
     frame.provenance = {{device::Id{"rbw"}, Value{1.0}}};
     if(!is("a setting missing from the frame")) {
-      frame.provenance.emplace_back("level", Value{level});
+      frame.provenance.emplace_back("level", Value{is("the frames keep an old value") ? 1.0 : level});
     }
     return frame;
   }
@@ -289,6 +322,7 @@ private:
   double level = 1;
   std::string mode = "a";
   std::uint64_t sequence = 1;
+  bool acquired = false;
 };
 
 Fixture fixture(std::string const &fault) {
@@ -375,6 +409,14 @@ TEST(Conformance, EveryCheckFailsOnADeviceThatBreaksItsRule) {
       {Check::schema, "action tag on another id", "its id is not one the tag table names"},
       {Check::schema, "two actions share an id", "action id go is not unique"},
       {Check::schema, "two streams share an id", "stream id s is not unique"},
+      {Check::schema, "auto of no parameter", "auto_of names no other parameter: colour"},
+      {Check::schema, "auto on a number", "auto_of on a parameter that is no boolean"},
+      {Check::schema, "an argument without choices", "a choice parameter without choices"},
+      {Check::schema, "two results share an id", "argument or result id n is not unique"},
+      {Check::schema, "a stream without channels", "a stream without channels"},
+      {Check::schema, "two channels share an id", "two channels share an id"},
+      {Check::schema, "more labels than channels", "not one label per channel"},
+      {Check::schema, "a source", "which only the server sets"},
       {Check::open_close, "open changes a setting", "open or close sent SET 0"},
       {Check::read, "read fails", "read of every value failed"},
       {Check::read, "read throws", "read threw: lost the port"},
@@ -395,6 +437,12 @@ TEST(Conformance, EveryCheckFailsOnADeviceThatBreaksItsRule) {
       {Check::write, "out of range is rejected and sends", "sent SET 3, which is not read-only"},
       {Check::write, "a refused write applies", "is not rejected"},
       {Check::write, "a refused write sends", "sent a command for a refused write"},
+      {Check::write, "applied to another value", "is applied, but holds another value than asked"},
+      {Check::write, "coerced to what was asked", "is coerced, but holds what was asked"},
+      {Check::random_writes, "applied to another value", "is applied, but holds another value than asked"},
+      {Check::random_writes, "a write changes the schema silently", "the report does not say so"},
+      {Check::random_writes, "acquire changes the schema silently", "in acquire without schema_changed"},
+      {Check::random_writes, "a read-only write is taken", "is read-only, and its write is not rejected"},
       {Check::errors, "any action runs", "an unknown action runs"},
       {Check::acquire, "acquire fails", "acquire failed: no sweep"},
       {Check::acquire, "no frame", "no frame within the first-frame limit"},
@@ -404,7 +452,10 @@ TEST(Conformance, EveryCheckFailsOnADeviceThatBreaksItsRule) {
       {Check::acquire, "wrong x unit", "has the wrong x unit"},
       {Check::acquire, "a setting missing from the frame", "the frame's provenance has no value of level"},
       {Check::acquire, "frame from the future", "newer than the device's settings"},
+      {Check::acquire, "the frames stay at the first sequence", "no frame of the settings sequence"},
+      {Check::acquire, "the frames keep an old value", "has another value of level than the device reads"},
       {Check::stop, "slow to stop", "idle ended acquire after"},
+      {Check::stop, "deaf between frames", "acquire did not ask for a stop for"},
       {Check::stop, "go is not cancellable", "go is not cancellable"},
       {Check::stop, "go reports nothing", "reports no progress"},
       {Check::stop, "go ignores a cancel", "ended without cancellation"},
