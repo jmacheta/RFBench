@@ -345,4 +345,13 @@ FinalLevel final_level(Trace const &trace, JudgeRules const &rules, double at_x,
   return out;
 }
 
+Occupied judge_occupied(ProfileStep const &step, Trace const &trace, RunInputs const &inputs) {
+  Occupied out{.window = step.down_db ? window_below_peak(trace, *step.down_db) : occupied_window(trace, step.percent)};
+  out.holed = std::ranges::any_of(trace.level, [](double level) { return std::isnan(level); });
+  if(out.window && !out.holed) { // a hole moves the edges outwards or hides power
+    out.fits = fits_inside(step, *out.window, inputs);
+  }
+  return out;
+}
+
 } // namespace rfbench::measure

@@ -194,7 +194,10 @@ StepVerdict RunResult::step_verdict(std::size_t step) const {
     return out;
   }
   if(action == StepAction::obw) {
-    out.passed = steps[step].fits;
+    // A window swept in part can only hide width: it can fail, not pass.
+    if(steps[step].fits == false || steps[step].covered) {
+      out.passed = steps[step].fits;
+    }
   } else if(out.worst && !out.worst->passed()) {
     out.passed = false;
   } else if(out.worst && steps[step].covered && !waits && !lacks_reference(*this, step)) {

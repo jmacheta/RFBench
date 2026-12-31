@@ -587,6 +587,38 @@ TEST(RunVerdict, NothingPassesWithAnEmissionThatWasNotMeasuredAgain) {
   EXPECT_EQ(run.step_verdict(2).passed, false);
 }
 
+TEST(RunJudge, AWindowWithHolesHasAWidthButNoFit) {
+  ProfileStep const step{.action = StepAction::obw, .inside = "width"};
+  RunInputs const inputs{.width = 50e3};
+  auto trace = noise(-90);
+  for(std::size_t point = 400; point <= 600; ++point) {
+    trace.level[point] = -20;
+  }
+  auto const whole = judge_occupied(step, trace, inputs);
+  EXPECT_FALSE(whole.holed);
+  EXPECT_EQ(whole.fits, true);
+  trace.level[500] = nan;
+  auto const holed = judge_occupied(step, trace, inputs);
+  EXPECT_TRUE(holed.holed);
+  EXPECT_TRUE(holed.window.has_value());
+  EXPECT_FALSE(holed.fits.has_value());
+}
+
+TEST(RunVerdict, AWindowSweptInPartCanFailAnOccupiedBandwidthButNotPassIt) {
+  RunResult run{.profile = {.limits = {}, .steps = {{.id = "o", .action = StepAction::obw, .inside = "width"}}},
+                .inputs = {.width = 300e3},
+                .limits = {},
+                .steps = {RunStep{.state = StepState::measured, .windows = {}, .fits = true}},
+                .emissions = {}};
+  EXPECT_EQ(run.step_verdict(0).passed, true);
+  run.steps[0].covered = false;
+  EXPECT_EQ(run.step_verdict(0).passed, std::nullopt);
+  run.steps[0].fits = false;
+  EXPECT_EQ(run.step_verdict(0).passed, false);
+  run.steps[0].covered = true;
+  EXPECT_EQ(run.step_verdict(0).passed, false);
+}
+
 TEST(RunVerdict, AnEmissionBeyondTheListFailsItsStep) {
   RunResult run = measured_run();
   run.emissions = {{.id = 1, .step = 1, .found = {.x = 150e6, .level = -60, .limit = -50, .margin = 10}, .prescan_margin = -2, .final = true}};

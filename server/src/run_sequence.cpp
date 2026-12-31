@@ -618,12 +618,14 @@ private:
     for(RunWindow const &window : data->result.steps[index].windows) {
       append(joined, window.trace);
     }
-    auto const found = step.down_db ? measure::window_below_peak(joined, *step.down_db) : measure::occupied_window(joined, step.percent);
+    auto const [found, fits, holed] = measure::judge_occupied(step, joined, data->result.inputs);
+    if(holed) {
+      warn(index, "no level at points of the window");
+    }
     if(!found) {
       warn(index, step.down_db ? std::format("the level does not fall {:g} dB inside the window", *step.down_db) : "no power in the window");
       return;
     }
-    auto const fits = measure::fits_inside(step, *found, data->result.inputs);
     update([&] {
       data->result.steps[index].occupied = found->to - found->from;
       data->result.steps[index].fits = fits;

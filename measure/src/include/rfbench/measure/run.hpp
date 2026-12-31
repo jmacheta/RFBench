@@ -474,6 +474,15 @@ struct FinalLevel {
         RFBENCH_PRE(step.inside != "channel" || inputs.carrier.has_value())
             RFBENCH_PRE(step.inside != "band" || (inputs.band_start.has_value() && inputs.band_stop.has_value()));
 
+struct Occupied {
+  std::optional<Interval> window; // nullopt: there is none
+  std::optional<bool> fits;       // nullopt: it asks for nothing, or the trace has points without a value
+  bool holed = false;             // points without a value
+};
+
+/** The occupied bandwidth as the step takes it, and whether it fits. */
+[[nodiscard]] Occupied judge_occupied(ProfileStep const &step, Trace const &trace, RunInputs const &inputs);
+
 inline constexpr std::size_t max_result_points = 32768;
 
 /** The traces of all windows as one, x ascending, NaN between parts that do not touch, at most `max_result_points`; where they overlap the

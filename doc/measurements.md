@@ -143,6 +143,8 @@ A range the device cannot reach is not measured, and the verdict covers what was
 high, the sweep uncalibrated, a window not swept whole, a setting missing on the device, or the noise too close to the
 limit (less than 12 dB below it).
 
+An occupied bandwidth over a window swept in part can fail but not pass; over points without a value it has no verdict.
+
 Each finished step is judged once. An emission near or over its limit is measured again, in zero span where the device and
 the standard allow it; that result replaces the first one.
 
