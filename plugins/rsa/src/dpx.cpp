@@ -117,9 +117,9 @@ Schema RsaDevice::build_dpx_schema(Schema schema) const {
   Parameter rbw = sweep_rbw != nullptr ? *sweep_rbw : Parameter{};
   std::erase_if(schema.parameters, [](Parameter const &existing) {
     Id const &id = existing.id; // no DPX frame reports the events
-    return id.starts_with("status.event_") || (id.starts_with("sweep.") && id != "sweep.center") || id.starts_with("trace[") || id.starts_with("trigger.") || id == "sweep_time" ||
-           id == "rbw" || id == "window" || id == "vbw" || id == "vbw.enabled" || id == "unit.power" || id == "display.range" || id == "detector" ||
-           id == "continuous";
+    return id.starts_with("status.event_") || (id.starts_with("sweep.") && id != "sweep.center") || id.starts_with("trace[") ||
+           id.starts_with("trigger.") || id == "sweep_time" || id == "rbw" || id == "window" || id == "vbw" || id == "vbw.enabled" ||
+           id == "unit.power" || id == "display.range" || id == "detector" || id == "continuous";
   });
   std::vector<Parameter> own;
   span.description = "the width of the DPX spectrum.";

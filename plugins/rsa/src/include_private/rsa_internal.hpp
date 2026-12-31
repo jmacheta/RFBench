@@ -345,8 +345,8 @@ private:
   double max_center_hz = 0;
   bool generator_installed = false;
   bool gnss_installed = false;
-  bool power_installed = false; // POWER_GetStatus answered at open
-  std::string nmea_pending;     // the bytes of GNSS_GetNavMessageData after the last complete line
+  bool power_installed = false;             // POWER_GetStatus answered at open
+  std::string nmea_pending;                 // the bytes of GNSS_GetNavMessageData after the last complete line
   std::map<device::Id, device::Value> told; // what the host was last told of the values the plugin reads by itself
 
   ReadBack read_back;

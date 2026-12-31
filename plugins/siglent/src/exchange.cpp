@@ -111,8 +111,7 @@ Result<std::optional<std::string>> SiglentDevice::try_ask(std::string_view query
   }
   auto late = settle(options.reply_limit);
   if(late.has_value() && !late->has_value()) { // the refusal must not fail the next command
-    if(auto const checked = unsettle_on_timeout(scpi.check_errors());
-       !checked.has_value() && checked.error().status != transport::Status::device) {
+    if(auto const checked = unsettle_on_timeout(scpi.check_errors()); !checked.has_value() && checked.error().status != transport::Status::device) {
       return std::unexpected(to_device_error(checked.error()));
     }
   }

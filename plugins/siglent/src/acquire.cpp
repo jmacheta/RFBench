@@ -17,8 +17,8 @@ using namespace rfbench::device;
 namespace {
 
 constexpr auto longest_sleep = std::chrono::milliseconds(20);
-constexpr double almost = 0.99;            // progress before the end is known
-constexpr double overrun = 3.0;            // so often its expected time a sweep may take
+constexpr double almost = 0.99; // progress before the end is known
+constexpr double overrun = 3.0; // so often its expected time a sweep may take
 constexpr double unknown = std::numeric_limits<double>::quiet_NaN();
 
 } // namespace
@@ -85,13 +85,12 @@ double SiglentDevice::expected_seconds() const {
 /** For the end, when the trace is put back: its parameter and its format, ahead of what is noted already. */
 Result<void> SiglentDevice::note_trace(std::size_t number) {
   auto const parameter = ask(std::format("CALC:PAR{}:DEF?", number));
-  auto const format =
-      parameter.has_value() ? send(std::format("CALC:PAR{}:SEL", number)).and_then([this] { return ask("CALC:FORM?"); }) : parameter;
+  auto const format = parameter.has_value() ? send(std::format("CALC:PAR{}:SEL", number)).and_then([this] { return ask("CALC:FORM?"); }) : parameter;
   if(!format.has_value()) {
     return std::unexpected(format.error());
   }
-  put_back.insert(put_back.begin(), {std::format("CALC:PAR{}:DEF {}", number, *parameter), std::format("CALC:PAR{}:SEL", number),
-                                     "CALC:FORM " + *format});
+  put_back.insert(put_back.begin(),
+                  {std::format("CALC:PAR{}:DEF {}", number, *parameter), std::format("CALC:PAR{}:SEL", number), "CALC:FORM " + *format});
   return {};
 }
 
@@ -200,9 +199,8 @@ Result<void> SiglentDevice::step_sweep(Sink &sink) {
   double const elapsed_s = std::chrono::duration<double>(std::chrono::steady_clock::now() - sweep.start).count();
   bool const waits = !measures_network() && held_text(held, "trigger.source") != "free_run";
   // a lost reply of *OPC? would leave it sweeping for ever
-  double const limit_s = measures_network()
-                             ? std::chrono::duration<double>(options.network_limit).count()
-                             : (sweep.expected_s * overrun) + std::chrono::duration<double>(options.reply_limit).count();
+  double const limit_s = measures_network() ? std::chrono::duration<double>(options.network_limit).count()
+                                            : (sweep.expected_s * overrun) + std::chrono::duration<double>(options.reply_limit).count();
   if(!waits && elapsed_s > limit_s) { // false for an unknown sweep time
     abort_sweep();
     return fail(Code::timeout, "the sweep did not end");
@@ -239,9 +237,9 @@ Result<bool> SiglentDevice::unit_changed() {
   if(setting == table.end() || !available(*setting)) {
     return false;
   }
-  return ask(setting->command + "?")
-      .and_then([&](std::string const &reply) { return value_of(*setting, reply); })
-      .transform([&](Value const &now) { return !same_value(held.at(setting->id), now); });
+  return ask(setting->command + "?").and_then([&](std::string const &reply) { return value_of(*setting, reply); }).transform([&](Value const &now) {
+    return !same_value(held.at(setting->id), now);
+  });
 }
 
 Result<std::optional<Frame>> SiglentDevice::swept_frame(Pending const &sweep) {

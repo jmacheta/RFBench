@@ -141,8 +141,9 @@ void RsaDevice::add_reference_parameters(std::vector<Parameter> &list) const {
 Schema RsaDevice::build_iq_schema(Schema schema) const {
   std::erase_if(schema.parameters, [](Parameter const &parameter) {
     Id const &id = parameter.id; // the stream reports neither the events nor the reference and supply flags
-    return id.starts_with("status.event_") || id == "status.ref_osc_unlock" || id == "status.low_supply" || id.starts_with("sweep.") || id.starts_with("trace[") || id == "sweep_time" || id == "rbw" || id == "window" || id == "vbw" ||
-           id == "vbw.enabled" || id == "unit.power" || id == "display.range" || id == "detector" || id == "continuous";
+    return id.starts_with("status.event_") || id == "status.ref_osc_unlock" || id == "status.low_supply" || id.starts_with("sweep.") ||
+           id.starts_with("trace[") || id == "sweep_time" || id == "rbw" || id == "window" || id == "vbw" || id == "vbw.enabled" ||
+           id == "unit.power" || id == "display.range" || id == "detector" || id == "continuous";
   });
   std::vector<Parameter> stream_parameters;
   auto center =

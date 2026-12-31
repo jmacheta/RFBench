@@ -19,8 +19,8 @@ struct SiglentOptions {
   std::chrono::milliseconds status_interval{10000}; // between two looks at settings changed on the front panel
   std::chrono::milliseconds poll_interval{20};      // between two looks for a stop while a sweep runs
   std::chrono::milliseconds reply_limit{5000};
-  std::chrono::milliseconds refusal_wait{1000};  // a query without a reply for so long counts as refused
-  std::chrono::milliseconds settle_limit{30000}; // after a preset, a change of the mode or an aborted sweep
+  std::chrono::milliseconds refusal_wait{1000};     // a query without a reply for so long counts as refused
+  std::chrono::milliseconds settle_limit{30000};    // after a preset, a change of the mode or an aborted sweep
   std::chrono::milliseconds network_limit{1500000}; // a sweep of the network analyzer, whose time is not known
 };
 

@@ -125,12 +125,12 @@ int RsaDevice::send_step(Step const &step, WriteState &state, char const *&funct
   case Step::Op::settings:
     function = "SPECTRUM_SetSettings";
     {
-    int const status = send_settings(api, state, limits, !state.sweep_entries.empty() && state.sweep_problem.empty());
-    if(status == v::noError) {
-      rbw_asked_hz = state.zero_span ? state.settings.rbw : std::clamp(state.settings.rbw, limits.minRBW, limits.maxRBW);
+      int const status = send_settings(api, state, limits, !state.sweep_entries.empty() && state.sweep_problem.empty());
+      if(status == v::noError) {
+        rbw_asked_hz = state.zero_span ? state.settings.rbw : std::clamp(state.settings.rbw, limits.minRBW, limits.maxRBW);
+      }
+      return status;
     }
-    return status;
-  }
   case Step::Op::setter:
     function = step.setter->function;
     return step.setter->send(api, step.number);
@@ -513,8 +513,7 @@ Result<WriteReport> RsaDevice::write_changes(Values const &changes) {
   }
   // The stream's channels and the unit strings follow the enabled traces and the unit.
   bool const schema_changed = mode_changed || zero_span != zero_span_before || enabled_traces() != traces_before ||
-                              read_back.settings.verticalUnit != unit_before ||
-                              (mode == Mode::dpx && dpx_shape() != dpx_shape_before);
+                              read_back.settings.verticalUnit != unit_before || (mode == Mode::dpx && dpx_shape() != dpx_shape_before);
   if(schema_changed) {
     built_schema = build_schema();
   }
