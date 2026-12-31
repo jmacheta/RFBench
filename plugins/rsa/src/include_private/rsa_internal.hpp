@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <cstring>
 #include <limits>
+#include <map>
 #include <optional>
 #include <ranges>
 #include <span>
@@ -326,6 +327,9 @@ private:
   void take_status(std::uint32_t status);
   void flag_frame(device::Frame &frame, std::uint32_t status) const;
   void report_acquisition_flags(device::Sink &sink);
+  /** Those of `ids` in the schema that differ from what was last told. */
+  void report_changes(device::Sink &sink, std::span<device::Id const> ids);
+  void seed_told();
   device::Result<device::Values> align(device::Progress &progress);
   device::Result<device::Values> store_reference();
 
@@ -343,7 +347,7 @@ private:
   bool gnss_installed = false;
   bool power_installed = false; // POWER_GetStatus answered at open
   std::string nmea_pending;     // the bytes of GNSS_GetNavMessageData after the last complete line
-  device::Values acquisition_flags_reported;
+  std::map<device::Id, device::Value> told; // what the host was last told of the values the plugin reads by itself
 
   ReadBack read_back;
   std::optional<double> generator_level_copy; // the level the library cannot report while the output is off

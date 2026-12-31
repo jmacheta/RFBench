@@ -127,10 +127,8 @@ Result<void> RsaDevice::initialize() {
   } else if(ends_write(classify(status))) {
     return std::unexpected{status_error(api, "POWER_GetStatus", status)};
   }
-  for(char const *id : acquisition_flag_ids) {
-    acquisition_flags_reported.emplace_back(id, Value{false});
-  }
   built_schema = build_schema();
+  seed_told();
   last_poll = clock.now();
   return {};
 }

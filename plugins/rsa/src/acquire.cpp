@@ -329,20 +329,35 @@ Result<void> RsaDevice::read_events() {
   return {};
 }
 
-// The settings sequence is not raised: the flags are no shapes_data.
-void RsaDevice::report_acquisition_flags(Sink &sink) {
-  Values now;
+// The settings sequence is not raised: these are no shapes_data.
+void RsaDevice::report_changes(Sink &sink, std::span<Id const> ids) {
   Values changed;
-  for(auto const [index, id] : enumerate(acquisition_flag_ids)) {
-    now.emplace_back(id, value_of(id));
-    if(!same_value(acquisition_flags_reported[static_cast<std::size_t>(index)].second, now.back().second)) {
-      changed.push_back(now.back());
+  for(Id const &id : ids) {
+    if(find_parameter(built_schema.parameters, id) == nullptr) {
+      continue;
+    }
+    Value now = value_of(id);
+    auto const found = told.find(id);
+    if(found == told.end() || !same_value(found->second, now)) {
+      told.insert_or_assign(id, now);
+      changed.emplace_back(id, std::move(now));
     }
   }
-  acquisition_flags_reported = std::move(now);
   if(!changed.empty()) {
     sink.changed(std::move(changed), settings_sequence);
   }
+}
+
+void RsaDevice::seed_told() {
+  told.clear();
+  for(auto &[id, value] : snapshot()) {
+    told.insert_or_assign(id, std::move(value));
+  }
+}
+
+void RsaDevice::report_acquisition_flags(Sink &sink) {
+  std::vector<Id> const ids{acquisition_flag_ids.begin(), acquisition_flag_ids.end()};
+  report_changes(sink, ids);
 }
 
 // The frame is held for the next acquire.
@@ -382,25 +397,17 @@ Result<void> RsaDevice::poll_status(Sink &sink) {
   if(clock.now() - last_poll < status_every) {
     return {};
   }
-  Values before;
-  for(Parameter const &parameter : built_schema.parameters) {
-    if((groups_of(parameter.id) & poll_groups) != 0) {
-      before.emplace_back(parameter.id, value_of(parameter.id));
-    }
-  }
   if(auto const refreshed = refresh(poll_groups); !refreshed.has_value()) {
     return std::unexpected{refreshed.error()};
   }
   last_poll = clock.now();
-  Values changed;
-  for(auto const &[id, old_value] : before) {
-    if(Value now = value_of(id); !same_value(old_value, now)) {
-      changed.emplace_back(id, std::move(now));
+  std::vector<Id> ids;
+  for(Parameter const &parameter : built_schema.parameters) {
+    if((groups_of(parameter.id) & poll_groups) != 0) {
+      ids.push_back(parameter.id);
     }
   }
-  if(!changed.empty()) {
-    sink.changed(std::move(changed), settings_sequence);
-  }
+  report_changes(sink, ids);
   return {};
 }
 
@@ -620,6 +627,7 @@ Result<Values> RsaDevice::preset() {
   }
   rbw_asked_hz = read_back.settings.actualRBW;
   built_schema = build_schema();
+  seed_told();
   return Values{};
 }
 

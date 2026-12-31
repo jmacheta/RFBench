@@ -520,6 +520,9 @@ Result<WriteReport> RsaDevice::write_changes(Values const &changes) {
   }
   WriteReport report = build_report(changes, state, before);
   report.schema_changed = schema_changed;
+  for(auto const &[id, value] : report.changed) {
+    told.insert_or_assign(id, value);
+  }
   return report;
 }
 

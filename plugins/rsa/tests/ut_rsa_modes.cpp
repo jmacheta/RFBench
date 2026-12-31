@@ -191,5 +191,17 @@ TEST_F(Rsa, AWriteWhoseReadBackFailsRaisesTheSettingsSequence) {
   EXPECT_GT(probe.frames().back().settings_sequence, probe.frames().front().settings_sequence);
 }
 
+TEST_F(Rsa, AStatusAReadSawIsStillToldByTheNextPoll) {
+  open();
+  written({{Id{"continuous"}, Value{false}}});
+  fake().over_temperature = true;
+  EXPECT_TRUE(std::get<bool>(*find(values({"status.over_temperature"}), "status.over_temperature")));
+  clock.advance(10s);
+  ASSERT_TRUE(dev().acquire(probe).has_value());
+  auto const changed = probe.changed_values();
+  ASSERT_EQ(changed.size(), 1U);
+  EXPECT_TRUE(std::get<bool>(*find(changed.front().first, "status.over_temperature")));
+}
+
 } // namespace
 } // namespace rsa_test
