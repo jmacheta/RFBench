@@ -161,7 +161,7 @@ Result<void> SoapyDevice::initialize(Progress &progress) {
     if(driver == "lime") {
       transmitter->retune_receiver = [this]() -> Result<void> {
         for(std::size_t const channel_index : stream_channels()) {
-          if(auto const set = this->tune_receiver(channel_index, frequency); !set.has_value()) {
+          if(auto const set = this->tune_receiver(channel_index, tuned_lo_hz); !set.has_value()) {
             return set;
           }
         }
@@ -173,6 +173,7 @@ Result<void> SoapyDevice::initialize(Progress &progress) {
 
   // The open writes nothing: the default window is placed so that its LO is the one the device holds.
   frequency = fit(sdr->get_frequency(soapysdr_rx, channel), frequency_range, default_frequency_hz);
+  tuned_lo_hz = frequency;
   double const open_guard = profile.lo_guard_hz + (lo_guard_bins * default_rbw_hz / enbw_of(window));
   center_hz = frequency + open_guard + (default_span_hz / 2);
   span_hz = default_span_hz;
@@ -202,7 +203,9 @@ Result<void> SoapyDevice::initialize(Progress &progress) {
 
 void SoapyDevice::read_settings() {
   std::size_t const channel_index = stream_channels().front();
-  frequency = sdr->get_frequency(soapysdr_rx, channel_index);
+  if(!stepped) { // a sweep leaves the device on its last step's LO
+    frequency = sdr->get_frequency(soapysdr_rx, channel_index);
+  }
   sample_rate = sdr->get_sample_rate(soapysdr_rx, channel_index);
   bandwidth = sdr->get_bandwidth(soapysdr_rx, channel_index);
   if(profile.cached && !held_settings_sent) {

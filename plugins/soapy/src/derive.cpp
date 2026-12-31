@@ -302,10 +302,12 @@ Result<void> SoapyDevice::set_receive_bandwidth(std::size_t channel_index, doubl
 // Below 30 MHz LimeSuite mixes digitally, and a tune there or back from there tunes the receive filter anew.
 Result<void> SoapyDevice::tune_receiver(std::size_t channel_index, double lo_hz) {
   auto const tune = [&] { return sdr->set_frequency(soapysdr_rx, channel_index, lo_hz); };
-  if(driver != "lime" || std::min(lo_hz, sdr->get_frequency(soapysdr_rx, channel_index)) >= lime_lo_min_hz) {
-    return tune();
+  bool const filter_moves = driver == "lime" && std::min(lo_hz, sdr->get_frequency(soapysdr_rx, channel_index)) < lime_lo_min_hz;
+  auto done = filter_moves ? with_filter_gain(channel_index, tune) : tune();
+  if(done.has_value()) {
+    tuned_lo_hz = lo_hz;
   }
-  return with_filter_gain(channel_index, tune);
+  return done;
 }
 
 // LimeSuite tunes the filter for the TIA gain in force and leaves it there: tuned with the TIA at its lowest, the levels at

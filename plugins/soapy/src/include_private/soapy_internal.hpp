@@ -498,7 +498,8 @@ private:
   std::map<std::string, std::string> antenna_name_to_id; // device name -> sanitized id (unique_ids keeps collisions apart)
 
   std::size_t channel = 0;
-  double frequency = 0;
+  double frequency = 0;   // rf.frequency: the first step's LO when stepped
+  double tuned_lo_hz = 0; // where the receiver was last tuned
   double sample_rate = 0;
   double bandwidth = 0;
   std::array<Receiver, 2> receivers; // one per stream channel

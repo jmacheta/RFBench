@@ -3709,6 +3709,15 @@ TEST_F(Soapy, ALimeTunesItsReceiveFilterWithTheTiaAtItsTop) {
   EXPECT_DOUBLE_EQ(fake::fake().element_gains["TIA"], 3);
 }
 
+TEST_F(Soapy, ASoapyAReadBetweenSteppedSweepsKeepsTheLoFrequency) {
+  open("lime");
+  (void)written({{Id{"sweep.center"}, Value{500e6}}, {Id{"sweep.span"}, Value{200e6}}});
+  double const before = real(values({"rf.frequency"}), "rf.frequency");
+  acquire_trace_until(1);
+  ASSERT_NE(fake::fake().frequency, before) << "the sweep ends on another LO";
+  EXPECT_DOUBLE_EQ(real(values({"rf.frequency"}), "rf.frequency"), before);
+}
+
 } // namespace
 
 TEST_F(Tracking, ASoapyTrackingSweepsAtTheRateTheTransmitterHoldsWithoutSwitchingTheOutputOn) {
@@ -3895,4 +3904,20 @@ TEST_F(Tracking, ASoapyAPlutoStepDropsWhatTheReceiveBuffersStillHold) {
   auto const reads = static_cast<std::size_t>(std::ranges::count(calls, std::string{"read_stream"}, &fake::Call::method));
   std::size_t const steps = static_cast<std::size_t>(std::ranges::count(calls, std::string{"set_frequency"}, &fake::Call::method));
   EXPECT_GE(reads * fft_size(), steps * 5 * buffer);
+}
+
+// The LimeSDR's receiver is written again after the transmitter: at the LO of the step, not of the sweep's first.
+TEST_F(Tracking, ASoapyLimeTrackingKeepsTheReceiverOnEachStepsLo) {
+  open("lime");
+  (void)written({{Id{"sweep.span"}, Value{20e6}}, {Id{"sweep.center"}, Value{433e6}}, {Id{"generator.tracking"}, Value{true}}});
+  ASSERT_EQ(output(true).outcome, Outcome::applied);
+  (void)sweep();
+  fake::fake().frequency_writes.clear();
+  (void)sweep();
+  std::vector<double> const writes = fake::fake().frequency_writes;
+  ASSERT_GE(writes.size(), 4U) << "more than one step";
+  ASSERT_EQ(writes.size() % 2, 0U);
+  for(std::size_t step = 0; step < writes.size(); step += 2) {
+    EXPECT_DOUBLE_EQ(writes[step + 1], writes[step]) << "step " << step / 2;
+  }
 }
