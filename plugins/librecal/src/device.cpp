@@ -25,8 +25,9 @@ namespace {
 constexpr auto reply_timeout = std::chrono::milliseconds(2000); // per reply line
 constexpr auto drain_gap = std::chrono::milliseconds(300);      // a stale reply has ended after this silence
 constexpr auto longest_drain = std::chrono::milliseconds(10000);
-constexpr std::size_t max_ports = 4;                   // the port numbers of a through name are one digit
-constexpr std::size_t max_file_size = 4U << 20U;       // bounds a reply that never ends
+constexpr std::size_t max_ports = 4;             // the port numbers of a through name are one digit
+constexpr std::size_t max_file_size = 4U << 20U; // bounds a reply that never ends
+constexpr unsigned char last_ascii = 0x7f;
 constexpr std::size_t max_set_name = 46;               // the module builds "0:/<name>" in 50 bytes
 constexpr std::array<int, 3> oldest_firmware{0, 2, 1}; // the first with the whole-file read
 
@@ -274,7 +275,7 @@ Result<void> LibreCalDevice::open(Host &host, Progress &progress) {
   // No command can name one with a space or no ASCII, and a longer one overruns the module's path buffer (FW Touchstone.cpp).
   std::erase_if(sets, [](std::string const &name) {
     return name.empty() || name.size() > max_set_name || name.contains(' ') ||
-           std::ranges::any_of(name, [](char byte) { return static_cast<unsigned char>(byte) > 0x7f; });
+           std::ranges::any_of(name, [](char byte) { return static_cast<unsigned char>(byte) > last_ascii; });
   });
   if(sets.empty() || sets.front() != "FACTORY") {
     return device_error(":COEFF:LIST? answered '" + *list + "'");

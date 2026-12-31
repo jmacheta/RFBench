@@ -1,3 +1,4 @@
+#include <array>
 #include <chrono>
 #include <cstdint>
 #include <string>
@@ -231,9 +232,9 @@ TEST(LibreVna, ALibreVnaSParametersSelectChangesTheChannels) {
   ASSERT_EQ(frames.size(), 1U);
   ASSERT_EQ(frames.front().channels.size(), 4U);
   // Port 1 in stage 0, port 2 in stage 1, where the fake's receivers read three times as much; ports 3 and 4 behind them.
-  float const expected[] = {0.5F, 0.25F, 1.5F, 0.75F};
+  std::array const expected{0.5F, 0.25F, 1.5F, 0.75F};
   for(std::size_t channel = 0; channel < 4; ++channel) {
-    EXPECT_FLOAT_EQ(std::get<std::vector<std::complex<float>>>(frames.front().channels.at(channel).data).front().real(), expected[channel])
+    EXPECT_FLOAT_EQ(std::get<std::vector<std::complex<float>>>(frames.front().channels.at(channel).data).front().real(), expected.at(channel))
         << channel;
   }
   EXPECT_EQ(session.fake->stage_count, 2);
