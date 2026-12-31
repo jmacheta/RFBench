@@ -193,7 +193,7 @@ CorrectedFrame apply_transducers(std::shared_ptr<device::Frame const> const &fra
   auto corrected = std::make_shared<device::Frame>(*frame);
   std::optional<double> const centre = zero_span ? number_of(*frame, schema, "spectrum.center") : std::nullopt;
   if(chained && zero_span && !centre.has_value()) {
-    out.warnings.emplace_back("no center frequency in the provenance");
+    out.warnings.emplace_back("the device reports no center frequency");
   }
   bool const antenna =
       chained && std::ranges::any_of(chain, [](TransducerSpec const &factor) { return factor.enabled && factor.kind == TransducerKind::antenna; });

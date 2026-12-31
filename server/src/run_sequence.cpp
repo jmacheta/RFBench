@@ -396,7 +396,7 @@ private:
     };
     auto const rbw = provenance("spectrum.rbw");
     if(!rbw && out.trace.x.size() > 1) {
-      warn(index, "no RBW in the provenance, the point spacing is used");
+      warn(index, "the device reports no RBW: the point spacing is used");
     }
     out.rbw = rbw.value_or(out.trace.x.size() > 1 ? out.trace.x[1] - out.trace.x[0] : 1);
     out.noise_bandwidth = out.rbw * provenance("spectrum.enbw_ratio").value_or(1);

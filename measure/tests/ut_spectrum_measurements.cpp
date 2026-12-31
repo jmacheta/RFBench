@@ -764,7 +764,7 @@ TEST(Measure, WithoutRbwTheMeasurementsCarryNoResult) {
     ASSERT_TRUE(result.has_value());
     ASSERT_TRUE(result->measurement.has_value()) << id;
     EXPECT_FALSE(result->measurement->value.has_value()) << id;
-    EXPECT_EQ(result->measurement->warnings, std::vector<std::string>{"no RBW in the provenance"}) << id;
+    EXPECT_EQ(result->measurement->warnings, std::vector<std::string>{"the device reports no RBW"}) << id;
   }
 }
 
@@ -942,7 +942,7 @@ TEST(Measure, ACnrOverACarrierWindowOfNoWidthHasADensityAndNoRatio) {
 
 TEST(Measure, AnRbwOfZeroIsNoRbwAndAnEnbwRatioOfZeroIsNone) {
   auto const none = measurement_of(frame({-10, -20}, "dBm", 1, 0, 1, {{"rbw", 0.0}}), spec_of("channel_power", R"({"start":0,"stop":1})"));
-  EXPECT_EQ(none.warnings, std::vector<std::string>{"no RBW in the provenance"});
+  EXPECT_EQ(none.warnings, std::vector<std::string>{"the device reports no RBW"});
   auto const ratio =
       measurement_of(frame({-10, -20}, "dBm", 1, 0, 1, {{"rbw", 1.0}, {"enbw_ratio", 0.0}}), spec_of("channel_power", R"({"start":0,"stop":1})"));
   EXPECT_EQ(ratio.warnings, std::vector<std::string>{"no ENBW ratio, using 1"});

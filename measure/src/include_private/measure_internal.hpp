@@ -328,7 +328,7 @@ inline bool detector_suits_noise(Provenance const &prov) { return prov.detector 
 inline std::optional<double> noise_bandwidth_of(Provenance const &prov, std::vector<std::string> &warnings) {
   double const rbw = prov.rbw.value_or(0);
   if(!(rbw > 0)) {
-    warnings.emplace_back("no RBW in the provenance");
+    warnings.emplace_back("the device reports no RBW");
     return std::nullopt;
   }
   double const ratio = prov.enbw_ratio.value_or(0);
@@ -353,7 +353,7 @@ inline std::optional<double> noise_correction(Provenance const &prov, TraceMode 
   }
   if(prov.device_trace_mode == "average") {
     // No parameter says in which domain a device averages, so a device average has no known correction.
-    warnings.emplace_back("the device average has no averaging domain in the provenance");
+    warnings.emplace_back("the device reports no averaging domain of its average");
     return std::nullopt;
   }
   if(mode == TraceMode::average) {

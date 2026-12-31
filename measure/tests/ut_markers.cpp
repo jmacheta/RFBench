@@ -320,12 +320,12 @@ TEST(Measure, ANoiseMarkerSaysSoWhenTheProvenanceLacksATerm) {
   rfbench::measure::Provenance const no_rbw{.rbw = std::nullopt, .enbw_ratio = std::nullopt, .detector = "sample", .device_trace_mode = ""};
   auto const without = markers_with(input, {noise}, no_rbw);
   EXPECT_FALSE(without[0].noise.has_value());
-  EXPECT_EQ(without[0].warnings, std::vector<std::string>{"no RBW in the provenance"});
+  EXPECT_EQ(without[0].warnings, std::vector<std::string>{"the device reports no RBW"});
   // 0 is as missing: no result without an RBW, the ratio 1 with a warning.
   rfbench::measure::Provenance const zero_rbw{.rbw = 0.0, .enbw_ratio = 1.0, .detector = "sample", .device_trace_mode = ""};
   auto const nothing = markers_with(input, {noise}, zero_rbw);
   EXPECT_FALSE(nothing[0].noise.has_value());
-  EXPECT_EQ(nothing[0].warnings, std::vector<std::string>{"no RBW in the provenance"});
+  EXPECT_EQ(nothing[0].warnings, std::vector<std::string>{"the device reports no RBW"});
   rfbench::measure::Provenance const zero_enbw{.rbw = 1000.0, .enbw_ratio = 0.0, .detector = "sample", .device_trace_mode = ""};
   auto const one = markers_with(input, {noise}, zero_enbw);
   EXPECT_NEAR(one[0].noise.value_or(0), -127.49, 1e-2);

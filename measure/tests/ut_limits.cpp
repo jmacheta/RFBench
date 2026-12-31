@@ -171,7 +171,7 @@ TEST(Measure, ARelativeLineFollowsTheReferenceLevel) {
   auto const *const second = only_line(*skipped);
   ASSERT_TRUE(second != nullptr);
   EXPECT_FALSE(second->evaluated);
-  EXPECT_EQ(second->reason, "no reference level in the provenance");
+  EXPECT_EQ(second->reason, "the device reports no reference level");
   EXPECT_FALSE(skipped->limits->passed.has_value());
 }
 

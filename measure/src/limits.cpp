@@ -49,7 +49,7 @@ std::expected<Shift, std::string> reference_shifts(LimitSpec const &line, device
     }
     auto const level = number_of(frame, schema, "spectrum.ref_level");
     if(!level.has_value()) {
-      return std::unexpected{"no reference level in the provenance"};
+      return std::unexpected{"the device reports no reference level"};
     }
     auto const *const stored = device::find_value(frame.provenance, "level_offset");
     auto const *const offset = stored != nullptr ? std::get_if<double>(stored) : nullptr;

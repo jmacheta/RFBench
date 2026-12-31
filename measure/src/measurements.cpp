@@ -852,7 +852,7 @@ bool prepare(MeasurementResult &out, Method const &method, MeasurementSpec const
   input.prov = provenance_inputs(frame, schema);
   input.prov.detector = detector_of(frame, schema, channel.id);
   if(!input.prov.rbw.has_value() || !(*input.prov.rbw > 0)) {
-    out.warnings.emplace_back("no RBW in the provenance");
+    out.warnings.emplace_back("the device reports no RBW");
     return false;
   }
   // The zero-span measurements read a zero-span frame (x in s), every other one a spectrum.

@@ -172,7 +172,7 @@ std::optional<double> noise_density(Trace const &trace, std::size_t index, Prove
     return std::nullopt;
   }
   if(!(prov.rbw.value_or(0) > 0)) {
-    warnings.emplace_back("no RBW in the provenance");
+    warnings.emplace_back("the device reports no RBW");
     return std::nullopt;
   }
   auto const correction = noise_correction(prov, trace_mode, warnings);

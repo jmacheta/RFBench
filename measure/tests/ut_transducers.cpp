@@ -93,7 +93,7 @@ TEST(Transducers, AZeroSpanTraceTakesTheFactorAtTheCenterFrequency) {
   EXPECT_NEAR(values[2], -34, 1e-5);
   auto const without = rfbench::measure::apply_transducers(points_frame({0}, {-10}, "dBm", "s"), tags, three_factors());
   EXPECT_TRUE(std::isnan(std::get<std::vector<float>>(without.frame->channels.front().data)[0]));
-  EXPECT_EQ(without.warnings.at(0), "no center frequency in the provenance");
+  EXPECT_EQ(without.warnings.at(0), "the device reports no center frequency");
 }
 
 TEST(Transducers, AChainLeftOffForTheAxisSaysWhy) {
