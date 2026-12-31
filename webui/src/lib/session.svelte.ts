@@ -126,6 +126,8 @@ function doneText(event: DoneEvent, declared?: SchemaParameter[]): string {
 /** A shorter write would only make the card jump. */
 const pending_after_ms = 300;
 
+let openings = 0;
+
 export class DeviceSession {
   readonly client: ProtocolClient;
   readonly deviceId: string;
@@ -143,6 +145,7 @@ export class DeviceSession {
   commandError = $state<string | null>(null);
   // In the order they were opened: chip ids, measure, traces, markers.
   openKeys = $state<string[]>([]);
+  private readonly openedAt = new Map<string, number>();
   // a frame ends it
   progress = $state<{ fraction: number | null; note: string } | null>(null);
   running = $state<Record<string, Running>>({});
@@ -277,7 +280,13 @@ export class DeviceSession {
     };
   };
 
+  /** When the last of the open keys was opened, over every device of the page. */
+  get lastOpened(): number {
+    return this.openedAt.get(this.openKeys.at(-1) ?? "") ?? 0;
+  }
+
   toggleKey = (key: string): void => {
+    this.openedAt.set(key, ++openings);
     this.openKeys = this.openKeys.includes(key) ? this.openKeys.filter((open) => open !== key) : [...this.openKeys, key];
   };
 

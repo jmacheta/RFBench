@@ -15,7 +15,7 @@ import type { SchemaJson } from "./panel";
 import { frame_header_keys, measure_result_keys, job_keys, measure_set_keys, protocol_events, protocol_methods } from "./protocol_keys";
 import { drawnWhileOff, markerArguments, renderedIn, traceStreams } from "./rendered";
 import { effectiveTraces } from "./traces";
-import { channelLabel } from "./views";
+import { channelLabel, offersOf } from "./views";
 
 const fixtures = new URL("./fixtures/", import.meta.url);
 const read = <T>(name: string): T => JSON.parse(readFileSync(new URL(name, fixtures), "utf8")) as T;
@@ -52,6 +52,12 @@ const lists = [
 const schemas = readdirSync(fixtures)
   .filter((file) => file.endsWith(".json") && file !== "protocol.json" && file !== "jobs.json")
   .map((file) => ({ name: file.replace(/\.json$/, ""), schema: read<SchemaJson>(file) }));
+
+// `devices.list` says `plots` by the server's rule; a tile's device list relies on it instead of the schema.
+for (const { name, schema } of schemas) {
+  const plots = (schema.streams ?? []).some((stream) => (stream.kind ?? "trace") === "trace" || (stream.kind === "reading" && (stream.channels?.length ?? 0) > 0));
+  it(`${name} has something to plot exactly when a view takes a stream`, () => expect(offersOf(schema).length > 0).toBe(plots));
+}
 
 /** Everything the core offers that no component takes up. */
 const gaps = new Set<string>();
@@ -101,7 +107,7 @@ describe("the web UI covers the core", () => {
     const offered = new Set(Object.values(read<Record<string, object>>("jobs.json")).flatMap((jobs) => Object.keys(jobs)));
     expect([...offered].sort()).toEqual(Object.keys(job_keys).sort());
     for (const [job, file] of Object.entries(job_keys)) {
-      expect(source(file), job).toMatch(new RegExp(`jobs\\.${job}\\b`));
+      expect(source(file), job).toMatch(new RegExp(`\\b(jobs|entry)\\.${job}\\b`));
     }
   });
 

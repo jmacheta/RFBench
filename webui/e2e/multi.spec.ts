@@ -451,3 +451,21 @@ test("the whole switching scenario three times in a row stays stable", async ({ 
     await expect(ring(page)).toHaveAttribute("data-device", ids[(round + 1) % 3]);
   }
 });
+test("Escape closes the section opened last, whichever card holds it", async ({ page }) => {
+  const ids = await openThree(page);
+  await preset(page, "2 side by side");
+  await pointTile(page, 2, addresses[1]);
+  await showRail(page);
+  const [one, two] = [card(page, addresses[0]), card(page, addresses[1])];
+  await expect(two).toHaveAttribute("data-device", ids[1]);
+  await openGroup(page, "Frequency", two);
+  await openGroup(page, "Frequency", one);
+  await openGroup(page, "Bandwidth", two);
+  const open = (scope: Locator, name: string) => scope.getByRole("button", { name, exact: true });
+  await page.keyboard.press("Escape");
+  await expect(open(two, "Bandwidth")).toHaveAttribute("aria-expanded", "false");
+  await expect(open(one, "Frequency")).toHaveAttribute("aria-expanded", "true");
+  await page.keyboard.press("Escape");
+  await expect(open(one, "Frequency")).toHaveAttribute("aria-expanded", "false");
+  await expect(open(two, "Frequency")).toHaveAttribute("aria-expanded", "true");
+});

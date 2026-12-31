@@ -140,20 +140,7 @@
       void session.preset();
     }
   }
-
-  // Bubble phase: whatever is in front has had the key.
-  function onKeydown(event: KeyboardEvent): void {
-    if (event.key !== "Escape" || event.defaultPrevented || document.querySelector("dialog[open], :popover-open") !== null) {
-      return;
-    }
-    if (!collapsed && session.openKeys.length > 0) {
-      session.closeLastKey();
-      event.preventDefault();
-    }
-  }
 </script>
-
-<svelte:window onkeydown={onKeydown} />
 
 {#snippet run()}
   {#if session.runParameter !== null}

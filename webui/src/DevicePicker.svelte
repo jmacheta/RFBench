@@ -1,14 +1,12 @@
 <script lang="ts">
-  import { getContext, untrack } from "svelte";
+  import { untrack } from "svelte";
   import Popup from "./Popup.svelte";
-  import type { DeviceSession, SessionPool } from "./lib/session.svelte";
-  import { offersOf } from "./lib/views";
+  import type { DeviceSession } from "./lib/session.svelte";
   import type { TileOps } from "./tile_ops";
 
   /** The device of a tile, and the list to pick another from. */
   let { ops, address, session, color }: { ops: TileOps; address: string; session: DeviceSession; color: string } = $props();
 
-  const pool = getContext<SessionPool>("pool");
   let open = $state(false);
   const deviceName = $derived(ops.devices.find((candidate) => candidate.address === address)?.name ?? session.deviceName);
   // The serial only where two open devices share the model.
@@ -17,22 +15,12 @@
     return ops.devices.filter((device) => device.name.split(" · ")[0] === model).length > 1 ? deviceName : model;
   });
 
-  // Held to leave out the devices with nothing to plot.
-  let listedSessions = $state<Record<string, DeviceSession>>({});
   $effect(() => {
-    if (!open) {
-      return;
+    if (open) {
+      untrack(() => ops.onFind());
     }
-    untrack(() => ops.onFind());
-    const ids = ops.devices.map((device) => device.id);
-    untrack(() => (listedSessions = Object.fromEntries(ids.map((id) => [id, pool.acquire(id)]))));
   });
-  const offered = $derived(
-    ops.devices.filter((device) => {
-      const listed = listedSessions[device.id]?.schema;
-      return listed === undefined || listed === null || offersOf(listed).length > 0;
-    }),
-  );
+  const offered = $derived(ops.devices.filter((device) => device.plots));
 </script>
 
 <span class="devlist">

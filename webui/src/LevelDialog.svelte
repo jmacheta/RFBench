@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { getContext, tick } from "svelte";
+  import { getContext, tick, untrack } from "svelte";
   import { encodeFile } from "./lib/download";
   import LevelCurve from "./LevelCurve.svelte";
   import StoredLevels from "./StoredLevels.svelte";
@@ -45,7 +45,12 @@
   const run = $derived(session.levelRun);
   const step = $derived(run === null || run.check ? chosen : run.done === null ? 3 : 4);
   const generators = $derived(found.list);
-  const generator = $derived(generators.find((other) => other.deviceId === source) ?? null);
+  const generator = $derived(found.chosen);
+  $effect(() => {
+    const id = source;
+    void generators;
+    untrack(() => found.use(id, pool));
+  });
   const sourceName = $derived(source === "manual" ? "Generator set by hand" : generator === null ? "Generator" : generator.deviceName);
   const antenna = $derived(textOf("iq.antenna"));
   const receiver = $derived(textOf("iq.receiver"));
@@ -101,7 +106,7 @@
     dialog?.showModal();
     await attempt(async () => {
       await refresh();
-      await found.open(session, pool);
+      await found.open(session);
     });
   }
 
@@ -210,8 +215,8 @@
     {#if step === 1}
       <fieldset>
         <legend>Where the known levels come from</legend>
-        {#each generators as entry (entry.deviceId)}
-          <label><input type="radio" name="level-source" checked={source === entry.deviceId} onchange={() => (source = entry.deviceId)} /> {entry.deviceName}</label>
+        {#each generators as entry (entry.id)}
+          <label><input type="radio" name="level-source" checked={source === entry.id} onchange={() => (source = entry.id)} /> {entry.name}</label>
         {/each}
         {#if generators.length === 0}
           <p class="dim">No open device has a generator. <a href="#/">Devices</a></p>

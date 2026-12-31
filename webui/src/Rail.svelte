@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { getContext } from "svelte";
   import DeviceCard from "./DeviceCard.svelte";
   import { errorMessage } from "./lib/format";
   import type { OpenDevice } from "./lib/devices";
@@ -6,6 +7,7 @@
   import { railCards } from "./lib/rail";
   import { colorOf, nameOf } from "./lib/workspace_store";
   import type { ProtocolClient } from "./lib/protocol";
+  import type { SessionPool } from "./lib/session.svelte";
 
   let {
     tiles,
@@ -40,6 +42,22 @@
     }
     return out;
   });
+  const pool = getContext<SessionPool>("pool");
+  const foldedCard = (address: string): boolean => folds[address] ?? (focusedAddress !== null && focusedAddress !== address);
+
+  // Bubble phase: whatever is in front has had the key.
+  function onKeydown(event: KeyboardEvent): void {
+    if (event.key !== "Escape" || event.defaultPrevented || document.querySelector("dialog[open], :popover-open") !== null) {
+      return;
+    }
+    const open = cards.flatMap((card) => (card.open && card.id !== null && !foldedCard(card.address) ? [pool.acquire(card.id)] : []));
+    const last = open.filter((session) => session.openKeys.length > 0).sort((left, right) => right.lastOpened - left.lastOpened)[0];
+    if (last !== undefined) {
+      last.closeLastKey();
+      event.preventDefault();
+    }
+  }
+
   // By address, so that one card's state never shows in another's.
   let opening = $state<string | null>(null);
   let failure = $state<{ address: string; message: string } | null>(null);
@@ -57,6 +75,8 @@
   }
 </script>
 
+<svelte:window onkeydown={onKeydown} />
+
 <aside class="rail" aria-label="Devices">
   <div class="rail-top">
     <h2>Controls</h2>
@@ -65,7 +85,7 @@
   <div class="rail-cards">
     {#each cards as card (card.address)}
       {#if card.open && card.id !== null}
-        {@const folded = folds[card.address] ?? (focusedAddress !== null && focusedAddress !== card.address)}
+        {@const folded = foldedCard(card.address)}
         <!-- A reopened device gets a new id and a fresh card. -->
         {#key card.id}
           <DeviceCard deviceId={card.id} address={card.address} rung={focusedAddress === card.address} focusedStream={focusedAddress === card.address ? focusedStream : ""} timeTile={timeTiles.get(card.address)}

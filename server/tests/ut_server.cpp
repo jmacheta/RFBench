@@ -124,6 +124,24 @@ TEST_F(Server, DiscoverOrderIsSortedAndStable) {
   }
 }
 
+TEST_F(Server, DevicesListSaysWhatADeviceHasForAPage) {
+  ClientId const client = hello();
+  ASSERT_FALSE(open_device(client, "sim:analyzer").empty());
+  ASSERT_FALSE(open_device(client, "sim:ecal").empty());
+  int const id = ++next_id;
+  manager->request(client, request(id, "devices.list"));
+  auto const listed = wait_answer(*manager, client, id);
+  ASSERT_TRUE(listed.has_value());
+  std::map<std::string, nlohmann::json> items;
+  for(auto const &device : (*listed)["result"]["devices"]) {
+    items[device["address"].get<std::string>()] = device;
+  }
+  EXPECT_TRUE(items["sim:analyzer"].value("plots", false));
+  EXPECT_TRUE(items["sim:analyzer"].value("generator", false));
+  EXPECT_FALSE(items["sim:ecal"].value("plots", true));
+  EXPECT_FALSE(items["sim:ecal"].value("generator", false));
+}
+
 TEST_F(Server, DevicesListIsSortedByAddressNotById) {
   ClientId const client = hello();
   // In the reverse order of their addresses: the list follows the addresses, not the ids.

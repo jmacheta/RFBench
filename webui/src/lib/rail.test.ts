@@ -4,7 +4,7 @@ import { deviceColor, railCards, stateChips } from "./rail";
 import type { SchemaJson } from "./panel";
 
 /** As `devices.list` carries it. */
-const device = (id: string, address: string) => ({ id, address, name: address });
+const device = (id: string, address: string) => ({ id, address, name: address, plots: true, generator: false });
 
 describe("deviceColor", () => {
   it("gives neighbours different colours, starts over after six and dims an unknown one", () => {

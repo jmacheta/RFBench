@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { getContext } from "svelte";
+  import { getContext, untrack } from "svelte";
   import TracePlot from "./TracePlot.svelte";
   import type { Range } from "./lib/axis";
   import { downloadBlob } from "./lib/download";
@@ -31,7 +31,12 @@
 
   const tag = (entry: DeviceSession | null, wanted: string) => entry?.schema?.parameters?.find((parameter) => parameter.tag === wanted);
   const generators = $derived(found.list);
-  const generator = $derived(generators.find((other) => other.deviceId === source) ?? generators[0] ?? null);
+  const generator = $derived(found.chosen);
+  // the first one until another is picked
+  $effect(() => {
+    const id = generators.some((entry) => entry.id === source) ? source : (generators[0]?.id ?? "");
+    untrack(() => found.use(id, pool));
+  });
   // Unknown while the generator is in another mode.
   const shared = $derived(tag(generator, "generator.frequency") === undefined ? null : sharedRange(tuneParameter(session.schema), tag(generator, "generator.frequency")));
 
@@ -101,7 +106,7 @@
     }
     dialog?.showModal();
     try {
-      await found.open(session, pool);
+      await found.open(session);
     } catch (reason) {
       error = errorMessage(reason);
     }
@@ -141,7 +146,7 @@
     <div class="fields">
       <label>Generator
         <select value={generator?.deviceId ?? ""} onchange={(event) => (source = event.currentTarget.value)}>
-          {#each generators as entry (entry.deviceId)}<option value={entry.deviceId}>{entry.deviceName}</option>{/each}
+          {#each generators as entry (entry.id)}<option value={entry.id}>{entry.name}</option>{/each}
         </select>
       </label>
       <label>Sweep

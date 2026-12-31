@@ -11,6 +11,8 @@ export interface ListedDevice {
   label?: string;
   serial?: string;
   role?: string;
+  plots?: boolean;
+  generator?: boolean;
 }
 
 /** What discovery finds, open or not. */
@@ -43,11 +45,13 @@ export interface OpenDevice {
   id: string;
   address: string;
   name: string;
+  plots: boolean;
+  generator: boolean;
 }
 
 /** The order is the server's. */
 export function openDevicesOf(entries: ListedDevice[]): OpenDevice[] {
-  return entries.map((entry) => ({ id: entry.device, address: entry.address, name: displayName(entry.label, entry.serial, entry.address) }));
+  return entries.map((entry) => ({ id: entry.device, address: entry.address, name: displayName(entry.label, entry.serial, entry.address), plots: entry.plots === true, generator: entry.generator === true }));
 }
 
 /** By address, which outlives a server run. */

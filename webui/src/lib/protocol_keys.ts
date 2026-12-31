@@ -97,7 +97,7 @@ export const job_keys: Record<keyof Jobs, string> = {
   preset: "DeviceCard.svelte",
   level: "DeviceCard.svelte",
   response: "DeviceCard.svelte",
-  generator: "lib/generators.svelte.ts",
+  generator: "lib/devices.ts", // by way of devices.list, which spares a session
   record: "RecordControls.svelte",
   vna: "CalibrationDialog.svelte",
   ecal: "CalibrationDialog.svelte",
