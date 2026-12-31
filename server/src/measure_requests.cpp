@@ -363,7 +363,7 @@ EncodedFrame measured_frame(DeviceEntry &entry, ClientId const &client, std::sha
     // A frame layer 2 does not process still goes out corrected: a partial sweep must not show the raw levels.
     auto const corrected = held->second.correct(frame, schema);
     memory.last = measure::Memory::Slot{.frame = corrected.frame};
-    if(!corrected.applied) {
+    if(!corrected.applied && corrected.warnings.empty()) {
       return nullptr;
     }
     nlohmann::json header{{"measure", {{"traces", nlohmann::json::array()}, {"markers", nlohmann::json::array()}}}};

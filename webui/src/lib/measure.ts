@@ -368,7 +368,7 @@ export interface MeasureHeader {
   time_domain?: TimeDomainReadout | null; // the time domain's result, present only when the mode is other than `off`
   time_gate?: { start: number; stop: number } | null; // the gate's interval in s, present only when the gate is on
   level_offset?: number; // dB added to the levels; absent when 0
-  transducers?: { factors: { name: string; kind: TransducerKind }[]; revision?: number; warnings: string[] } | null; // present while the chain applies
+  transducers?: { factors: { name: string; kind: TransducerKind }[]; revision?: number; warnings: string[] } | null; // present while a chain is set
   deembed?: { warnings: string[] } | null; // present while the port extension or a fixture is on
 }
 

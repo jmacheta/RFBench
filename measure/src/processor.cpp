@@ -548,7 +548,7 @@ Result Processor::evaluate(std::shared_ptr<device::Frame const> const &raw, devi
   CorrectedFrame corrected = correct(raw, schema);
   Result result;
   result.frame = corrected.frame;
-  result.corrected = corrected.applied;
+  result.corrected = corrected.applied || !corrected.warnings.empty(); // why it does not apply, too
   result.correction_warnings = std::move(corrected.warnings);
   // The device's own provenance restarts holds: the chain's entry carries factor names, and a rename changes no value.
   if(!same_setup(history.axis, history.provenance, *raw, raw->provenance)) {

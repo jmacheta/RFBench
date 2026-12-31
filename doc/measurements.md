@@ -95,7 +95,7 @@ A **time domain** view of S-parameters shows the reflection along distance, with
 modes need a sweep that starts at its step (not possible on a LibreVNA from 0 Hz).
 
 **Transducers** correct for cables, preamplifiers and antennas from a table of frequency and dB (an antenna factor gives
-dBµV/m). **Level offset** adds a fixed number of dB, for example 20 for an attenuator in front.
+dBµV/m). They need a frequency axis or a zero span, and a warning says so where they are left off. **Level offset** adds a fixed number of dB, for example 20 for an attenuator in front.
 
 ## Monitoring
 

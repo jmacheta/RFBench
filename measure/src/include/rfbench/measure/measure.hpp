@@ -102,8 +102,8 @@ struct Result {
   std::vector<std::vector<double>> delay;       // the group delay of each channel of the frame in s, empty for a real one
   std::vector<std::vector<double>> unwrap;      // the unwrapped phase likewise, in °
   std::optional<TimeDomainResult> time_domain;  // the time domain's result, when the settings turn it on
-  bool corrected = false;                       // whether a correction applies to the frame
-  std::vector<std::string> correction_warnings; // why points of the corrected trace have no value
+  bool corrected = false;                       // whether a correction applies to the frame or says why not
+  std::vector<std::string> correction_warnings; // why points have no value, why a correction is left off
 };
 
 // The state of an input level warning.
