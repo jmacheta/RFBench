@@ -2616,4 +2616,17 @@ TEST(TinySa, ATinySaLeftInTheGeneratorModeGetsItsModeBeforeTheFirstSetting) {
   }
 }
 
+// The device may have taken it: the next scan sends its mode again.
+TEST(TinySa, ATinySaLostReplyToTheGeneratorModeSendsTheAnalyzerModeAgain) {
+  ScriptedSession session;
+  ASSERT_NE(session.device, nullptr);
+  ASSERT_TRUE(session.device->write({{Id{"mode"}, Value{std::string{"analyzer"}}}}, session.progress).has_value());
+  EXPECT_FALSE(session.device->write({{Id{"mode"}, Value{std::string{"generator"}}}}, session.progress).has_value());
+  auto const before = std::ranges::count(session.stream->writes, std::string{"mode low input\r"});
+  session.progress.close_after_checks(20);
+  auto const acquired = session.device->acquire(session.progress); // no answer to the scan
+  EXPECT_FALSE(acquired.has_value());
+  EXPECT_EQ(std::ranges::count(session.stream->writes, std::string{"mode low input\r"}), before + 1);
+}
+
 } // namespace

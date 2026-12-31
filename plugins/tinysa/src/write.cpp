@@ -90,6 +90,9 @@ Result<WriteResult> TinySaDevice::write_rbw(Parameter const &parameter, double w
 // Each mode has a schema of its own.
 Result<WriteResult> TinySaDevice::write_mode(std::string const &wanted, WriteState &state) {
   auto result = send_entry("mode", wanted == "analyzer" ? "mode low input" : "mode low output", false, state);
+  if(!result.has_value() && !in_generator_mode()) {
+    mode.reset(); // the device may have taken it: the next acquisition sends its mode again
+  }
   if(!taken(result)) {
     return result;
   }
