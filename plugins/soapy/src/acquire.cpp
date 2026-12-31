@@ -595,7 +595,8 @@ void SoapyDevice::restart_run() {
 }
 
 Result<void> SoapyDevice::acquire_run(Sink &sink) {
-  Values const before = unreported.has_value() ? *std::exchange(unreported, std::nullopt) : reported_values();
+  Values const before = unreported.has_value() ? std::move(*unreported) : reported_values();
+  unreported.reset();
   auto const started = start_stream();
   WriteReport report;
   report_changes(report, before, false); // the open wrote nothing: the device held another rate until now

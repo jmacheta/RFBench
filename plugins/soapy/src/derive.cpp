@@ -164,33 +164,7 @@ std::expected<void, std::string> SoapyDevice::derive_rate(Derivation &derived, d
     rate_bounds->max = std::min(rate_bounds->max, plutosdr_tx_rate_hz);
   }
   if(!sample_rate_auto) {
-    auto const at_rate = [&](double wanted) -> std::expected<void, std::string> {
-      derived.rate = nearest_permitted(sample_rate_range, rate_bounds.has_value() ? std::min(wanted, rate_bounds->max) : wanted);
-      if(derived.rate <= 0) {
-        return std::unexpected{"the fixed sample rate is not usable"};
-      }
-      derived.stepped = tracking(); // a tracking sweep steps at any rate
-      if(derived.stepped) {
-        narrow_to_reach(step_width());
-      }
-      double const widest =
-          derived.stepped ? max_sweep_steps * std::max(0.0, step_width()) : std::max(0.0, (derived.rate * usable_band_fraction / 2) - guard);
-      if(derived.span > widest) {
-        derived.span = widest;
-        derived.span_coerced = true;
-      }
-      return {};
-    };
-    Derivation const asked = derived;
-    if(auto const fitted = at_rate(fixed_sample_rate); !fitted.has_value()) {
-      return fitted;
-    }
-    // The floor is that of the window the fixed rate leaves.
-    if(double const floor = lowest_rate_for(derived.center - (derived.span / 2), guard); floor > derived.rate) {
-      derived = asked;
-      return at_rate(floor);
-    }
-    return {};
+    return derive_fixed_rate(derived, guard, rate_bounds);
   }
   if(rate_bounds.has_value() && profile.auto_rate_hz < rate_bounds->max) {
     rate_bounds->max = nearest_permitted(sample_rate_range, profile.auto_rate_hz);
@@ -225,6 +199,37 @@ std::expected<void, std::string> SoapyDevice::derive_rate(Derivation &derived, d
   derived.rate = lowest_rate(sample_rate_range, std::min(f_min, rate_bounds->max));
   if(derived.rate == 0) { // the device reports no usable range
     return std::unexpected{"the window needs a sample rate above the device's range"};
+  }
+  return {};
+}
+
+std::expected<void, std::string> SoapyDevice::derive_fixed_rate(Derivation &derived, double guard, std::optional<Bounds> const &rates) const {
+  auto const at_rate = [&](double wanted) -> std::expected<void, std::string> {
+    derived.rate = nearest_permitted(sample_rate_range, rates.has_value() ? std::min(wanted, rates->max) : wanted);
+    if(derived.rate <= 0) {
+      return std::unexpected{"the fixed sample rate is not usable"};
+    }
+    derived.stepped = tracking(); // a tracking sweep steps at any rate
+    double widest = std::max(0.0, (derived.rate * usable_band_fraction / 2) - guard);
+    if(derived.stepped) {
+      double const step_width = (derived.rate * usable_band_fraction / 2) - lo_distance(derived.rate, guard);
+      narrow_span(derived, bounds_of(frequency_range), std::max(guard, near_lo_strip_hz), step_width);
+      widest = max_sweep_steps * std::max(0.0, step_width);
+    }
+    if(derived.span > widest) {
+      derived.span = widest;
+      derived.span_coerced = true;
+    }
+    return {};
+  };
+  Derivation const asked = derived;
+  if(auto const fitted = at_rate(fixed_sample_rate); !fitted.has_value()) {
+    return fitted;
+  }
+  // The floor is that of the window the fixed rate leaves.
+  if(double const floor = lowest_rate_for(derived.center - (derived.span / 2), guard); floor > derived.rate) {
+    derived = asked;
+    return at_rate(floor);
   }
   return {};
 }

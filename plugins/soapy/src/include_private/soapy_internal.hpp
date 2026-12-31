@@ -310,6 +310,7 @@ private:
   [[nodiscard]] std::expected<Derivation, std::string> derive_with(double center, double span, double rbw, double guard_rbw) const
       RFBENCH_PRE(span >= 0 && rbw > 0);
   [[nodiscard]] std::expected<void, std::string> derive_rate(Derivation &derived, double guard, double rbw_rate) const;
+  [[nodiscard]] std::expected<void, std::string> derive_fixed_rate(Derivation &derived, double guard, std::optional<Bounds> const &rates) const;
   void derive_bandwidth(Derivation &derived) const;
   [[nodiscard]] std::expected<void, std::string> derive_lo(Derivation &derived, double guard) const;
   static void derive_fft_size(Derivation &derived, double enbw, double rbw) RFBENCH_PRE(derived.rate > 0 && enbw > 0 && rbw > 0);
