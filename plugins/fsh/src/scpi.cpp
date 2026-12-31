@@ -78,9 +78,6 @@ constexpr std::size_t disk_number_fields = 2;
 constexpr std::size_t catalog_file_fields = 9;
 
 // FORM REAL,32: the `#4` header with its four digits, the levels, a newline.
-constexpr std::size_t real32_header_bytes = 6;
-constexpr std::size_t real32_data_bytes = 2524;
-constexpr std::size_t real32_reply_bytes = real32_header_bytes + real32_data_bytes + 1;
 
 // `SYST:POW:STAT?` answers 99.1e+36 when no battery is in the FSH.
 constexpr double battery_absent_charge = 9.9e37;
@@ -336,7 +333,6 @@ Result<FshNanSettings> nan_settings_from(std::string_view reply, std::span<std::
   parsed.s_parameter = std::string{parts[nan_s_parameter_field]};
   parsed.tg_level_dbm = numbers[nan_tg_level_number];
   parsed.user_calibration = numbers[nan_user_calibration_number] != 0;
-  parsed.continuous = numbers[8] != 0;
   return parsed;
 }
 

@@ -27,7 +27,7 @@ struct FshOptions {
 
 /**
  * Opens an FSH over a stream the caller chose: the real device through Driver::open, a test through transport::replay. Checks the
- * identity, enters the spectrum analyzer mode, reads all values.
+ * identity and reads all values of the mode it finds.
  *
  * @param stream the byte stream, already recorded when the address asked for it
  * @param host where to log

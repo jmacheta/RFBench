@@ -16,7 +16,6 @@ using namespace rfbench::device;
 
 namespace {
 
-// In one line, which is safe: a factor is selected then.
 // A written mode entry decides, else the copy the plugin holds.
 Mode target_mode_of(Values const &changes, Mode held) {
   for(auto const &entry : changes) {

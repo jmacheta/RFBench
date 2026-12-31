@@ -462,7 +462,6 @@ TEST(Fsh, FshRepliesOfAnotherShapeAreDeviceErrors) {
   EXPECT_EQ(nan_good->s_parameter, "S22");
   EXPECT_DOUBLE_EQ(nan_good->tg_level_dbm, -40);
   EXPECT_FALSE(nan_good->user_calibration);
-  EXPECT_FALSE(nan_good->continuous);
   std::vector<std::string> const nan_bad{
       nan_example + ";0",                // twelve fields
       with_field(nan_example, 1, "x"),   // no number in field 1
