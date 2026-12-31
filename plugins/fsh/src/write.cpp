@@ -62,7 +62,7 @@ std::string FshDevice::check_entry(Schema const &target, Schema const &other, Mo
 // A `.state` entry is validated after the selections it may need. Another point count than the FSH's is accepted without a command:
 // the report carries the count it sweeps.
 void FshDevice::validate_entries(Values const &changes, WriteState &state, bool state_write, Mode in_mode) const {
-  Schema const target = schema_of(in_mode);
+  Schema const target = schema_of(in_mode, true); // the video trigger is judged below, by the span the write ends in
   Schema const other = schema_of(in_mode == Mode::network ? Mode::analyzer : Mode::network);
   auto const check = [&](std::size_t index, bool write_selects) {
     auto const &[id, value] = changes[index];
@@ -86,6 +86,13 @@ void FshDevice::validate_entries(Values const &changes, WriteState &state, bool 
   for(std::size_t const index : deferred) {
     auto const *const number = changes[index].first.starts_with("correction.transducer[1]") ? "1" : "2";
     check(index, state.valid.contains(std::string{"correction.transducer["} + number + "].select"));
+  }
+  if(auto const found = state.valid.find("trigger.source");
+     in_mode == Mode::analyzer && found != state.valid.end() && changes[found->second].second == Value{std::string{"video"}} &&
+     plan_window(changes, state, in_mode).span != 0) {
+    state.results[found->second] = WriteResult{
+        .id = found->first, .outcome = Outcome::rejected, .value = Value{}, .message = "the video trigger works only in zero span"};
+    state.valid.erase(found);
   }
 }
 bool FshDevice::shapes_id(std::string_view id) const {

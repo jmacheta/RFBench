@@ -6,6 +6,7 @@
 
 #include "fsh_parse.hpp"
 #include "fsh_session.hpp"
+#include "rfbench/device/helpers.hpp"
 
 namespace {
 
@@ -212,6 +213,27 @@ TEST(FshState, AReadOfOneValueLeavesTheOtherChangesOfThePanelToBeTold) {
   auto const frames = sink.frames();
   ASSERT_EQ(frames.size(), 1U);
   EXPECT_EQ(frames[0].settings_sequence, sink.changed().back().second);
+}
+
+TEST(FshState, TheVideoTriggerIsOfferedInZeroSpanOnly) {
+  auto state = fake_state();
+  keep_settings(*state);
+  Session session{std::make_unique<FakeFsh>(state)};
+  ASSERT_TRUE(session.ok()) << session.message();
+  auto const offers_video = [&session] {
+    auto const schema = session.device().schema();
+    return std::ranges::contains(find_parameter(schema.parameters, "trigger.source")->choices, std::string{"video"}, &Choice::id);
+  };
+  EXPECT_FALSE(offers_video());
+  auto const both = session.write({{Id{"trigger.source"}, Value{std::string{"video"}}}, {Id{"sweep.span"}, Value{0.0}}});
+  ASSERT_EQ(both.results.size(), 2U);
+  EXPECT_EQ(both.results[0].outcome, Outcome::applied) << both.results[0].message;
+  EXPECT_TRUE(both.schema_changed);
+  EXPECT_TRUE(offers_video());
+  auto const wide =
+      session.write({{Id{"sweep.span"}, Value{1e6}}, {Id{"trigger.source"}, Value{std::string{"video"}}}});
+  ASSERT_EQ(wide.results.size(), 2U);
+  EXPECT_EQ(wide.results[1].outcome, Outcome::rejected);
 }
 
 } // namespace

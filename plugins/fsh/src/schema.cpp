@@ -153,9 +153,16 @@ std::vector<Choice> FshDevice::factor_choices(std::size_t slot) const {
 }
 
 // The choices of unit.power and ref_level follow the selected unit, so a unit change rebuilds the schema.
-Schema FshDevice::schema_of(Mode in_mode) const { return in_mode == Mode::network ? nan_schema() : analyzer_schema(); }
+Schema FshDevice::schema_of(Mode in_mode, bool every_trigger) const {
+  if(in_mode == Mode::network) {
+    return nan_schema();
+  }
+  // The video trigger works only in zero span; one that is held is shown.
+  bool const video = every_trigger || settings.span_hz == 0 || settings.trigger_source == find_scpi(trigger_sources, "video");
+  return analyzer_schema(video);
+}
 
-Schema FshDevice::analyzer_schema() const {
+Schema FshDevice::analyzer_schema(bool video) const {
   Schema schema;
   schema.device_label = "R&S " + model + " (" + firmware + ")";
   auto &out = schema.parameters;
@@ -274,19 +281,26 @@ Schema FshDevice::analyzer_schema() const {
   out.push_back(flag_parameter("sweep_time.auto", "Sweep time auto", "", true, "sweep_time"));
   out.push_back(continuous_parameter());
 
-  out.push_back(choice_parameter("trigger.source", "Trigger source", "spectrum.trigger",
-                                 {Choice{.id = "free_run", .label = "Free run", .tag_value = "free_run"},
-                                  Choice{.id = "external", .label = "External", .tag_value = "external"},
-                                  Choice{.id = "internal", .label = "Internal", .tag_value = "vendor:internal"},
-                                  Choice{.id = "video", .label = "Video", .tag_value = "video"}}));
-  auto trigger_level = real_parameter("trigger.level", "Trigger level", "%", "spectrum.trigger", true);
-  trigger_level.ranges = {Range{.min = 0, .max = 100, .step = 0}};
-  trigger_level.applies_when = AppliesWhen{.id = "trigger.source", .values = {"video"}};
-  out.push_back(std::move(trigger_level));
+  std::vector<Choice> sources = {Choice{.id = "free_run", .label = "Free run", .tag_value = "free_run"},
+                                 Choice{.id = "external", .label = "External", .tag_value = "external"},
+                                 Choice{.id = "internal", .label = "Internal", .tag_value = "vendor:internal"}};
+  if(video) {
+    sources.push_back(Choice{.id = "video", .label = "Video", .tag_value = "video"});
+  }
+  out.push_back(choice_parameter("trigger.source", "Trigger source", "spectrum.trigger", std::move(sources)));
+  if(video) {
+    auto trigger_level = real_parameter("trigger.level", "Trigger level", "%", "spectrum.trigger", true);
+    trigger_level.ranges = {Range{.min = 0, .max = 100, .step = 0}};
+    trigger_level.applies_when = AppliesWhen{.id = "trigger.source", .values = {"video"}};
+    out.push_back(std::move(trigger_level));
+  }
   auto trigger_slope = choice_parameter(
       "trigger.slope", "Trigger slope", "spectrum.trigger",
       {Choice{.id = "rising", .label = "Rising", .tag_value = "rising"}, Choice{.id = "falling", .label = "Falling", .tag_value = "falling"}});
-  trigger_slope.applies_when = AppliesWhen{.id = "trigger.source", .values = {"external", "internal", "video"}};
+  trigger_slope.applies_when = AppliesWhen{.id = "trigger.source", .values = {"external", "internal"}};
+  if(video) {
+    trigger_slope.applies_when->values.emplace_back("video");
+  }
   out.push_back(std::move(trigger_slope));
 
   auto clock = choice_parameter(

@@ -408,8 +408,8 @@ private:
   [[nodiscard]] device::Value value_of_state(device::Id const &id) const;
   [[nodiscard]] device::Values snapshot() const;
   [[nodiscard]] device::Values provenance_now() const;
-  [[nodiscard]] device::Schema schema_of(Mode in_mode) const;
-  [[nodiscard]] device::Schema analyzer_schema() const;
+  [[nodiscard]] device::Schema schema_of(Mode in_mode, bool every_trigger = false) const;
+  [[nodiscard]] device::Schema analyzer_schema(bool video) const;
   [[nodiscard]] device::Schema nan_schema() const;
 
   // write.cpp, commands.cpp

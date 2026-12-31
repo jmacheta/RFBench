@@ -1542,11 +1542,6 @@
           "id": "internal",
           "label": "Internal",
           "tag_value": "vendor:internal"
-        },
-        {
-          "id": "video",
-          "label": "Video",
-          "tag_value": "video"
         }
       ],
       "columns": [],
@@ -1568,38 +1563,8 @@
       "applies_when": {
         "id": "trigger.source",
         "values": [
-          "video"
-        ]
-      },
-      "auto_of": "",
-      "choices": [],
-      "columns": [],
-      "description": "",
-      "group": "",
-      "id": "trigger.level",
-      "label": "Trigger level",
-      "log_scale": false,
-      "ranges": [
-        {
-          "max": 100.0,
-          "min": 0.0,
-          "step": 0.0
-        }
-      ],
-      "shapes_data": true,
-      "tag": "spectrum.trigger",
-      "type": "real",
-      "unit": "%"
-    },
-    {
-      "access": "read_write",
-      "allowed": [],
-      "applies_when": {
-        "id": "trigger.source",
-        "values": [
           "external",
-          "internal",
-          "video"
+          "internal"
         ]
       },
       "auto_of": "",

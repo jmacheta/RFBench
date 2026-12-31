@@ -151,7 +151,7 @@ describe("the chips of the plugins' schemas", () => {
     // The GPS receiver first.
     expect(chip("sweep")?.parameterIds).toEqual(["sweep_time", "sweep_time.auto"]);
     expect(chip("sweep")?.actionIds).toEqual([]); // the card's Single runs it
-    expect(chip("trigger")?.parameterIds).toEqual(["trigger.source", "trigger.level", "trigger.slope"]);
+    expect(chip("trigger")?.parameterIds).toEqual(["trigger.source", "trigger.slope"]);
     expect(chip("setup")?.parameterIds).toEqual(["max_input_level", "clock.source", "options", "power_source", "battery_percent"]);
     expect(chip("position")?.parameterIds).toEqual(["gps.receiver", "position.latitude", "position.longitude", "position.altitude", "position.fix", "position.satellites", "gps.correction"]);
     expect(chip("markers")?.actionIds).toEqual(["frequency_counter", "noise_marker", "ndb_down"]);

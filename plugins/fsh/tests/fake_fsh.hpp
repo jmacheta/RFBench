@@ -140,6 +140,9 @@ inline bool out_of_range(std::string const &name, std::string const &value) {
                                                                        {"SOUR:TG:POW", {-40, 0}},
                                                                        {"FREQ:SPAN", {0, 20e9}},
                                                                        {"INP:IMP", {50, 75}}};
+  if(name == "FREQ:SPAN" && std::stod(value) > 0 && std::stod(value) < 10) {
+    return true;
+  }
   auto const found = limits.find(name);
   return found != limits.end() && (std::stod(value) < found->second.first || std::stod(value) > found->second.second);
 }
@@ -295,11 +298,23 @@ public:
     if(name == "FREQ:STAR" && state->mode == "NAN" && std::stod(value) < 100e3) {
       return "-222,\"Data out of range\"";
     }
+    if(name == "TRIG:SOUR" && value == "VID" && span_above_zero()) {
+      return "-221,\"Settings conflict\"";
+    }
     if(name == "UNIT:POW" && !std::ranges::contains(std::initializer_list<std::string_view>{"DBM", "DBUV", "DBMV", "V", "W"}, value) &&
        !transducer_selected()) {
       return "-221,\"Settings conflict\"";
     }
     return "";
+  }
+
+  [[nodiscard]] bool span_above_zero() const {
+    auto const held = state->held.find(state->mode);
+    if(held == state->held.end()) {
+      return false;
+    }
+    auto const span = held->second.find("FREQ:SPAN");
+    return span != held->second.end() && std::stod(span->second) > 0;
   }
 
   [[nodiscard]] bool transducer_selected() const {
@@ -336,7 +351,7 @@ public:
       return true;
     }
     auto const blank = line.find(' ');
-    if(blank == std::string::npos) {
+    if(blank == std::string::npos || line.starts_with("INST ")) { // else the old mode's INST? answers the new one
       return false;
     }
     std::string name = line.substr(0, blank);

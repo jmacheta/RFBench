@@ -1876,7 +1876,7 @@ constexpr char const *marker_save_query_text =
 
 // In the hardware test's order.
 TEST(Fsh, AnFshWritesAndReadsBackTheMinorSettings) {
-  Session session{"AFshWritesAndReadsBackTheMinorSettings"};
+  Session session{"AFshWritesAndReadsBackTheMinorSettings.video"}; // the video trigger held, so its level is offered
   ASSERT_TRUE(session.ok()) << session.message();
   std::vector<Id> const wanted{Id{"freq.offset"}, Id{"sweep.center_step"}, Id{"display.ref_position"}, Id{"display.scale"}, Id{"trigger.level"}};
   auto const found = session.read(wanted);
@@ -2365,7 +2365,7 @@ struct TenSeconds {
   void phase2() {
     pause(32);
     auto const values = session.read();
-    EXPECT_EQ(values.size(), 49U); // every readable id of the mode
+    EXPECT_EQ(values.size(), 48U); // every readable id of the mode
     EXPECT_EQ(frame().size(), 1U);
   }
   // A write of rbw during the sweep: its report and the next frames.
