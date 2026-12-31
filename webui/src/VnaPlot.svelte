@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { viewLabel } from "./lib/views";
   import { vnaScene, type VnaScene } from "./lib/vna_scene";
   import { drawLimitArt, drawMarkerLines, drawTimeArt } from "./lib/vna_layers";
   import type { TileExports } from "./tile_ops";
@@ -52,6 +53,7 @@
   const colorOf = (line: Line): string => `--uplot-trace-${line.color}`;
   const channels = $derived(stream.channels ?? []);
   const shown = $derived(tileChannels(view, settings, channels));
+  const plotName = $derived(`${viewLabel(view)} ${shown.map((id) => id.toUpperCase()).join(" ")} plot`);
   const unwrap = $derived(settings.unwrap === true);
   const schema = $derived(session.schema as SchemaJson);
 
@@ -419,7 +421,7 @@
       data-stream={stream.id}
       data-stale={stale ? "true" : "false"}
       role="application"
-      aria-label={format === "time" ? `${view} plot` : `${view} plot; the arrow keys move the marker`}
+      aria-label={format === "time" ? plotName : `${plotName}; the arrow keys move the marker`}
       tabindex="0"
       title={format === "time" ? undefined : key_help}
       onpointerdown={gestures.onPointerDown}

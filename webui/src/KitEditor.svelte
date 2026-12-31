@@ -1,4 +1,5 @@
 <script lang="ts">
+  import FileButton from "./FileButton.svelte";
   import { downloadBlob } from "./lib/download";
   import { errorMessage } from "./lib/format";
   import { fields, formOf, kitOf, standard_names, type Kit, type StandardName } from "./lib/kit";
@@ -14,7 +15,6 @@
   // svelte-ignore state_referenced_locally
   let form = $state(formOf(named(start)));
   let message = $state<string | null>(null);
-  let fileInput = $state<HTMLInputElement | null>(null);
 
   function pick(name: string): void {
     edited = name;
@@ -67,18 +67,22 @@
 
   function importKit(file: File): void {
     void attempt(async () => {
-      const kit: unknown = JSON.parse(await file.text());
+      const text = await file.text();
+      let kit: unknown;
+      try {
+        kit = JSON.parse(text);
+      } catch {
+        throw new Error("Not a calibration kit file.");
+      }
       await store(kit);
       form = formOf(kit as Kit);
     });
   }
 
-  function takeFile(standard: StandardName, input: HTMLInputElement): void {
-    const file = input.files?.[0];
-    input.value = "";
-    if (file !== undefined) {
-      void file.text().then((text) => (form.standards[standard].touchstone = text));
-    }
+  function takeFile(standard: StandardName, file: File): void {
+    void attempt(async () => {
+      form.standards[standard].touchstone = await file.text();
+    });
   }
 </script>
 
@@ -99,7 +103,7 @@
         {#each fields[standard] as [key, label] (key)}
           <label>{label} <input type="text" inputmode="decimal" placeholder="ideal" bind:value={form.standards[standard].values[key]} /></label>
         {/each}
-        <label>Touchstone file instead <input type="file" accept={standard === "through" ? ".s2p" : ".s1p"} onchange={(event) => takeFile(standard, event.currentTarget)} /></label>
+        <FileButton label="Touchstone file instead" accept={standard === "through" ? ".s2p" : ".s1p"} onFile={(file) => takeFile(standard, file)}>Touchstone file…</FileButton>
       {:else}
         <span>From a Touchstone file.</span>
         <button onclick={() => (form.standards[standard].touchstone = null)}>Use the model</button>
@@ -119,21 +123,7 @@
       <button disabled={edited === ""} onclick={() => (deleting = edited)}>Delete kit</button>
     {/if}
     <button disabled={edited === ""} title="The saved kit as one file" onclick={exportKit}>Export</button>
-    <button onclick={() => fileInput?.click()}>Import…</button>
-    <input
-      hidden
-      bind:this={fileInput}
-      type="file"
-      accept="application/json,.json"
-      aria-label="Kit file"
-      onchange={(event) => {
-        const file = event.currentTarget.files?.[0];
-        event.currentTarget.value = "";
-        if (file !== undefined) {
-          importKit(file);
-        }
-      }}
-    />
+    <FileButton label="Kit file" accept="application/json,.json" onFile={importKit}>Import…</FileButton>
   </div>
 </section>
 

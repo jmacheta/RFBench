@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { viewLabel } from "./lib/views";
   import { drawPlane, geometry, type PlaneLine } from "./lib/smith_chart";
   import { isLeftOut } from "./lib/picture_mode";
   import type { TileExports } from "./tile_ops";
@@ -306,7 +307,7 @@
       data-stream={stream.id}
       data-channel={channel}
       role="application"
-      aria-label={`${view} chart; the arrow keys move the marker`}
+      aria-label={`${viewLabel(view)} ${channel.toUpperCase()} chart; the arrow keys move the marker`}
       tabindex="0"
       title={key_help}
       onpointerdown={onPointerDown}

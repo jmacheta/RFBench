@@ -1,4 +1,5 @@
 <script lang="ts">
+  import FileButton from "./FileButton.svelte";
   import { getContext, tick, untrack } from "svelte";
   import { encodeFile } from "./lib/download";
   import LevelCurve from "./LevelCurve.svelte";
@@ -71,8 +72,14 @@
     if (lossFile === null && (lossDb === null || lossDb < 0)) {
       return "Enter the loss between the generator and the receiver in dB (0 for none), or choose an S2P file.";
     }
-    if ((level.trim() !== "" && levelDbm === null) || (start.trim() !== "" && startHz === null) || (stop.trim() !== "" && stopHz === null)) {
-      return "A field does not hold a number.";
+    const typed = [
+      { name: "Level", text: level, value: levelDbm },
+      { name: "Start", text: start, value: startHz },
+      { name: "Stop", text: stop, value: stopHz },
+    ];
+    const bad = typed.find((field) => field.text.trim() !== "" && field.value === null);
+    if (bad !== undefined) {
+      return `${bad.name}: not a number`;
     }
     if (source === "manual" && (startHz === null || stopHz === null)) {
       return "A generator set by hand needs a start and a stop frequency.";
@@ -225,9 +232,9 @@
         <label><input type="radio" name="level-source" checked={source === "file"} onchange={() => (source = "file")} /> A file: CSV of Hz,dB or an exported calibration</label>
       </fieldset>
       {#if source === "file"}
-        <label class="file">Calibration file
-          <input type="file" accept=".json,.csv,text/csv,application/json" onchange={(event) => { const file = event.currentTarget.files?.[0]; event.currentTarget.value = ""; if (file !== undefined) { importFile(file); } }} />
-        </label>
+        <div class="file">Calibration file
+          <FileButton label="Calibration file" accept=".json,.csv,text/csv,application/json" onFile={importFile}>Choose…</FileButton>
+        </div>
         <p class="dim">CSV: Hz,dB. Applies to the current receiver, antenna and gains.</p>
       {/if}
       <div class="bar">
@@ -250,9 +257,9 @@
       <div class="grid">
         <label for="level-loss">Loss (dB)</label>
         <input id="level-loss" type="text" inputmode="decimal" bind:value={loss} disabled={lossFile !== null} />
-        <label for="level-s2p">or S2P file</label>
+        <span>or</span>
         <span>
-          <input id="level-s2p" type="file" accept=".s2p" onchange={(event) => { const file = event.currentTarget.files?.[0]; event.currentTarget.value = ""; if (file !== undefined) { void attempt(async () => (lossFile = { name: file.name, base64: await encodeFile(file) })); } }} />
+          <FileButton label="or S2P file" accept=".s2p" onFile={(file) => attempt(async () => (lossFile = { name: file.name, base64: await encodeFile(file) }))}>S2P file…</FileButton>
           {#if lossFile !== null}
             {lossFile.name} <button onclick={() => (lossFile = null)}>Remove</button>
           {/if}
@@ -271,7 +278,8 @@
         <input id="level-name" type="text" bind:value={name} />
       </div>
       {#if problem !== null}
-        <p role="alert">{problem}</p>
+        <!-- not an alert before the loss was typed -->
+        <p role={!input.both && lossFile === null && loss.trim() === "" ? undefined : "alert"}>{problem}</p>
       {/if}
       {#if run !== null && run.check}
         {#if checked === null}

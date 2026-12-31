@@ -53,7 +53,7 @@
     {#if active && status !== null}
       <span class="progress" role="status">
         <span class="dot"></span>
-        Recording {bytes(status.bytes)}, {seconds(status.seconds)} of {status.limit_bytes !== undefined ? bytes(status.limit_bytes) : seconds(status.limit_seconds ?? 0)}{status.gaps > 0 ? `, ${status.gaps} gaps` : ""}
+        Recording {bytes(status.bytes)}, {seconds(status.seconds)} of {status.limit_bytes !== undefined ? bytes(status.limit_bytes) : seconds(status.limit_seconds ?? 0)}{status.gaps > 0 ? `, gaps: ${status.gaps}` : ""}
       </span>
       <button onclick={stop}>Stop recording</button>
     {:else}
@@ -70,7 +70,7 @@
         <span class="what">{typed.ok ? "Above 0" : typed.reason}</span>
       {/if}
       {#if status !== null}
-        <span class="ended" role="status">{status.name}: {status.reason}, {bytes(status.bytes)}{status.gaps > 0 ? `, ${status.gaps} gaps` : ""}</span>
+        <span class="ended" role="status">{status.name}: {status.reason}, {bytes(status.bytes)}{status.gaps > 0 ? `, gaps: ${status.gaps}` : ""}</span>
         <button aria-label="Open the recording {status.name}" title="Plays it back as a device" onclick={() => void openRecording(status.name)}>Open</button>
       {/if}
     {/if}

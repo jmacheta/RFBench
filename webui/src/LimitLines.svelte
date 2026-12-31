@@ -17,6 +17,7 @@
   const channels = $derived(traceStreams(session.schema).find((candidate) => candidate.id === stream)?.channels ?? []);
   const header = $derived(frame === null ? null : measureOfFrame(frame));
   // The edge unit until a frame arrives.
+  const hasRefLevel = $derived((session.schema?.parameters ?? []).some((parameter) => parameter.tag === "spectrum.ref_level"));
   const pointUnit = $derived(frame?.header.x.unit ?? session.schema?.parameters?.find((parameter) => parameter.tag === "spectrum.start")?.unit ?? "Hz");
   const edges = (): [number, number] => windowEdges(session.schema, session.values, frame);
   const limits = $derived(settings.limits ?? []);
@@ -160,7 +161,9 @@
                   onchange={(event) => refer(line, { reference: event.currentTarget.value })}
                 >
                   <option value="">None</option>
-                  <option value="ref_level">Reference level</option>
+                  {#if hasRefLevel || (line.relative === true && (line.reference ?? "ref_level") === "ref_level")}
+                    <option value="ref_level">Reference level</option>
+                  {/if}
                   {#each measure.of(stream).markers as marker (marker.id)}
                     <option value={marker.id}>{marker.id}</option>
                   {/each}

@@ -29,7 +29,7 @@ test("the response is measured, kept as a reference and exported; the level run 
   await box.getByLabel("Stop").fill("1G");
   // What cannot be read is not replaced by the range both devices share.
   await box.getByLabel("Start", { exact: true }).fill("900 MHzz");
-  await expect(box.getByRole("alert")).toHaveText("A field does not hold a number.");
+  await expect(box.getByRole("alert")).toHaveText("Start: not a number");
   await expect(box.getByRole("button", { name: "Start" })).toBeDisabled();
   await box.getByLabel("Start", { exact: true }).fill("100M");
   await box.getByLabel("Generator level").fill("-50");

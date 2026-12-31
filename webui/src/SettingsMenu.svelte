@@ -1,4 +1,5 @@
 <script lang="ts">
+  import FileButton from "./FileButton.svelte";
   import Popup from "./Popup.svelte";
   import type { SchemeChoice } from "./lib/theme";
 
@@ -15,7 +16,6 @@
   } = $props();
 
   const scheme_choices: SchemeChoice[] = ["auto", "light", "dark"];
-  let fileInput = $state<HTMLInputElement | null>(null);
   const id = $props.id();
 </script>
 
@@ -30,15 +30,7 @@
     {#if onExport !== undefined && onImport !== undefined}
       <hr />
       <button onclick={() => { close(); onExport(); }}>Export layout</button>
-      <button onclick={() => fileInput?.click()}>Import layout</button>
-      <input bind:this={fileInput} type="file" accept="application/json,.json" hidden aria-label="Layout file" onchange={(event) => {
-        const file = event.currentTarget.files?.[0];
-        event.currentTarget.value = "";
-        if (file !== undefined) {
-          close();
-          onImport(file);
-        }
-      }} />
+      <FileButton label="Layout file" accept="application/json,.json" onFile={(file) => { close(); onImport(file); }}>Import layout</FileButton>
     {/if}
   {/snippet}
 </Popup>

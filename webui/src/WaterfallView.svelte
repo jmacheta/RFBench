@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Popup from "./Popup.svelte";
   import QuantityField from "./QuantityField.svelte";
   import { channelLabel } from "./lib/views";
   import { getContext, onMount } from "svelte";
@@ -58,6 +59,7 @@
   let observer: ResizeObserver | null = null;
   const tileId = getContext<string>("tileId");
   let open = $state(false);
+  let popup = $state<ReturnType<typeof Popup> | undefined>(undefined);
   type Hover = { index: number; x: number; y: number; flipX: boolean; flipY: boolean; text: string };
   let hover = $state<Hover | null>(null);
   // The readout follows the rows that scroll under it.
@@ -293,7 +295,7 @@
   function onBarClick(event: MouseEvent): void {
     // A drag ends in a click too; detail 0 is the keyboard.
     if (event.detail === 0 || barDrag === null || !barDrag.moved) {
-      open = true;
+      popup?.open();
     }
     barDrag = null;
   }
@@ -301,7 +303,7 @@
   function onBarMenu(event: MouseEvent): void {
     event.preventDefault();
     void barMenu?.show({ x: event.clientX, y: event.clientY }, [
-      { label: "Set colour scale…", run: () => (open = true) },
+      { label: "Set colour scale…", run: () => popup?.open() },
       { label: "Fit colour scale once", run: fitOnce },
       { label: "Reset colour scale", run: () => onSettings({ follow: true }) },
     ], event.currentTarget as HTMLElement);
@@ -378,42 +380,44 @@
 <div class="waterfall" data-stale={stale ? "true" : "false"} style:--left="{plot_axis_size + plot_label_size}px" style:--right="{plot_padding_right}px">
   <div class="caption">
     <span>{stream.label === undefined || stream.label === "" ? stream.id : stream.label}</span>
-    <button class="display-button" aria-expanded={open} onclick={() => (open = !open)}>Display</button>
+    <Popup bind:this={popup} label="Waterfall display settings" text="Display" attributes={{ class: "display-button", "aria-expanded": open }} onopen={(shown) => (open = shown)}>
+      {#snippet children()}
+        <div class="settings">
+          <label class="check">
+            <input type="checkbox" checked={display.follow} onchange={(event) => onSettings({ follow: event.currentTarget.checked })} />
+            Follow level axis
+          </label>
+          <label>
+            Floor
+            <QuantityField id="wf-{tileId}-{stream.id}-floor" label="Floor" value={ends.fixed.min} unit={levelUnit} step="1" disabled={display.follow} check={(value) => (value < ends.fixed.max ? "" : "not below the ceiling")} onSet={(min) => setScale({ min, max: ends.fixed.max })} />
+          </label>
+          <label>
+            Ceiling
+            <QuantityField id="wf-{tileId}-{stream.id}-ceiling" label="Ceiling" value={ends.fixed.max} unit={levelUnit} step="1" disabled={display.follow} check={(value) => (value > ends.fixed.min ? "" : "not above the floor")} onSet={(max) => setScale({ min: ends.fixed.min, max })} />
+          </label>
+          <label>
+            Palette
+            <select value={display.palette} onchange={(event) => onSettings({ palette: event.currentTarget.value })}>
+              {#each Object.keys(palettes) as id (id)}
+                <option value={id}>{palette_labels[id]}</option>
+              {/each}
+            </select>
+          </label>
+          <label>
+            Rows
+            <input type="number" min={rows_limits.min} max={rows_limits.max} value={display.rows} onchange={(event) => setRows(event.currentTarget.value)} />
+          </label>
+          <button onclick={fitOnce}>Fit once</button>
+        </div>
+      {/snippet}
+    </Popup>
   </div>
-  {#if open}
-    <div class="popup" role="group" aria-label="Waterfall display settings">
-      <label class="check">
-        <input type="checkbox" checked={display.follow} onchange={(event) => onSettings({ follow: event.currentTarget.checked })} />
-        Follow level axis
-      </label>
-      <label>
-        Floor
-        <QuantityField id="wf-{tileId}-{stream.id}-floor" label="Floor" value={ends.fixed.min} unit={levelUnit} step="1" disabled={display.follow} check={(value) => (value < ends.fixed.max ? "" : "not below the ceiling")} onSet={(min) => setScale({ min, max: ends.fixed.max })} />
-      </label>
-      <label>
-        Ceiling
-        <QuantityField id="wf-{tileId}-{stream.id}-ceiling" label="Ceiling" value={ends.fixed.max} unit={levelUnit} step="1" disabled={display.follow} check={(value) => (value > ends.fixed.min ? "" : "not above the floor")} onSet={(max) => setScale({ min: ends.fixed.min, max })} />
-      </label>
-      <label>
-        Palette
-        <select value={display.palette} onchange={(event) => onSettings({ palette: event.currentTarget.value })}>
-          {#each Object.keys(palettes) as id (id)}
-            <option value={id}>{palette_labels[id]}</option>
-          {/each}
-        </select>
-      </label>
-      <label>
-        Rows
-        <input type="number" min={rows_limits.min} max={rows_limits.max} value={display.rows} onchange={(event) => setRows(event.currentTarget.value)} />
-      </label>
-      <button onclick={fitOnce}>Fit once</button>
-    </div>
-  {/if}
   <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
   <div
     class="stack"
     class:multi
     role="group"
+    aria-label="Waterfall"
     bind:this={stack}
     style:--wf-min="{waterfall_min_height}px"
     oncontextmenu={onContextMenu}
@@ -486,32 +490,22 @@
     color: var(--text);
     flex: none;
   }
-  .display-button {
+  .caption :global(.display-button) {
     font-size: 0.85em;
     padding: 0.05rem 0.5rem;
   }
-  .popup {
-    position: absolute;
-    right: 0;
-    top: 1.6rem;
-    z-index: 5;
+  .settings {
     display: flex;
     flex-direction: column;
-    gap: 0.3rem;
-    background: var(--surface-2);
-    border: 1px solid var(--accent);
-    border-radius: var(--radius);
-    padding: 0.4rem;
-    min-width: 12rem;
-    color: var(--text);
+    gap: var(--gap);
   }
-  .popup label {
+  .settings label {
     display: flex;
     justify-content: space-between;
     align-items: center;
     gap: 0.5rem;
   }
-  .popup input {
+  .settings input {
     width: 6rem;
   }
   .stack {

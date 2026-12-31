@@ -54,7 +54,8 @@
       return "Enter Start and Stop.";
     }
     if (request.start === null || request.stop === null || request.points === null || request.settle === null || request.fixed === null) {
-      return "A field does not hold a number.";
+      const names = { start: "Start", stop: "Stop", points: "Points", settle: "Settle", fixed: sweep === "frequency" ? "Level" : "Frequency" };
+      return `${Object.entries(names).find(([key]) => request[key as keyof typeof names] === null)![1]}: not a number`;
     }
     return request.start < request.stop ? null : "Start is not below Stop.";
   });

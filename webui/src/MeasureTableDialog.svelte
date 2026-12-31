@@ -1,4 +1,6 @@
 <script lang="ts">
+  import FileButton from "./FileButton.svelte";
+  import { errorMessage } from "./lib/format";
   import { downloadBlob } from "./lib/download";
   import { formatSI, numberText, parseQuantity } from "./lib/format";
   import { columnApplies, nextRow, unitOf, type Field, type Span, type TableRow } from "./lib/measurement";
@@ -34,7 +36,6 @@
   const one = $derived(table.label.replace(/s$/, "").toLowerCase());
   const full = $derived(rows.length >= (table.max_rows ?? Infinity));
   let dialog = $state<HTMLDialogElement | null>(null);
-  let fileInput = $state<HTMLInputElement | undefined>(undefined);
   let error = $state("");
 
   const download = (format: "json" | "csv"): void =>
@@ -96,17 +97,16 @@
     set(index, next);
   }
 
-  async function importRows(input: HTMLInputElement): Promise<void> {
-    const file = input.files?.[0];
-    input.value = "";
-    if (file === undefined) {
-      return;
-    }
-    const parsed = parseTable(table, await file.text());
-    if (typeof parsed === "string") {
-      error = parsed;
-    } else {
-      put(parsed);
+  async function importRows(file: File): Promise<void> {
+    try {
+      const parsed = parseTable(table, await file.text());
+      if (typeof parsed === "string") {
+        error = parsed;
+      } else {
+        put(parsed);
+      }
+    } catch (reason) {
+      error = errorMessage(reason);
     }
   }
 </script>
@@ -188,10 +188,9 @@
       <label class="more"><input type="checkbox" bind:checked={more} /> More columns</label>
     {/if}
     {#if files}
-      <button onclick={() => fileInput?.click()}>Import</button>
+      <FileButton label="Table file" accept=".json,.csv" onFile={importRows}>Import</FileButton>
       <button onclick={() => download("json")}>Export JSON</button>
       <button onclick={() => download("csv")}>Export CSV</button>
-      <input bind:this={fileInput} type="file" accept=".json,.csv" aria-label="Table file" hidden onchange={(event) => void importRows(event.currentTarget)} />
     {/if}
     <span class="spacer"></span>
     <button onclick={() => dialog?.close()}>Close</button>
