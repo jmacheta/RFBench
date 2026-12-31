@@ -106,5 +106,21 @@ TEST_F(Rsa, ARefusedZeroSpanPutsTheSpanBack) {
   }
 }
 
+TEST_F(Rsa, TheReferenceLevelIsInDbmWhereTheUnitIsNotOffered) {
+  open();
+  written({{Id{"unit.power"}, Value{std::string{"V"}}}});
+  for(std::string const mode : {"iq", "dpx"}) {
+    SCOPED_TRACE(mode);
+    written(mode_write(mode));
+    EXPECT_EQ(parameter_of(dev().schema(), "ref_level")->unit, "dBm");
+    auto const report = written({{Id{"ref_level"}, Value{-10.0}}});
+    EXPECT_EQ(result_for(report, "ref_level").outcome, Outcome::applied) << result_for(report, "ref_level").message;
+    EXPECT_EQ(fake().reference, -10.0);
+    EXPECT_EQ(real(values({"ref_level"}), "ref_level"), -10.0);
+  }
+  written(mode_write("analyzer"));
+  EXPECT_EQ(parameter_of(dev().schema(), "ref_level")->unit, "V");
+}
+
 } // namespace
 } // namespace rsa_test

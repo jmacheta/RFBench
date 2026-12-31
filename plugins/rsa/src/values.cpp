@@ -39,7 +39,7 @@ RsaDevice::Reading const *RsaDevice::reading_of(std::string_view id) {
       {.id = "vbw.enabled", .groups = settings_group, .held = [](Dev const &dev) { return Value{dev.read_back.settings.enableVBW}; }},
       {.id = "unit.power", .groups = settings_group, .held = [](Dev const &dev) { return Value{name_of(units, dev.read_back.settings.verticalUnit)}; }},
       {.id = "window", .groups = settings_group, .held = [](Dev const &dev) { return Value{name_of(windows, dev.read_back.settings.window)}; }},
-      {.id = "ref_level", .groups = reference_group, .held = [](Dev const &dev) { return Value{from_dbm(dev.read_back.reference_dbm, dev.read_back.settings.verticalUnit)}; }},
+      {.id = "ref_level", .groups = reference_group, .held = [](Dev const &dev) { return Value{from_dbm(dev.read_back.reference_dbm, dev.level_unit(dev.read_back.settings.verticalUnit))}; }},
       {.id = "display.range", .groups = 0, .held = [](Dev const &dev) { return Value{dev.display_range_db}; }},
       {.id = "attenuation.auto", .groups = attenuation_auto_group, .held = [](Dev const &dev) { return Value{dev.read_back.auto_attenuation}; }},
       {.id = "attenuation", .groups = attenuation_group, .held = [](Dev const &dev) { return Value{dev.read_back.attenuation_db}; }},

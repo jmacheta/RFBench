@@ -237,10 +237,10 @@ Schema RsaDevice::build_schema() const {
                    Access::read_write, "", true, "spectrum.level_unit");
   add_choices(unit, units);
   list.push_back(std::move(unit));
-  auto const level_unit = read_back.settings.verticalUnit;
+  auto const reference_unit = level_unit(read_back.settings.verticalUnit);
   auto reference = make("ref_level", "Reference level", "the top of the input range; alone it barely moves the noise floor.", Type::real,
-                        Access::read_write, name_of(units, level_unit), true, "spectrum.ref_level");
-  reference.ranges = {Range{.min = from_dbm(min_ref_level_dbm, level_unit), .max = from_dbm(max_ref_level_dbm, level_unit), .step = 0}};
+                        Access::read_write, name_of(units, reference_unit), true, "spectrum.ref_level");
+  reference.ranges = {Range{.min = from_dbm(min_ref_level_dbm, reference_unit), .max = from_dbm(max_ref_level_dbm, reference_unit), .step = 0}};
   list.push_back(std::move(reference));
   auto display_range = make("display.range", "Display range", "the level span from the reference level down.", Type::real, Access::read_write, "dB",
                             false, "spectrum.display_range");

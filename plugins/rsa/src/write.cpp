@@ -267,7 +267,7 @@ WriteReport RsaDevice::build_report(Values const &changes, WriteState const &sta
     if(rejection.has_value()) {
       result.outcome = Outcome::rejected;
       result.message = rejection.value();
-    } else if(coerced_window || !same_as_requested(id, requested, result.value, unit_is_linear(read_back.settings.verticalUnit))) {
+    } else if(coerced_window || !same_as_requested(id, requested, result.value, unit_is_linear(level_unit(read_back.settings.verticalUnit)))) {
       // The entries of a coerced window report the window the library holds, whatever the read-back equality would say.
       result.outcome = Outcome::coerced;
     } else {

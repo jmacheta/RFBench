@@ -255,6 +255,10 @@ private:
   [[nodiscard]] static Reading const *reading_of(std::string_view id);
   [[nodiscard]] static GroupFlags groups_of(std::string_view id);
   [[nodiscard]] device::Value value_of(device::Id const &id) const;
+  /** The unit of `ref_level`: `held` in the analyzer, else dBm as the frames of the other modes. */
+  [[nodiscard]] v::SpectrumVerticalUnits level_unit(v::SpectrumVerticalUnits held) const {
+    return mode == Mode::analyzer ? held : v::SpectrumVerticalUnit_dBm;
+  }
 
   // schema.cpp
   void add_reference_parameters(std::vector<device::Parameter> &list) const;
@@ -279,7 +283,7 @@ private:
   [[nodiscard]] std::string check_entry(device::Id const &id, device::Value const &value, std::size_t index, WriteState &state);
   [[nodiscard]] std::string check_stream_entry(device::Id const &id, device::Value const &value, std::size_t index, WriteState &state) const;
   [[nodiscard]] std::string check_settings_entry(device::Id const &id, device::Value const &value, std::size_t index, WriteState &state) const;
-  [[nodiscard]] static std::string check_setter_entry(Setter const &setter, device::Value const &value, std::size_t index, WriteState &state);
+  [[nodiscard]] std::string check_setter_entry(Setter const &setter, device::Value const &value, std::size_t index, WriteState &state) const;
   [[nodiscard]] static std::string check_trace_entry(device::Id const &id, device::Value const &value, std::size_t index, WriteState &state);
   [[nodiscard]] static std::string check_generator_entry(device::Id const &id, device::Value const &value, std::size_t index, WriteState &state);
   static void check_plugin_entry(device::Id const &id, device::Value const &value, std::size_t index, WriteState &state);

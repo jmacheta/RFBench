@@ -205,7 +205,7 @@ void RsaDevice::check_plugin_entry(Id const &id, Value const &value, std::size_t
   }
 }
 
-std::string RsaDevice::check_setter_entry(Setter const &setter, Value const &value, std::size_t index, WriteState &state) {
+std::string RsaDevice::check_setter_entry(Setter const &setter, Value const &value, std::size_t index, WriteState &state) const {
   double number = 0;
   if(auto const *const flag = std::get_if<bool>(&value); flag != nullptr) {
     number = *flag ? 1 : 0;
@@ -220,10 +220,11 @@ std::string RsaDevice::check_setter_entry(Setter const &setter, Value const &val
   }
   if(setter.id == "ref_level") {
     // The value is in the unit the working state holds; the API takes dBm.
-    if(unit_is_linear(state.settings.verticalUnit) && !(number > 0)) {
-      return "the reference level must be above 0 in " + name_of(units, state.settings.verticalUnit);
+    auto const unit = level_unit(state.settings.verticalUnit);
+    if(unit_is_linear(unit) && !(number > 0)) {
+      return "the reference level must be above 0 in " + name_of(units, unit);
     }
-    number = std::clamp(to_dbm(number, state.settings.verticalUnit), min_ref_level_dbm, max_ref_level_dbm);
+    number = std::clamp(to_dbm(number, unit), min_ref_level_dbm, max_ref_level_dbm);
   } else if(setter.id == "attenuation.auto") {
     state.auto_attenuation = number != 0;
   } else if(setter.id == "attenuation" && state.auto_attenuation) { // a value written while auto is on turns it off
