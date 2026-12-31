@@ -29,12 +29,12 @@ Action action(std::string_view id, std::string_view label, std::string_view desc
 } // namespace
 
 Parameter SiglentDevice::parameter_for(Setting const &setting) const {
-  std::string const now = held_text(setting.id);
+  std::string const now = held_text(held, setting.id);
   Parameter parameter = scpi::parameter_of(setting, setting.unit == level_unit ? unit() : setting.unit, now);
   if(setting.tag == "spectrum.trace_mode" && now != trace_off) {
     std::erase_if(parameter.choices, [](Choice const &choice) { return choice.id == trace_off; });
   }
-  if(setting.id == "rbw" && held_text("rbw.filter") == "emi") {
+  if(setting.id == "rbw" && held_text(held, "rbw.filter") == "emi") {
     parameter.allowed = {200, 9e3, 120e3, 1e6}; // NOLINT(readability-magic-numbers) the bandwidths of CISPR 16
   }
   return parameter;

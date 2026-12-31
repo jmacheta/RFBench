@@ -8,6 +8,8 @@
 #include <thread>
 #include <tuple>
 
+#include "rfbench/transport/contract.hpp"
+
 namespace rfbench::plugins::siglent {
 
 using namespace rfbench::device;
@@ -23,7 +25,7 @@ constexpr double unknown = std::numeric_limits<double>::quiet_NaN();
 } // namespace
 
 Result<void> SiglentDevice::acquire(Sink &sink) {
-  Current const running{*this, sink};
+  ProgressScope const running{current, sink};
   for(;;) {
     if(auto const stop = sink.stop_requested(); stop != StopReason::none) {
       if(stop == StopReason::idle && !(pending.has_value() && pending->single)) {
@@ -67,7 +69,7 @@ Result<void> SiglentDevice::look_for_changes(Sink &sink) {
 
 void SiglentDevice::tell(Sink &sink) {
   news_due = false;
-  News news = take_news();
+  auto news = take_news();
   if(!news.values.empty()) {
     sink.changed(std::move(news.values), sequence);
   }
@@ -77,8 +79,8 @@ void SiglentDevice::tell(Sink &sink) {
 }
 
 double SiglentDevice::expected_seconds() const {
-  bool const waits = held_text("trigger.source") != "free_run";
-  return measures_network() || waits ? unknown : held_number("sweep_time", unknown) * std::max(1.0, held_number("sweep.count", 1));
+  bool const waits = held_text(held, "trigger.source") != "free_run";
+  return measures_network() || waits ? unknown : held_number(held, "sweep_time", unknown) * std::max(1.0, held_number(held, "sweep.count", 1));
 }
 
 /** For the end, when they are put back. */
@@ -136,7 +138,7 @@ Result<void> SiglentDevice::start_sweep() {
   });
   if(prepared.has_value() && measures_network()) {
     prepared = show_parameters();
-  } else if(prepared.has_value() && held_text("trace[1].mode") == trace_off) {
+  } else if(prepared.has_value() && held_text(held, "trace[1].mode") == trace_off) {
     if(auto const reason = apply("trace[1].mode", Value{std::string{"clear_write"}}); reason.has_value()) {
       prepared = fail(Code::device_error, *reason, "trace[1].mode");
     }
@@ -183,7 +185,7 @@ Result<void> SiglentDevice::step_sweep(Sink &sink) {
     return std::unexpected(to_device_error(ended.error()));
   }
   double const elapsed_s = std::chrono::duration<double>(std::chrono::steady_clock::now() - sweep.start).count();
-  bool const waits = !measures_network() && held_text("trigger.source") != "free_run";
+  bool const waits = !measures_network() && held_text(held, "trigger.source") != "free_run";
   // a lost reply of *OPC? would leave it sweeping for ever
   if(!waits && std::isfinite(sweep.expected_s) &&
      elapsed_s > (sweep.expected_s * overrun) + std::chrono::duration<double>(options.reply_limit).count()) {
@@ -232,14 +234,15 @@ Result<Frame> SiglentDevice::swept_frame(Pending const &sweep) {
     }
     frame.channels.push_back(*std::move(channel));
   }
+  RFBENCH_ASSERT(!frame.channels.empty());
   auto const points_of = [](Channel const &channel) { return std::visit([](auto const &data) { return data.size(); }, channel.data); };
   std::size_t const points = points_of(frame.channels.front());
   if(points < 2 || std::ranges::any_of(frame.channels, [&](Channel const &channel) { return points_of(channel) != points; })) {
     return fail(Code::device_error, std::format("the traces do not have the same {} points", points));
   }
-  bool const zero_span = !measures_network() && held_number("sweep.span", unknown) == 0; // x is time
+  bool const zero_span = !measures_network() && held_number(held, "sweep.span", unknown) == 0; // x is time
   double start = 0;
-  double stop = held_number("sweep_time", unknown);
+  double stop = held_number(held, "sweep_time", unknown);
   if(!zero_span) { // asked with each frame: the panel may have moved the window since the last look
     auto const edge = [this](std::string_view query) {
       return ask(query).transform([](std::string const &reply) { return parse_number(reply).value_or(unknown); });

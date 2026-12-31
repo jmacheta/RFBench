@@ -1,5 +1,4 @@
 #include "fsh_internal.hpp"
-#include "rfbench/device/scpi_instrument.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -31,7 +30,7 @@ Result<std::unique_ptr<Device>> FshDevice::open_device(std::unique_ptr<transport
     stream = transport::traced(std::move(stream), [&host](std::string line) { host.log(Level::trace, std::move(line)); });
   }
   auto opened = std::make_unique<FshDevice>(std::move(stream), options);
-  Current const current{*opened, progress};
+  device::scpi::ProgressScope const running{opened->current, progress};
   auto const idn = opened->ask("*IDN?");
   if(!idn.has_value()) {
     return std::unexpected(idn.error());

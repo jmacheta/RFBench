@@ -30,7 +30,7 @@ SiglentDevice::~SiglentDevice() {
 }
 
 Result<void> SiglentDevice::open(Progress &progress) {
-  Current const running{*this, progress};
+  ProgressScope const running{current, progress};
   if(auto done = identify(); !done.has_value()) {
     return done;
   }

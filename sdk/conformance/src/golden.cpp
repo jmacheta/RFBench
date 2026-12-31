@@ -1,9 +1,8 @@
 #include "rfbench/conformance/golden.hpp"
 
-#include <array>
-#include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <format>
 #include <fstream>
 #include <string>
 #include <string_view>
@@ -17,10 +16,7 @@ namespace {
 // To twelve digits.
 void round_numbers(nlohmann::json &json) { // NOLINT(misc-no-recursion): as deep as the value
   if(json.is_number_float()) {
-    std::array<char, 32> text{};
-    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg,hicpp-vararg): the one portable %g
-    static_cast<void>(std::snprintf(text.data(), text.size(), "%.12g", json.get<double>()));
-    json = std::strtod(text.data(), nullptr);
+    json = std::strtod(std::format("{:.12g}", json.get<double>()).c_str(), nullptr);
   } else if(json.is_structured()) {
     for(auto &item : json) {
       round_numbers(item);

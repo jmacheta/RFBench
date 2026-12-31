@@ -68,7 +68,7 @@ std::vector<double> between(double start, double stop, std::size_t points) RFBEN
 } // namespace
 
 Result<void> EsrDevice::acquire(Sink &sink) {
-  Current const running{*this, sink};
+  ProgressScope const running{current, sink};
   for(;;) {
     if(auto const stop = sink.stop_requested(); stop != StopReason::none) {
       if(stop == StopReason::idle && !(pending.has_value() && pending->single)) {
@@ -110,7 +110,7 @@ Result<void> EsrDevice::look_for_changes(Sink &sink) {
     return done;
   }
   last_look = std::chrono::steady_clock::now();
-  News news = take_news();
+  auto news = take_news();
   if(!news.values.empty()) {
     readings_refused = false;
     sink.changed(std::move(news.values), sequence);
@@ -122,11 +122,11 @@ Result<void> EsrDevice::look_for_changes(Sink &sink) {
 }
 
 double EsrDevice::expected_seconds() const {
-  double const count = std::max(1.0, held_number("trace[1].average_count", 1));
+  double const count = std::max(1.0, held_number(held, "trace[1].average_count", 1));
   if(!receiving()) {
-    return held_text("trigger.source") == "free_run" ? count * held_number("sweep_time", unknown) : unknown;
+    return held_text(held, "trigger.source") == "free_run" ? count * held_number(held, "sweep_time", unknown) : unknown;
   }
-  if(held_text("scan.method") != "stepped" || held_text("scan.steps") != "linear") {
+  if(held_text(held, "scan.method") != "stepped" || held_text(held, "scan.steps") != "linear") {
     return unknown;
   }
   return count * std::transform_reduce(ranges.begin(), ranges.end(), 0.0, std::plus{}, [](ScanRange const &range) {
@@ -137,7 +137,7 @@ double EsrDevice::expected_seconds() const {
 Result<void> EsrDevice::start_measurement() {
   RFBENCH_ASSERT(!pending.has_value());
   bool const single = std::exchange(armed, false);
-  if(receiving() && held_text("scan.method") == "cw") {
+  if(receiving() && held_text(held, "scan.method") == "cw") {
     return fail(Code::unsupported, "it scans at a fixed frequency; choose a scan method", "scan.method");
   }
   // The end of a continuous measurement cannot be waited for.
@@ -179,7 +179,7 @@ Result<void> EsrDevice::step_measurement(Sink &sink, Pending const measurement) 
     return {};
   }
   double const elapsed_s = std::chrono::duration<double>(std::chrono::steady_clock::now() - measurement.start).count();
-  bool const waits = !receiving() && held_text("trigger.source") != "free_run";
+  bool const waits = !receiving() && held_text(held, "trigger.source") != "free_run";
   sink.report(measurement.expected_s > 0 ? std::min(almost, elapsed_s / measurement.expected_s) : unknown,
               waits ? "waiting for trigger" : "measuring");
   std::this_thread::sleep_for(options.poll_interval);
@@ -227,7 +227,7 @@ std::optional<std::pair<double, double>> EsrDevice::held_window() const {
   if(!held.contains("sweep.start") || !held.contains("sweep.stop")) {
     return std::nullopt;
   }
-  return std::pair{held_number("sweep.start", 0), held_number("sweep.stop", 0)};
+  return std::pair{held_number(held, "sweep.start", 0), held_number(held, "sweep.stop", 0)};
 }
 
 /** Nothing when the window was turned at the panel: the trace is not of the held axis. */
@@ -272,13 +272,13 @@ Result<std::optional<Frame>> EsrDevice::measured_frame(Pending const &measuremen
     drop_repeated(*axis, traces);
     frame.x = Axis{.points = *std::move(axis), .unit = "Hz"};
   } else {
-    bool const zero_span = held_number("sweep.span", 0) == 0;
-    frame.x = zero_span
-                  ? Axis{.points = Grid{.start = 0, .stop = held_number("sweep_time", 0), .count = static_cast<std::uint32_t>(points)}, .unit = "s"}
-                  : Axis{.points = Grid{.start = held_number("sweep.start", 0),
-                                        .stop = held_number("sweep.stop", 0),
-                                        .count = static_cast<std::uint32_t>(points)},
-                         .unit = "Hz"};
+    bool const zero_span = held_number(held, "sweep.span", 0) == 0;
+    frame.x = zero_span ? Axis{.points = Grid{.start = 0, .stop = held_number(held, "sweep_time", 0), .count = static_cast<std::uint32_t>(points)},
+                               .unit = "s"}
+                        : Axis{.points = Grid{.start = held_number(held, "sweep.start", 0),
+                                              .stop = held_number(held, "sweep.stop", 0),
+                                              .count = static_cast<std::uint32_t>(points)},
+                               .unit = "Hz"};
   }
   for(auto const &[index, trace] : enumerate(traces)) {
     frame.channels.push_back(
@@ -289,7 +289,7 @@ Result<std::optional<Frame>> EsrDevice::measured_frame(Pending const &measuremen
 
 /** The ranges give it for even steps; else the instrument is asked, and one range alone is divided evenly. */
 Result<std::vector<double>> EsrDevice::scan_axis(std::size_t points) {
-  bool const from_table = held_text("scan.method") == "stepped" && held_text("scan.steps") == "linear" && ranges_in_use;
+  bool const from_table = held_text(held, "scan.method") == "stepped" && held_text(held, "scan.steps") == "linear" && ranges_in_use;
   if(from_table) {
     auto all = joined_axis(ranges);
     if(all.size() == points) {
@@ -312,7 +312,7 @@ Result<std::vector<double>> EsrDevice::scan_axis(std::size_t points) {
   if(!asked.has_value() && asked.error().code != Code::device_error) {
     return std::unexpected(asked.error());
   }
-  if(ranges.size() == 1 && held_text("scan.steps") != "log" && ranges.front().start_hz < ranges.front().stop_hz) {
+  if(ranges.size() == 1 && held_text(held, "scan.steps") != "log" && ranges.front().start_hz < ranges.front().stop_hz) {
     asked_axis = between(ranges.front().start_hz, ranges.front().stop_hz, points);
     axis_sequence = sequence;
     return asked_axis;
@@ -322,7 +322,7 @@ Result<std::vector<double>> EsrDevice::scan_axis(std::size_t points) {
 
 Result<void> EsrDevice::read_level_frame(Sink &sink) {
   auto const wall = std::chrono::system_clock::now();
-  std::chrono::duration<double> const time{std::clamp(held_number("receiver.time", 0), 0.0, 100.0)};
+  std::chrono::duration<double> const time{std::clamp(held_number(held, "receiver.time", 0), 0.0, 100.0)};
   next_reading = std::chrono::steady_clock::now() + std::max(options.reading_interval, std::chrono::duration_cast<std::chrono::milliseconds>(time));
   auto const readings = ask_list("TRAC? SINGLE");
   auto const active = std::ranges::count_if(levels, [](std::string const &detector) { return detector != "off"; });
@@ -339,8 +339,8 @@ Result<void> EsrDevice::read_level_frame(Sink &sink) {
   Frame frame = frame_of("level", wall);
   double const now_s = std::chrono::duration<double>(std::chrono::steady_clock::now() - opened).count();
   frame.x = Axis{.points = Grid{.start = now_s, .stop = now_s, .count = 1}, .unit = "s"};
-  frame.provenance.emplace_back("receiver.frequency", held_number("receiver.frequency", 0));
-  frame.provenance.emplace_back("receiver.rbw", held_number("receiver.rbw", 0));
+  frame.provenance.emplace_back("receiver.frequency", held_number(held, "receiver.frequency", 0));
+  frame.provenance.emplace_back("receiver.rbw", held_number(held, "receiver.rbw", 0));
   for(auto const &[index, level] : enumerate(*readings)) {
     frame.channels.push_back(
         Channel{.id = std::format("level[{}]", index + 1), .unit = unit(), .data = std::vector<float>{static_cast<float>(level)}});

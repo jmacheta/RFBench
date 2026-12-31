@@ -2,18 +2,15 @@
 
 #include <algorithm>
 #include <array>
-#include <cctype>
 #include <chrono>
 #include <cmath>
-#include <map>
-#include <numbers>
 #include <ranges>
 #include <utility>
 
 #include "rfbench/device/helpers.hpp"
 
-#include "fft.hpp"
 #include "rfbench/transport/contract.hpp"
+#include "soapy_internal.hpp"
 
 namespace rfbench::plugins::soapy {
 
@@ -21,13 +18,8 @@ using namespace rfbench::device;
 
 namespace {
 
-// Share of the sample rate, each side of the LO: below the anti-alias roll-off.
-constexpr double usable_half_band = 0.4;
 constexpr std::size_t block_size = 4096;
 constexpr long write_timeout_us = 50000;
-// writeStream codes (SoapySDR/Errors.h)
-constexpr long soapysdr_timeout = -1;
-constexpr long soapysdr_underflow = -7;
 // ponytail: underruns are estimated from the host clock where the driver reports none; a shorter gap is within the jitter of
 // the writes and the samples the driver holds.
 constexpr auto underrun_slack = std::chrono::milliseconds(10);
@@ -41,37 +33,17 @@ constexpr double lo_tolerance_hz = 1e3;
 constexpr double modulation_limit_hz = 1e7;
 constexpr double level_floor_dbfs = -90;
 
-constexpr unsigned table_bits = 14;
-constexpr double phase_turn = 4294967296.0; // one turn of the 32-bit phase
-
-std::complex<float> phasor(std::uint32_t phase) {
-  static std::array<std::complex<float>, 1U << table_bits> const table = [] {
-    std::array<std::complex<float>, 1U << table_bits> out{};
-    for(std::size_t index = 0; index < out.size(); ++index) {
-      double const angle = 2 * std::numbers::pi * static_cast<double>(index) / static_cast<double>(out.size());
-      out[index] = {static_cast<float>(std::cos(angle)), static_cast<float>(std::sin(angle))};
-    }
-    return out;
-  }();
-  return table[phase >> (32U - table_bits)];
-}
-
-std::uint32_t phase_step(double offset_hz, double sample_rate) {
-  return static_cast<std::uint32_t>(static_cast<std::int64_t>(std::llround(offset_hz / sample_rate * phase_turn)));
-}
-
 constexpr std::array<std::string_view, 4> waveform_ids = {"cw", "am", "fm", "two_tone"};
 
-double span_min(std::vector<SoapyRange> const &ranges) { return ranges.empty() ? 0 : ranges.front().min; }
-double span_max(std::vector<SoapyRange> const &ranges) { return ranges.empty() ? 0 : ranges.back().max; }
+Bounds span_of(SoapyRangeList const &ranges) { return bounds_of(ranges).value_or(Bounds{}); }
 // A value between two ranges goes to the upper one, as SoapyLMS7 does with its TX filter.
-double clamp_to(double value, std::vector<SoapyRange> const &ranges) {
+double clamp_upward(double value, SoapyRangeList const &ranges) {
   for(SoapyRange const &range : ranges) {
     if(value <= range.max) {
       return std::max(value, range.min);
     }
   }
-  return ranges.empty() ? value : span_max(ranges);
+  return ranges.empty() ? value : span_of(ranges).max;
 }
 
 Result<void> invalid(std::string message) {
@@ -79,101 +51,6 @@ Result<void> invalid(std::string message) {
 }
 
 } // namespace
-
-std::vector<std::string> unique_ids(std::vector<std::string> const &names) {
-  std::vector<std::string> ids;
-  ids.reserve(names.size());
-  std::map<std::string, int> counts; // base id -> names sanitized to it so far
-  for(std::string const &name : names) {
-    std::string base;
-    for(char const character : name) {
-      base += std::isalnum(static_cast<unsigned char>(character)) != 0 ? static_cast<char>(std::tolower(static_cast<unsigned char>(character))) : '_';
-    }
-    int const count = ++counts[base];
-    ids.push_back(count == 1 ? base : base + "_" + std::to_string(count));
-  }
-  return ids;
-}
-
-double Modulation::reach_hz() const {
-  double const offset = std::abs(offset_hz);
-  switch(waveform) {
-  case Waveform::cw:
-    return offset;
-  case Waveform::am:
-    return offset + rate_hz;
-  case Waveform::fm:
-    return offset + deviation_hz + rate_hz; // Carson's rule
-  case Waveform::two_tone:
-    return offset + (spacing_hz / 2);
-  }
-  return offset;
-}
-
-void WaveformSource::set(Modulation const &wanted, double sample_rate) {
-  modulation = wanted;
-  carrier_step = phase_step(wanted.offset_hz, sample_rate);
-  deviation_step = wanted.deviation_hz / sample_rate * phase_turn;
-  modulator_step = phase_step(wanted.waveform == Waveform::two_tone ? wanted.spacing_hz / 2 : wanted.rate_hz, sample_rate);
-}
-
-void WaveformSource::repeat(std::vector<std::complex<float>> samples) {
-  period = std::move(samples);
-  position = 0;
-}
-
-std::vector<std::complex<float>> comb_samples(Comb const &comb, double amplitude) {
-  std::vector<std::complex<float>> samples(comb.size);
-  std::size_t const tones = comb.last - comb.first + 1;
-  for(std::size_t tone = 0; tone < tones; ++tone) {
-    double const phase = std::numbers::pi * static_cast<double>(tone) * static_cast<double>(tone) / static_cast<double>(tones);
-    // The spectrum is conjugated, so the forward transform and a second conjugation make the inverse one.
-    samples[(comb.size - comb.last + tone + (comb.size / 2)) % comb.size] = {static_cast<float>(std::cos(phase)),
-                                                                             static_cast<float>(-std::sin(phase))};
-  }
-  radix2_fft(samples);
-  float peak = 0;
-  for(std::complex<float> const &sample : samples) {
-    peak = std::max(peak, std::abs(sample));
-  }
-  RFBENCH_ASSERT(peak > 0);
-  float const scale = static_cast<float>(amplitude) / peak;
-  for(std::complex<float> &sample : samples) {
-    sample = std::conj(sample) * scale;
-  }
-  return samples;
-}
-
-void WaveformSource::fill(std::span<std::complex<float>> block) {
-  if(!period.empty()) {
-    for(std::complex<float> &sample : block) {
-      sample = period[position];
-      position = (position + 1) % period.size();
-    }
-    return;
-  }
-  auto const amplitude = static_cast<float>(modulation.amplitude);
-  auto const depth = static_cast<float>(modulation.depth);
-  for(std::complex<float> &sample : block) {
-    switch(modulation.waveform) {
-    case Waveform::cw:
-      sample = amplitude * phasor(carrier);
-      break;
-    case Waveform::am: // the amplitude is the envelope's peak
-      sample = amplitude * (1 + (depth * phasor(modulator).real())) / (1 + depth) * phasor(carrier);
-      break;
-    case Waveform::fm: // the frequency swings, so that a high index makes no phase steps
-      sample = amplitude * phasor(carrier);
-      carrier += static_cast<std::uint32_t>(static_cast<std::int64_t>(deviation_step * static_cast<double>(phasor(modulator).real())));
-      break;
-    case Waveform::two_tone: // e(c+m) + e(c-m), the amplitude being the peak of the sum
-      sample = amplitude * phasor(modulator).real() * phasor(carrier);
-      break;
-    }
-    carrier += carrier_step;
-    modulator += modulator_step;
-  }
-}
 
 bool Generator::read_capabilities() {
   num_channels = sdr.num_channels(soapysdr_tx);
@@ -192,7 +69,7 @@ bool Generator::read_capabilities() {
   antenna_ids = unique_ids(antennas);
   antenna = sdr.get_antenna(soapysdr_tx, channel);
   bandwidth = sdr.get_bandwidth(soapysdr_tx, channel);
-  double const held_lo = clamp_to(sdr.get_frequency(soapysdr_tx, channel), frequency_range);
+  double const held_lo = clamp_upward(sdr.get_frequency(soapysdr_tx, channel), frequency_range);
   frequency_hz = held_lo + modulation.offset_hz;
   modulation.amplitude = std::pow(10.0, level_dbfs / 20);
   return true;
@@ -245,8 +122,8 @@ void Generator::add_to_schema(Schema &schema) const {
     choices(add("generator.antenna", "TX antenna", "the transmit antenna port.", Type::choice, "", 0, 0), antenna_ids, antennas);
   }
   AppliesWhen const fixed_carrier{.id = "generator.tracking", .values = {"false"}};
-  Parameter &carrier = add("generator.frequency", "Frequency", "the carrier: the TX LO plus the offset.", Type::real, "Hz", span_min(frequency_range),
-                           span_max(frequency_range));
+  Parameter &carrier = add("generator.frequency", "Frequency", "the carrier: the TX LO plus the offset.", Type::real, "Hz",
+                           span_of(frequency_range).min, span_of(frequency_range).max);
   carrier.tag = "generator.frequency";
   carrier.applies_when = fixed_carrier;
   add("generator.offset", "LO offset", "the carrier's baseband frequency, which keeps the LO leakage off the carrier.", Type::real, "Hz",
@@ -269,8 +146,8 @@ void Generator::add_to_schema(Schema &schema) const {
         element_ranges[index].min, element_ranges[index].max);
   }
   if(!bandwidth_range.empty()) {
-    add("generator.bandwidth", "TX bandwidth", "the analogue bandwidth of the transmit filter.", Type::real, "Hz", span_min(bandwidth_range),
-        span_max(bandwidth_range));
+    add("generator.bandwidth", "TX bandwidth", "the analogue bandwidth of the transmit filter.", Type::real, "Hz", span_of(bandwidth_range).min,
+        span_of(bandwidth_range).max);
   }
   auto &count = add("generator.underruns", "TX underruns", "how often the transmitter ran out of samples.", Type::integer, "", 0, 0);
   count.access = Access::read;
@@ -351,6 +228,58 @@ WriteResult Generator::select_channel(std::string const &wanted) {
 }
 
 // NOLINTNEXTLINE(readability-function-cognitive-complexity): one branch per generator setting
+std::optional<Generator::Settings> Generator::changed(Id const &id, Value const &value) const {
+  double const number = as_number(value).value_or(0);
+  auto const *const text = std::get_if<std::string>(&value);
+  Settings next{.modulation = modulation,
+                .carrier = frequency_hz,
+                .level = level_dbfs,
+                .bandwidth = bandwidth,
+                .antenna = antenna,
+                .element = {},
+                .gain = 0,
+                .applied = number};
+  Modulation &wanted = next.modulation;
+  if(id == "generator.waveform") {
+    // NOLINTNEXTLINE(readability-qualified-auto): an iterator, a class with MSVC
+    auto const found = std::ranges::find(waveform_ids, *text);
+    wanted.waveform = static_cast<Waveform>(found - waveform_ids.begin());
+  } else if(id == "generator.antenna") {
+    auto const found = std::ranges::find(antenna_ids, *text);
+    next.antenna = antennas[static_cast<std::size_t>(found - antenna_ids.begin())];
+  } else if(id == "generator.frequency") {
+    next.applied = next.carrier = clamp_upward(clamp_upward(number, frequency_range) - wanted.offset_hz, frequency_range) + wanted.offset_hz;
+  } else if(id == "generator.offset") {
+    next.applied = wanted.offset_hz = std::clamp(number, -modulation_limit_hz, modulation_limit_hz);
+    next.carrier = clamp_upward(clamp_upward(next.carrier, frequency_range) - next.applied, frequency_range) + next.applied;
+  } else if(id == "generator.digital_level") {
+    next.applied = next.level = std::clamp(number, level_floor_dbfs, 0.0);
+    wanted.amplitude = std::pow(10.0, next.level / 20);
+  } else if(id == "generator.mod_rate") {
+    next.applied = wanted.rate_hz = std::clamp(number, 1.0, modulation_limit_hz);
+  } else if(id == "generator.depth") {
+    next.applied = std::clamp(number, 0.0, 100.0);
+    wanted.depth = next.applied / 100;
+  } else if(id == "generator.deviation") {
+    next.applied = wanted.deviation_hz = std::clamp(number, 0.0, modulation_limit_hz);
+  } else if(id == "generator.spacing") {
+    next.applied = wanted.spacing_hz = std::clamp(number, 1.0, modulation_limit_hz);
+  } else if(id == "generator.bandwidth") {
+    next.applied = next.bandwidth = clamp_upward(number, bandwidth_range);
+  } else {
+    for(std::size_t index = 0; index < elements.size(); ++index) {
+      if(id == "generator.gain." + element_ids[index]) {
+        next.element = index;
+        next.applied = next.gain = std::clamp(number, element_ranges[index].min, element_ranges[index].max);
+      }
+    }
+    if(!next.element.has_value()) {
+      return std::nullopt;
+    }
+  }
+  return next;
+}
+
 WriteResult Generator::write(Id const &id, Value const &value) {
   WriteResult result{};
   result.id = id;
@@ -368,54 +297,13 @@ WriteResult Generator::write(Id const &id, Value const &value) {
     return select_channel(*text);
   }
 
-  Modulation wanted = modulation;
-  double carrier = frequency_hz;
-  double level = level_dbfs;
-  double next_bandwidth = bandwidth;
-  std::string next_antenna = antenna;
-  std::optional<std::size_t> element;
-  double next_gain = 0;
-  double applied = number;
-  if(id == "generator.waveform") {
-    // NOLINTNEXTLINE(readability-qualified-auto): an iterator, a class with MSVC
-    auto const found = std::ranges::find(waveform_ids, *text);
-    wanted.waveform = static_cast<Waveform>(found - waveform_ids.begin());
-  } else if(id == "generator.antenna") {
-    auto const found = std::ranges::find(antenna_ids, *text);
-    next_antenna = antennas[static_cast<std::size_t>(found - antenna_ids.begin())];
-  } else if(id == "generator.frequency") {
-    applied = carrier = clamp_to(clamp_to(number, frequency_range) - wanted.offset_hz, frequency_range) + wanted.offset_hz;
-  } else if(id == "generator.offset") {
-    applied = wanted.offset_hz = std::clamp(number, -modulation_limit_hz, modulation_limit_hz);
-    carrier = clamp_to(clamp_to(carrier, frequency_range) - applied, frequency_range) + applied;
-  } else if(id == "generator.digital_level") {
-    applied = level = std::clamp(number, level_floor_dbfs, 0.0);
-    wanted.amplitude = std::pow(10.0, level / 20);
-  } else if(id == "generator.mod_rate") {
-    applied = wanted.rate_hz = std::clamp(number, 1.0, modulation_limit_hz);
-  } else if(id == "generator.depth") {
-    applied = std::clamp(number, 0.0, 100.0);
-    wanted.depth = applied / 100;
-  } else if(id == "generator.deviation") {
-    applied = wanted.deviation_hz = std::clamp(number, 0.0, modulation_limit_hz);
-  } else if(id == "generator.spacing") {
-    applied = wanted.spacing_hz = std::clamp(number, 1.0, modulation_limit_hz);
-  } else if(id == "generator.bandwidth") {
-    applied = next_bandwidth = clamp_to(number, bandwidth_range);
-  } else {
-    for(std::size_t index = 0; index < elements.size(); ++index) {
-      if(id == "generator.gain." + element_ids[index]) {
-        element = index;
-        applied = next_gain = std::clamp(number, element_ranges[index].min, element_ranges[index].max);
-      }
-    }
-    if(!element.has_value()) {
-      result.message = "not writable";
-      return result;
-    }
+  auto const next = changed(id, value);
+  if(!next.has_value()) {
+    result.message = "not writable";
+    return result;
   }
   if(is_on()) {
-    if(auto const why = refusal(wanted, rate); why.has_value()) {
+    if(auto const why = refusal(next->modulation, rate); why.has_value()) {
       result.message = *why;
       return result;
     }
@@ -425,17 +313,20 @@ WriteResult Generator::write(Id const &id, Value const &value) {
     pause();
   }
   bool const live = is_on(); // asked after the join: the thread may have switched off meanwhile
-  modulation = wanted;
-  level_dbfs = level;
+  modulation = next->modulation;
+  level_dbfs = next->level;
+  frequency_hz = next->carrier;
+  bandwidth = next->bandwidth;
+  antenna = next->antenna;
+  if(next->element.has_value()) {
+    gains[*next->element] = next->gain;
+  }
+  double applied = next->applied;
   Result<void> sent{};
   if(live) {
-    frequency_hz = carrier;
-    bandwidth = next_bandwidth;
-    antenna = next_antenna;
-    if(element.has_value()) {
-      gains[*element] = next_gain;
-      sent = set_gain(*element);
-      applied = gains[*element];
+    if(next->element.has_value()) {
+      sent = set_gain(*next->element);
+      applied = gains[*next->element];
     } else if(id == "generator.frequency" || id == "generator.offset") {
       sent = set_lo();
     } else if(id == "generator.bandwidth") {
@@ -452,27 +343,20 @@ WriteResult Generator::write(Id const &id, Value const &value) {
       fail(sent.error().message);
       (void)off(); // NOLINT(bugprone-unused-return-value): the fault says why, or that the off failed
     }
-  } else {
-    frequency_hz = carrier;
-    bandwidth = next_bandwidth;
-    antenna = next_antenna;
-    if(element.has_value()) {
-      gains[*element] = next_gain;
-    }
   }
   if(!sent.has_value()) {
     result.message = sent.error().message;
     return result;
   }
   result.value = value_of(id);
-  bool const as_asked = text != nullptr || std::abs(applied - number) <= 1e-6 + (1e-9 * std::abs(number));
+  bool const as_asked = text != nullptr || values_equal(number, applied);
   result.outcome = as_asked ? Outcome::applied : Outcome::coerced;
   return result;
 }
 
 std::optional<std::string> Generator::refusal(Modulation const &wanted, double sample_rate) const {
   // The tracked tones are the receiver's own bins, inside its band by construction.
-  if(!tracking && wanted.reach_hz() > usable_half_band * sample_rate) {
+  if(!tracking && wanted.reach_hz() > usable_band_fraction / 2 * sample_rate) {
     return "the waveform reaches " + std::to_string(std::llround(wanted.reach_hz())) + " Hz from the TX LO, more than the sample rate " +
            std::to_string(std::llround(sample_rate)) + " S/s holds; lower the offset and the modulation, or widen the span";
   }

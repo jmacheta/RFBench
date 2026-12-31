@@ -24,6 +24,7 @@
 #include "fsh_parse.hpp"
 #include "rfbench/device/device.hpp"
 #include "rfbench/device/helpers.hpp"
+#include "rfbench/device/scpi_instrument.hpp"
 #include "rfbench/device/text.hpp"
 #include "rfbench/plugins/fsh/fsh_device.hpp"
 #include "rfbench/transport/contract.hpp"
@@ -343,18 +344,6 @@ public:
   device::Result<void> acquire(device::Sink &sink) override;
 
 private:
-  // Makes the running call's Progress the one the Scpi abort callback asks.
-  struct Current {
-    Current(FshDevice &device, device::Progress &progress) : owner{&device}, previous{device.current} { device.current = &progress; }
-    ~Current() { owner->current = previous; }
-    Current(Current const &) = delete;
-    Current &operator=(Current const &) = delete;
-    Current(Current &&) = delete;
-    Current &operator=(Current &&) = delete;
-    FshDevice *owner;
-    device::Progress *previous;
-  };
-
   static device::Error lift(transport::Error const &error) { return device::to_device_error(error); }
 
   [[nodiscard]] device::Error late(std::string_view what) const {

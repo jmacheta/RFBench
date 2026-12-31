@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -107,8 +108,9 @@ RsaDevice::Reading const *RsaDevice::reading_of(std::string_view id) {
       {.id = "status.event_trigger", .groups = 0, .held = [](Dev const &dev) { return Value{dev.read_back.event_trigger}; }},
       {.id = "status.event_1pps", .groups = 0, .held = [](Dev const &dev) { return Value{dev.read_back.event_1pps}; }},
   });
-  auto const *const found = std::ranges::find(table, id, &Reading::id);
-  return found == table.end() ? nullptr : found;
+  std::span<Reading const> const rows{table}; // an array's iterator is no pointer with MSVC
+  auto const found = std::ranges::find(rows, id, &Reading::id);
+  return found == rows.end() ? nullptr : &*found;
 }
 
 GroupFlags RsaDevice::groups_of(std::string_view id) {

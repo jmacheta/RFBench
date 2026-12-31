@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <numeric>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -15,7 +16,7 @@ using namespace rfbench::device;
 
 Result<Values> SoapyDevice::read(std::span<Id const> ids, [[maybe_unused]] Progress &progress) {
   read_settings();
-  refresh_sensors();
+  std::ignore = changed_sensors();
 
   Values out;
   for(Parameter const &param : built_schema.parameters) {
@@ -127,8 +128,7 @@ Result<WriteResult> SoapyDevice::apply_change(std::size_t index, Id const &id, V
   }
   bool const second = id.starts_with(second_receiver_prefix);
   Control const control{.id = id, .base = second ? id.substr(second_receiver_prefix.size()) : id, .slot = second ? std::size_t{1} : std::size_t{0}};
-  if(control.base == "gain" || control.base.starts_with("gain.") || control.base == "antenna" || control.base == "agc.mode" ||
-     control.base.starts_with("rf.dc_offset") || control.base.starts_with("rf.iq_balance.")) {
+  if(is_receiver_control(control.base)) {
     return write_receiver_control(control, value, state);
   }
   if(is_window_id(id)) {

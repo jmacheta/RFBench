@@ -93,9 +93,7 @@ std::optional<Result<Wait>> stop_outcome(StopReason reason, bool acquiring) {
 
 // In slices of acquire_slice_ms.
 Result<Wait> RsaDevice::wait_ready(Progress &progress, bool acquiring) {
-  if(!pending.has_value()) {
-    return Wait::ready; // every caller waits only for an acquisition it armed or found pending
-  }
+  RFBENCH_ASSERT(pending.has_value());
   Pending const &acquisition = *pending;
   auto const entered = clock.now();
   auto last_report = entered;
@@ -149,6 +147,7 @@ Result<void> RsaDevice::start_measurement() {
 }
 
 Result<void> RsaDevice::arm_acquisition() {
+  RFBENCH_ASSERT(engine.running);
   if(pending.has_value()) {
     return {};
   }
