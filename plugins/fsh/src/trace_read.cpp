@@ -21,8 +21,6 @@ using namespace rfbench::device;
 
 namespace {
 
-// The `#4` header with its four digits, the levels, the newline.
-
 // Also when the bytes start with no block header: the parse reports that.
 bool trace_bytes_complete(std::string_view bytes) {
   auto const size = transport::block_size(bytes);

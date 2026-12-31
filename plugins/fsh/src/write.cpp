@@ -94,6 +94,7 @@ void FshDevice::validate_entries(Values const &changes, WriteState &state, bool 
     state.valid.erase(found);
   }
 }
+
 bool FshDevice::shapes_id(std::string_view id) const {
   Schema const current_schema = schema_of(mode);
   Parameter const *const parameter = find_parameter(current_schema.parameters, id);
@@ -274,6 +275,7 @@ void FshDevice::finalize_results(Values const &changes, WriteState &state, Windo
     }
   }
 }
+
 void FshDevice::report_write_changes(WriteReport &report, bool shapes_sent) {
   auto const before = sequence;
   auto news = take_news();

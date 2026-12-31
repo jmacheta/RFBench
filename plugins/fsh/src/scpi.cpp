@@ -77,8 +77,6 @@ constexpr std::size_t gps_position_field_count = 6;
 constexpr std::size_t disk_number_fields = 2;
 constexpr std::size_t catalog_file_fields = 9;
 
-// FORM REAL,32: the `#4` header with its four digits, the levels, a newline.
-
 // `SYST:POW:STAT?` answers 99.1e+36 when no battery is in the FSH.
 constexpr double battery_absent_charge = 9.9e37;
 
