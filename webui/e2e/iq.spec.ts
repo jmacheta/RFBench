@@ -96,7 +96,7 @@ test("an FM tone swings around the filter's offset on an axis of half the rate, 
   await expect(plot(page)).toHaveAttribute("data-y-unit", "Hz");
   await expect.poll(() => range(page)).toEqual([-500_000, 500_000]);
   await offset(page, "100 kHz");
-  await (await tileEntry(page, 1, "Show provenance")).click();
+  await (await tileEntry(page, 1, "Show sweep settings")).click();
   await expect(tile(page).locator("p.provenance")).toContainText("iqv.offset 100000");
   await plot(page).click({ button: "right", position: { x: 300, y: 100 } });
   await page.getByRole("menuitem", { name: "Add marker here" }).click();

@@ -39,7 +39,7 @@ test("an IQ stream has a spectrum and a waterfall whose RBW and window the Bandw
   await expect(tile.locator(".plot-canvas")).toBeVisible();
   const line = page.getByTestId("trace-provenance").first();
   await expect(line).toContainText("RBW 920"); // 3.77 bins of 1 MS/s / 4096
-  await (await tileEntry(page, 1, "Show provenance")).click();
+  await (await tileEntry(page, 1, "Show sweep settings")).click();
   const full = tile.locator("p.provenance");
   await expect(full).toContainText("Window flat_top");
   await expect(full).toContainText("FFT size 4096");

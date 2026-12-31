@@ -1,5 +1,6 @@
 /** Held in the browser and sent whole with `measure.set` on every change. */
 
+import { browserStorage } from "./storage";
 import { encodeFile } from "./download";
 import { errorMessage } from "./format";
 import { activeMarker, addMarker } from "./markers";
@@ -38,7 +39,7 @@ function methodList(client: ProtocolClient): MethodList {
 /** A missing or broken entry gives none. */
 function keptSettings(address: string): Record<string, HeldSettings> {
   try {
-    const kept: unknown = JSON.parse(sessionStorage.getItem(settings_key(address)) ?? "{}");
+    const kept: unknown = JSON.parse(browserStorage("sessionStorage").getItem(settings_key(address)) ?? "{}");
     if (typeof kept !== "object" || kept === null) {
       return {};
     }
@@ -100,7 +101,7 @@ export class MeasureState {
       return;
     }
     try {
-      sessionStorage.setItem(settings_key(address), JSON.stringify({ ...keptSettings(address), [stream]: withoutMemories(this.accepted[stream]) }));
+      browserStorage("sessionStorage").setItem(settings_key(address), JSON.stringify({ ...keptSettings(address), [stream]: withoutMemories(this.accepted[stream]) }));
     } catch {
       // quota or privacy mode: the settings last as long as the page
     }
@@ -138,7 +139,7 @@ export class MeasureState {
         delete held[stream];
       }
     }
-    this.memory.all = {};
+    this.memory.forget();
     this.restored.clear();
     this.error = null;
   }
@@ -147,7 +148,7 @@ export class MeasureState {
     this.track("");
     this.displayLines = {};
     for (const stream of new Set([...Object.keys(this.streams), ...Object.keys(this.memory.all)])) {
-      await this.memory.clear(stream, this.memory.of(stream));
+      await this.memory.clear(stream, this.memory.held(stream));
       const held = this.of(stream);
       const setup = Object.fromEntries(setup_keys.map((key) => [key, held[key]]));
       for (const kept of [this.hidden, this.hiddenLines, this.picked]) {

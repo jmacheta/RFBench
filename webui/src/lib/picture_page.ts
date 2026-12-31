@@ -64,11 +64,25 @@ export class Page {
     });
   }
 
+  /** A word wider than the page, such as a long file name, is cut into lines. */
+  #pieces(word: string, size: number): string[] {
+    const pieces = [""];
+    for (const letter of word) {
+      const last = pieces[pieces.length - 1];
+      if (last !== "" && this.measure(last + letter, size) > this.inner) {
+        pieces.push(letter);
+      } else {
+        pieces[pieces.length - 1] = last + letter;
+      }
+    }
+    return pieces;
+  }
+
   /** Broken at spaces to fit the page. */
   lines(text: string, size: number): string[] {
     return text.trim() === "" ? [] : text.trim().split("\n").flatMap((paragraph) => {
       const lines = [""];
-      for (const word of paragraph.split(" ")) {
+      for (const word of paragraph.split(" ").flatMap((one) => this.#pieces(one, size))) {
         const longer = `${lines[lines.length - 1]} ${word}`.trim();
         if (this.measure(longer, size) <= this.inner) {
           lines[lines.length - 1] = longer;

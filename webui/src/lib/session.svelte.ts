@@ -481,10 +481,6 @@ export class DeviceSession {
       });
   }
 
-  get isClosed(): boolean {
-    return this.closed;
-  }
-
   /** A closed device may open again under the same id; a refused watch means it is not open yet. */
   revive(): void {
     if (!this.closed) {
@@ -787,6 +783,9 @@ export class DeviceSession {
     if (this.singleAction !== null) {
       if (this.continuous === true) {
         await this.setContinuous(false);
+        if (this.commandError !== null) {
+          return;
+        }
       }
       await this.runAction(actionModel(this.singleAction));
     }

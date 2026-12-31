@@ -1,11 +1,12 @@
 import { startParams, underWay, type Profile, type RunEstimate, type RunFields, type RunPlan, type RunStatus } from "./run";
+import { browserStorage } from "./storage";
 import type { ProtocolClient } from "./protocol";
 import { plan_prefix } from "./workspace_store";
 
 /** A missing or broken entry gives none. */
 function keptPlan(address: string): RunPlan | null {
   try {
-    const kept = JSON.parse(sessionStorage.getItem(plan_prefix + address) ?? "null") as RunPlan | null;
+    const kept = JSON.parse(browserStorage("sessionStorage").getItem(plan_prefix + address) ?? "null") as RunPlan | null;
     return kept !== null && Array.isArray(kept.profile?.steps) && Array.isArray(kept.off) ? kept : null;
   } catch {
     return null;
@@ -85,6 +86,10 @@ export class RunState {
   }
 
   setPlan(plan: RunPlan | null): void {
+    if (plan?.profile !== this.plan?.profile) {
+      ++this.estimates; // an answer on its way is the old profile's
+      this.estimate = null;
+    }
     this.plan = plan;
     const address = this.address();
     if (address === undefined) {
@@ -92,9 +97,9 @@ export class RunState {
     }
     try {
       if (plan === null) {
-        sessionStorage.removeItem(plan_prefix + address);
+        browserStorage("sessionStorage").removeItem(plan_prefix + address);
       } else {
-        sessionStorage.setItem(plan_prefix + address, JSON.stringify(plan));
+        browserStorage("sessionStorage").setItem(plan_prefix + address, JSON.stringify(plan));
       }
     } catch {
       // without storage it goes with the page

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { sweepSettingsEntry } from "./lib/menu";
   import type { TileExports } from "./tile_ops";
   import { getContext, onMount } from "svelte";
   import TracePlot from "./TracePlot.svelte";
@@ -117,7 +118,7 @@
     tile?.tools({
       controls: viewControls,
       picture,
-      menu: () => [{ label: showProvenance ? "Hide provenance" : "Show provenance", run: () => (showProvenance = !showProvenance) }],
+      menu: () => [sweepSettingsEntry(showProvenance, () => (showProvenance = !showProvenance))],
     }),
   );
 </script>

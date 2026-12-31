@@ -17,4 +17,9 @@ describe("cornerRows", () => {
   it("writes an emission's level in the run's linear unit", () => {
     expect(emissionText({ x: 1e8, level: 2e-6, margin: 3, harmonic: 0 } as unknown as Emission, "W").level).toBe("2.000 µW");
   });
+  it("names no L or C for a point without reactance", () => {
+    const rows = [{ id: "M1", found: true, x: 1e9, y: [0, 0], unit: "", channel: "s11", warnings: [], formats: { z_r: 50, z_x: 0, g: 0.02, b: 0 } }] as never;
+    expect(cornerRows(rows, "Hz", "", 0, "smith_series").map((row) => `${row.y}|${row.yu}`)).toEqual(["50.00|Ω"]);
+    expect(cornerRows(rows, "Hz", "", 0, "smith_parallel").map((row) => `${row.y}|${row.yu}`)).toEqual(["50.00|Ω"]);
+  });
 });

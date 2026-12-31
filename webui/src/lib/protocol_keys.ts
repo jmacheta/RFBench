@@ -417,7 +417,7 @@ export const frame_header_keys: Record<HeaderKey, string | null> = {
   "channels.unit": "lib/badges.ts",
   complete: "lib/badges.ts",
   device: "lib/session.svelte.ts",
-  device_sweep_count: null,
+  device_sweep_count: "lib/readout.ts",
   gap: "lib/badges.ts",
   info: null,
   input_warning: "lib/badges.ts",

@@ -32,6 +32,22 @@ export interface Plane {
   z0: number;
 }
 
+/** re and im back to back. */
+export function tracePath(ctx: Pick<CanvasRenderingContext2D, "moveTo" | "lineTo">, values: ArrayLike<number>, cx: number, cy: number, unit: number): void {
+  let open = false;
+  for (let index = 0; index + 1 < values.length; index += 2) {
+    const [x, y] = [cx + values[index] * unit, cy - values[index + 1] * unit];
+    if (!Number.isFinite(x + y)) {
+      open = false;
+    } else if (open) {
+      ctx.lineTo(x, y);
+    } else {
+      ctx.moveTo(x, y);
+      open = true;
+    }
+  }
+}
+
 /** One canvas pixel per device pixel, drawn in CSS pixels. */
 export function drawPlane(el: HTMLCanvasElement, { lines, dots, area, smith, marked, top, z0 }: Plane): void {
   const ctx = prepareCanvas(el, area);
@@ -144,10 +160,7 @@ export function drawPlane(el: HTMLCanvasElement, { lines, dots, area, smith, mar
     ctx.strokeStyle = ctx.fillStyle = color;
     ctx.setLineDash(line.stored === null ? [] : memoryDash(line.stored.slot));
     ctx.beginPath();
-    ctx.moveTo(x0, y0);
-    for (let index = 2; index + 1 < line.values.length; index += 2) {
-      ctx.lineTo(cx + line.values[index] * unit, cy - line.values[index + 1] * unit);
-    }
+    tracePath(ctx, line.values, cx, cy, unit);
     ctx.stroke();
     ctx.setLineDash([]);
     if (line.stored === null) {

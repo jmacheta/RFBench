@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { sweepSettingsEntry } from "./lib/menu";
   import { viewLabel } from "./lib/views";
   import { drawPlane, geometry, type PlaneLine } from "./lib/smith_chart";
   import { isLeftOut } from "./lib/picture_mode";
@@ -283,7 +284,7 @@
     tile?.tools({
       picture,
       extra: smithControls,
-      menu: () => [{ label: showProvenance ? "Hide provenance" : "Show provenance", run: () => (showProvenance = !showProvenance) }],
+      menu: () => [sweepSettingsEntry(showProvenance, () => (showProvenance = !showProvenance))],
     }),
   );
 </script>

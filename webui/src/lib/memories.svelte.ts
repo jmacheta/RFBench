@@ -12,7 +12,8 @@ export function download(base64: string, name: string): void {
 const slotKey = (stream: string, trace: number, slot: number): string => `${stream}/${trace}/${slot}`;
 
 export class Memories {
-  private readonly filling = new Set<string>(); // the slots asked for and not yet answered
+  // the slots asked for and not yet answered; a cleared one drops its answer
+  private readonly filling = new Map<string, { stream: string; trace: number; slot: number }>();
   all = $state.raw<Record<string, StoredMemory[]>>({}); // per stream, by trace and number
 
   constructor(private readonly measure: MeasureState) {}
@@ -20,6 +21,16 @@ export class Memories {
   of(stream: string, trace?: number): StoredMemory[] {
     const all = this.all[stream] ?? [];
     return trace === undefined ? all : all.filter((memory) => memory.trace === trace);
+  }
+
+  /** With those still being filled. */
+  held(stream: string): Pick<StoredMemory, "trace" | "slot">[] {
+    return [...this.of(stream), ...[...this.filling.values()].filter((one) => one.stream === stream)];
+  }
+
+  forget(): void {
+    this.all = {};
+    this.filling.clear();
   }
 
   /** 0 when all are taken */
@@ -61,13 +72,14 @@ export class Memories {
   }
 
   /** Also the math and the markers on them. */
-  async clear(stream: string, memories: StoredMemory[]): Promise<void> {
+  async clear(stream: string, memories: Pick<StoredMemory, "trace" | "slot">[]): Promise<void> {
     const held = $state.snapshot(this.measure.of(stream)) as StreamSettings;
     const left = without(held, (math) => memories.some((memory) => memory.trace === math.trace && memory.slot === math.slot));
     if (JSON.stringify(left) !== JSON.stringify({ traces: held.traces, markers: held.markers })) {
       await this.measure.update(stream, left);
     }
     for (const { trace, slot } of memories) {
+      this.filling.delete(slotKey(stream, trace, slot));
       if ((await this.measure.ask("measure.clear", { stream, trace, memory: slot }, "traces")) === null) {
         return;
       }
@@ -93,9 +105,11 @@ export class Memories {
       return false;
     }
     const key = slotKey(stream, trace, slot);
-    this.filling.add(key);
+    this.filling.set(key, { stream, trace, slot });
     const answer = await this.measure.ask<{ file?: { base64: string } }>(method, { stream, trace, memory: slot, ...params });
-    this.filling.delete(key);
+    if (!this.filling.delete(key)) {
+      return false;
+    }
     if (answer?.file !== undefined) {
       const others = this.of(stream).filter((memory) => memory.trace !== trace || memory.slot !== slot);
       this.set(stream, [...others, { trace, slot, name: this.freeName(stream, { trace, slot }, name), frame: decodeFile(answer.file.base64), shown: true }]);

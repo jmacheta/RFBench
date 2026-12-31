@@ -205,6 +205,26 @@ describe("retarget", () => {
   });
 });
 
+describe("a layout made from a tab of two devices", () => {
+  const spectrum = [{ stream: "s", view: "trace" }, { stream: "s", view: "waterfall" }];
+  const tab = makeSplit("row", [makeTile("a", "s", "waterfall"), makeSplit("col", [makeTile("b", "s", "waterfall"), makeTile("b", "x", "vna_smith")])]);
+  const shown = (node: LayoutNode) => tilesOf(node).map((tile) => [tile.device, tile.stream, tile.view]);
+
+  it("retargets every tile to the one device, both waterfalls kept and the view it lacks filled from the offers", () => {
+    expect(shown(retarget(tab, "c", spectrum))).toEqual([
+      ["c", "s", "waterfall"],
+      ["c", "s", "waterfall"],
+      ["c", "s", "trace"],
+    ]);
+  });
+  it("gives a preset the tiles of the chosen device only", () => {
+    expect(shown(applyPreset("2h", "b", spectrum))).toEqual([
+      ["b", "s", "trace"],
+      ["b", "s", "waterfall"],
+    ]);
+  });
+});
+
 describe("followMode", () => {
   const vna = [{ stream: "s_parameters", view: "vna_logmag" }, { stream: "s_parameters", view: "vna_smith" }];
   const spectrum = [{ stream: "spectrum", view: "trace" }];
