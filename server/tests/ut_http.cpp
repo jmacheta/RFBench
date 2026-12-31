@@ -266,10 +266,11 @@ TEST_F(Http, AClientThatReadsAgainAfterAShortStallKeepsItsConnection) {
     return decoded.has_value() ? decoded->second.sequence : std::uint64_t{0};
   };
   ASSERT_GT(sequence(), 0U);
-  bool const little = WsClient::take_little(server->port());
+  bool const little = WsClient::set_receive_buffer(server->port(), 64 * 1024);
 
   slow.reads = false;
-  std::this_thread::sleep_for(std::chrono::seconds(2)); // the socket fills first, then the send waits
+  std::this_thread::sleep_for(std::chrono::seconds(2));          // the socket fills first, then the send waits
+  WsClient::set_receive_buffer(server->port(), 4 * 1024 * 1024); // a small one is drained slowly, above all on a busy machine
   slow.reads = true;
   if(little) {
     // What waited behind the blocked send was replaced by newer frames.

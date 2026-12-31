@@ -56,17 +56,16 @@ public:
   // false: nothing more is read from the socket. Set it back to true before the client is destroyed.
   std::atomic_bool reads{true};
 
-  // Makes the socket to `port` take little, so that a stall soon reaches the sender. False where it cannot be found.
-  static bool take_little(std::uint16_t port) {
+  // Of the socket to `port`: a small one lets a stall soon reach the sender. False where it cannot be found.
+  static bool set_receive_buffer(std::uint16_t port, int bytes) {
     bool found = false;
 #ifndef _WIN32
     constexpr int most_fds = 1024;
-    constexpr int little = 64 * 1024;
     for(int fd = 3; fd < most_fds; ++fd) { // civetweb does not tell its socket
       sockaddr_in peer{};
       socklen_t length = sizeof(peer);
       if(getpeername(fd, reinterpret_cast<sockaddr *>(&peer), &length) == 0 && peer.sin_family == AF_INET && ntohs(peer.sin_port) == port) {
-        found = setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &little, sizeof(little)) == 0;
+        found = setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &bytes, sizeof(bytes)) == 0;
       }
     }
 #endif
