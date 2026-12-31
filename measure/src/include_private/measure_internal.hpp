@@ -222,6 +222,14 @@ inline bool has_no_value(device::Channel const &channel, std::size_t point, std:
   return std::isnan(value.real()) || std::isnan(value.imag());
 }
 
+/** Of limit lines or ripple tables: a failure stands, a pass needs every one of them evaluated. */
+template <typename Entry> std::optional<bool> overall_of(std::vector<Entry> const &entries) {
+  if(std::ranges::any_of(entries, [](Entry const &one) { return one.evaluated && !one.passed; })) {
+    return false;
+  }
+  return std::ranges::all_of(entries, &Entry::evaluated) ? std::optional{true} : std::nullopt;
+}
+
 /** group_delay from a phase already unwrapped. */
 [[nodiscard]] std::vector<double> delay_of(std::vector<double> const &phase, std::vector<double> const &freqs, DelayAperture const &aperture);
 

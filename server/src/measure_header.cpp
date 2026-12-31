@@ -229,9 +229,7 @@ nlohmann::json readout_json(measure::Readout const &readout) {
 
 nlohmann::json limits_json(measure::LimitsReport const &report) {
   nlohmann::json lines = nlohmann::json::array();
-  bool complete = true;
   for(auto const &line : report.lines) {
-    complete = complete && line.evaluated;
     nlohmann::json entry{{"id", line.id}, {"name", line.name}, {"reason", line.reason}};
     if(line.shift.has_value()) {
       entry["shift"] = nlohmann::json{line.shift->x, line.shift->y};
@@ -257,18 +255,15 @@ nlohmann::json limits_json(measure::LimitsReport const &report) {
     lines.push_back(std::move(entry));
   }
   nlohmann::json out{{"lines", std::move(lines)}};
-  // A line that was skipped leaves the report without a verdict, unless another one already fails.
-  if(!report.passed || complete) {
-    out["passed"] = report.passed;
+  if(report.passed.has_value()) {
+    out["passed"] = *report.passed;
   }
   return out;
 }
 
 nlohmann::json ripple_json(measure::RippleReport const &report) {
   nlohmann::json tables = nlohmann::json::array();
-  bool complete = true;
   for(auto const &table : report.tables) {
-    complete = complete && table.evaluated;
     nlohmann::json entry{{"id", table.id}, {"name", table.name}, {"reason", table.reason}};
     if(table.evaluated) {
       entry["passed"] = table.passed;
@@ -286,8 +281,8 @@ nlohmann::json ripple_json(measure::RippleReport const &report) {
     tables.push_back(std::move(entry));
   }
   nlohmann::json out{{"tables", std::move(tables)}};
-  if(!report.passed || complete) {
-    out["passed"] = report.passed;
+  if(report.passed.has_value()) {
+    out["passed"] = *report.passed;
   }
   return out;
 }

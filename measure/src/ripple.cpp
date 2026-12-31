@@ -151,10 +151,8 @@ std::optional<RippleReport> evaluate_ripple(device::Frame const &frame, std::vec
     }
     out.evaluated = true;
     out.passed = !failed;
-    if(failed) {
-      report.passed = false;
-    }
   }
+  report.passed = overall_of(report.tables);
   return report;
 }
 

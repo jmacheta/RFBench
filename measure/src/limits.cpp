@@ -298,10 +298,8 @@ std::optional<LimitsReport> evaluate_limits(device::Frame const &frame, device::
     out.evaluated = true;
     out.unit = complex_channel ? std::string{s_format_unit(format)} : channel.unit;
     colour_pieces(out, before);
-    if(!out.passed) {
-      report.passed = false;
-    }
   }
+  report.passed = overall_of(report.lines);
   return report;
 }
 

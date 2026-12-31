@@ -374,7 +374,7 @@ EncodedFrame measured_frame(DeviceEntry &entry, ClientId const &client, std::sha
     return std::make_shared<std::string const>(device::encode_frame(*corrected.frame, entry.id, header));
   }
   bool const running = frame->swept.has_value();
-  if(auto const &limits = result->limits; !running && limits.has_value() && !limits->passed && held->second.settings().stop_on_fail) {
+  if(auto const &limits = result->limits; !running && limits.has_value() && limits->passed == false && held->second.settings().stop_on_fail) {
     stop_continuous_run(entry, frame->stream, fail_reason(limits.value()));
   }
   auto header = measure_header(result.value());

@@ -35,7 +35,7 @@ TEST(Measure, AnUpperLineFailsWhereTheLevelIsAboveIt) {
   ASSERT_EQ(line->ranges.size(), 1U);
   EXPECT_DOUBLE_EQ(line->ranges[0].start, 0.0);
   EXPECT_DOUBLE_EQ(line->ranges[0].end, 4.0);
-  EXPECT_FALSE(result->limits->passed);
+  EXPECT_EQ(result->limits->passed, false);
 }
 
 TEST(Measure, ALowerLineFailsWhereTheLevelIsBelowIt) {
@@ -51,7 +51,7 @@ TEST(Measure, ALowerLineFailsWhereTheLevelIsBelowIt) {
   ASSERT_TRUE(line->worst_margin.has_value());
   EXPECT_DOUBLE_EQ(*line->worst_margin, 10.0);
   EXPECT_TRUE(line->ranges.empty());
-  EXPECT_TRUE(result->limits->passed);
+  EXPECT_EQ(result->limits->passed, true);
   Settings above = with_limits({limit_line("L1", {{0, -30}, {4, -30}})});
   above.limits[0].kind = rfbench::measure::LimitKind::lower;
   processor.configure(std::move(above));
@@ -172,7 +172,7 @@ TEST(Measure, ARelativeLineFollowsTheReferenceLevel) {
   ASSERT_TRUE(second != nullptr);
   EXPECT_FALSE(second->evaluated);
   EXPECT_EQ(second->reason, "no reference level in the provenance");
-  EXPECT_TRUE(skipped->limits->passed);
+  EXPECT_FALSE(skipped->limits->passed.has_value());
 }
 
 TEST(Measure, AStepOfARelativeLineIsFoundThroughTheRoundingOfItsShift) {
@@ -240,7 +240,7 @@ TEST(Measure, ARelativeLineOnALinearUnitChannelIsSkipped) {
   ASSERT_TRUE(line != nullptr);
   EXPECT_FALSE(line->evaluated);
   EXPECT_EQ(line->reason, "a relative line needs a dB-scale channel");
-  EXPECT_TRUE(result->limits->passed);
+  EXPECT_FALSE(result->limits->passed.has_value());
 }
 
 TEST(Measure, ARelativeLineFollowsAMarkerAndShiftsWithIt) {
@@ -294,7 +294,7 @@ TEST(Measure, ARelativeLineSkipsAMarkerOnAnotherChannel) {
   ASSERT_TRUE(line != nullptr);
   EXPECT_FALSE(line->evaluated);
   EXPECT_EQ(line->reason, "the reference marker is on another channel");
-  EXPECT_TRUE(result->limits->passed);
+  EXPECT_FALSE(result->limits->passed.has_value());
 }
 
 TEST(Measure, ALineWithAnotherUnitIsSkippedWithAReason) {
@@ -306,7 +306,7 @@ TEST(Measure, ALineWithAnotherUnitIsSkippedWithAReason) {
   ASSERT_TRUE(line != nullptr);
   EXPECT_FALSE(line->evaluated);
   EXPECT_EQ(line->reason, "the line's unit is not the trace's unit");
-  EXPECT_TRUE(result->limits->passed);
+  EXPECT_FALSE(result->limits->passed.has_value());
 }
 
 TEST(Measure, AComplexChannelIsComparedAtItsDbMagnitude) {
@@ -349,7 +349,7 @@ TEST(Measure, PointsOutsideTheLineAreNotEvaluatedAndALineOutsideTheTraceCarriesN
   auto const &outside = result->limits->lines[1];
   EXPECT_FALSE(outside.evaluated);
   EXPECT_EQ(outside.reason, "the line's x range holds no trace point");
-  EXPECT_FALSE(result->limits->passed); // the first line fails, the second takes no part
+  EXPECT_EQ(result->limits->passed, false); // the first line fails, the second takes no part
 }
 
 TEST(Measure, TheLimitLinesAreChecked) {
@@ -479,7 +479,7 @@ TEST(Measure, APhaseLimitLineFailsWhereThePhaseIsAboveIt) {
   ASSERT_EQ(line->ranges.size(), 1U);
   EXPECT_DOUBLE_EQ(line->ranges[0].start, 1.0);
   EXPECT_DOUBLE_EQ(line->ranges[0].end, 2.0);
-  EXPECT_FALSE(result->limits->passed);
+  EXPECT_EQ(result->limits->passed, false);
 }
 
 TEST(Measure, AFormatOnARealChannelIsSkippedWithAReason) {
@@ -493,7 +493,7 @@ TEST(Measure, AFormatOnARealChannelIsSkippedWithAReason) {
   ASSERT_TRUE(line != nullptr);
   EXPECT_FALSE(line->evaluated);
   EXPECT_EQ(line->reason, "the format needs a complex channel");
-  EXPECT_TRUE(result->limits->passed);
+  EXPECT_FALSE(result->limits->passed.has_value());
 }
 
 TEST(Measure, ADelayLimitLineComparesTheGroupDelay) {
@@ -538,7 +538,7 @@ TEST(Measure, ARippleBandMeasuresThePeakToPeakAndFailsAboveItsMax) {
   auto const result = processor.process(input, schema(), 1);
   ASSERT_TRUE(result.has_value());
   ASSERT_TRUE(result->ripple.has_value());
-  EXPECT_FALSE(result->ripple->passed);
+  EXPECT_EQ(result->ripple->passed, false);
   ASSERT_EQ(result->ripple->tables.size(), 1U);
   auto const &table = result->ripple->tables[0];
   EXPECT_EQ(table.id, "R1");
@@ -602,7 +602,7 @@ TEST(Measure, AnSwrPointAtOrAboveOneFailsAnUpperLine) {
   ASSERT_EQ(line->ranges.size(), 1U);
   EXPECT_DOUBLE_EQ(line->ranges[0].start, 0.0);
   EXPECT_DOUBLE_EQ(line->ranges[0].end, 0.0);
-  EXPECT_FALSE(result->limits->passed);
+  EXPECT_EQ(result->limits->passed, false);
 }
 
 TEST(Measure, ARippleBandHoldingSwrAtOrAboveOneMeasuresInfinity) {
@@ -615,7 +615,7 @@ TEST(Measure, ARippleBandHoldingSwrAtOrAboveOneMeasuresInfinity) {
   auto const result = processor.process(input, schema(), 1);
   ASSERT_TRUE(result.has_value());
   ASSERT_TRUE(result->ripple.has_value());
-  EXPECT_FALSE(result->ripple->passed);
+  EXPECT_EQ(result->ripple->passed, false);
   ASSERT_EQ(result->ripple->tables.size(), 1U);
   auto const &table = result->ripple->tables[0];
   EXPECT_TRUE(table.evaluated);

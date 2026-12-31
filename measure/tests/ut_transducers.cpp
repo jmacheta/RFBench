@@ -125,7 +125,7 @@ TEST(Transducers, ALineOverAGapGivesNoPassAndAFailureStaysAFailure) {
   EXPECT_EQ(quiet->limits->lines[0].reason, "the trace has no value at points of the line");
   auto const loud = processor.process(points_frame({100, 1000, 20000}, {20, 0, 0}), schema(), 1, nullptr);
   EXPECT_TRUE(loud->limits->lines[0].evaluated);
-  EXPECT_FALSE(loud->limits->passed);
+  EXPECT_EQ(loud->limits->passed, false);
 }
 
 TEST(Transducers, AChangedChainRestartsAHoldAndAFactorThatIsOffDoesNot) {
@@ -245,7 +245,7 @@ TEST(Transducers, ARippleBandOverAGapGivesNoPassAndAFailureStaysAFailure) {
   EXPECT_EQ(quiet->ripple->tables[0].reason, "the trace has no value at points of the table");
   auto const loud = processor.process(points_frame({100, 1000, 2000}, {0, 5, 0}), schema(), 1, nullptr);
   EXPECT_TRUE(loud->ripple->tables[0].evaluated);
-  EXPECT_FALSE(loud->ripple->passed);
+  EXPECT_EQ(loud->ripple->passed, false);
 }
 
 TEST(Transducers, AGapEndsAPeaksSideLikeTheEndOfTheTrace) {
