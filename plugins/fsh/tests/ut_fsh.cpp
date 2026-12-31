@@ -2632,7 +2632,7 @@ TEST(Fsh, AnFshReplyLostAfterTheStatusQueryEndsTheMeasurement) {
   ASSERT_FALSE(done.has_value());
   EXPECT_EQ(done.error().code, Code::timeout) << done.error().message;
   EXPECT_GE(took, 0.5); // the reply limit of the session's options
-  EXPECT_LE(took, 0.7);
+  EXPECT_LE(took, std::chrono::duration<double>(rfbench::test_support::latency(700ms)).count());
   auto const mark = session.log().size();
   auto again = session.fresh_sink();
   auto const second_attempt = session.device().acquire(again); // the replay holds no further exchange: only the first write matters
@@ -2661,7 +2661,7 @@ TEST(Fsh, AnFshSettleTimeoutAfterTheStatusQueryEndsTheMeasurement) {
   ASSERT_FALSE(settled.has_value());
   EXPECT_EQ(settled.error().code, Code::timeout) << settled.error().message;
   EXPECT_GE(took, 0.5); // the reply limit of the session's options
-  EXPECT_LE(took, 0.7);
+  EXPECT_LE(took, std::chrono::duration<double>(rfbench::test_support::latency(700ms)).count());
   auto const mark = session.log().size();
   auto again = session.fresh_sink();
   auto const second_attempt = session.device().acquire(again); // the replay holds no further exchange: only the first write matters

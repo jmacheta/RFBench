@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <chrono>
 #include <cmath>
@@ -62,6 +63,20 @@ protected:
   rfbench::test_support::QuietHost host{{}};
   TestSink sink;
   std::unique_ptr<Device> device;
+
+  /** No test makes the plugin send a command of the "never send" list. */
+  void TearDown() override {
+    constexpr std::array<std::string_view, 14> never{"SYST:SHUT", "SYST:REB",  "SYST:FIRM", "SYST:PASS", "SYST:COMM", "SYST:LXI", "SYST:IDEN",
+                                                     "SYST:LANG", "CAL:",      "*CAL",      "MMEM",      "DIAG",      "INP:ATT:PROT", "CAL "};
+    for(auto const &line : instrument->sent) {
+      for(auto const part : std::views::split(line, std::string_view{";"})) {
+        std::string_view command{part.begin(), part.end()};
+        command.remove_prefix(command.starts_with(':') ? 1 : 0);
+        bool const query = command.starts_with("MMEM") && command.contains('?');
+        EXPECT_TRUE(query || std::ranges::none_of(never, [command](std::string_view start) { return command.starts_with(start); })) << line;
+      }
+    }
+  }
 
   void open() {
     EsrOptions options;
