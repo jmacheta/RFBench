@@ -363,7 +363,8 @@ Schema FshDevice::analyzer_schema(bool video) const {
   noise.description = "Noise power density per Hz at a frequency.";
   noise.group = "markers";
   noise.arguments = {action_parameter("frequency", "Frequency", "Hz", Access::read_write)};
-  noise.results = {action_parameter("noise", "Noise", "", Access::read)};
+  std::string const level_unit{unit_label(settings.unit)}; // of V and W the density's unit is not known
+  noise.results = {action_parameter("noise", "Noise", level_unit.starts_with("dB") ? level_unit + "/Hz" : std::string{}, Access::read)};
   noise.long_running = true;
   noise.cancellable = true;
   schema.actions.push_back(std::move(noise));

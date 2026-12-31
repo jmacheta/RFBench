@@ -2096,7 +2096,7 @@ TEST(Fsh, AnFshRunsTheNoiseMarkerAction) {
   auto const result_unit = std::ranges::find_if(schema.actions, [](auto const &action) { return action.id == "noise_marker"; });
   ASSERT_NE(result_unit, schema.actions.end());
   ASSERT_EQ(result_unit->results.size(), 1U);
-  EXPECT_EQ(result_unit->results[0].unit, "") << "the density's unit is the level unit per Hz";
+  EXPECT_EQ(result_unit->results[0].unit, "dBm/Hz");
 }
 
 // The two crossings come from FREQ? and the bandwidth from RES?; a sentinel is no value.

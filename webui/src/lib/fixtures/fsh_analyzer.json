@@ -115,7 +115,7 @@
           "shapes_data": false,
           "tag": "",
           "type": "real",
-          "unit": ""
+          "unit": "dBm/Hz"
         }
       ],
       "tag": ""
