@@ -47,7 +47,7 @@ A peak counts only if the trace falls by the *peak excursion* (6 dB) on both sid
 | Phase noise | dBc/Hz at chosen offsets, curve, RMS jitter | within 3 dB of the noise floor the value is a bound |
 | Noise figure | noise figure of the receiver, or of a device in front | needs dBm; see below |
 | AM depth | modulation depth and frequency | zero span; an averaged trace flattens a modulation that is not triggered |
-| Burst power | power on and off, rise, fall, width, period, duty cycle | zero span; needs two whole bursts for period; the power is the mean of all points over the threshold |
+| Burst power | power on and off, rise, fall, width, period, duty cycle | zero span; needs two whole bursts for period; width is the first burst's, the duty cycle that of all whole periods; the power is the mean of all points over the threshold |
 | Gate | mean, peak and minimum inside a time gate | zero span |
 | Cable loss | one-way loss from the reflection of an open or short at the far end | S11 or S22 |
 | Filter | bandwidth, center, Q, insertion loss | S21 or S12 |
