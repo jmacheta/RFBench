@@ -182,5 +182,14 @@ TEST_F(Rsa, ADpxBufferWithoutOneOfItsTracesIsADeviceError) {
   EXPECT_EQ(failed.error().code, Code::device_error);
 }
 
+TEST_F(Rsa, AWriteWhoseReadBackFailsRaisesTheSettingsSequence) {
+  open();
+  ASSERT_TRUE(acquire_until(1).has_value());
+  fake().fail("CONFIG_GetCenterFreq", v::errorTimeout);
+  ASSERT_FALSE(write({{Id{"sweep.span"}, Value{20e6}}}).has_value());
+  ASSERT_TRUE(acquire_until(2).has_value());
+  EXPECT_GT(probe.frames().back().settings_sequence, probe.frames().front().settings_sequence);
+}
+
 } // namespace
 } // namespace rsa_test

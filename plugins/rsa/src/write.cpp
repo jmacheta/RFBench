@@ -416,7 +416,17 @@ Result<bool> RsaDevice::apply_mode(Values const &changes, WriteState &state) {
   return mode_changed;
 }
 
+// A write that fails on the way may have changed the device: the next frame is not of the settings before.
 Result<WriteReport> RsaDevice::write(Values const &changes, [[maybe_unused]] Progress &progress) {
+  auto report = write_changes(changes);
+  if(!report.has_value()) {
+    ++settings_sequence;
+    held_frame.reset();
+  }
+  return report;
+}
+
+Result<WriteReport> RsaDevice::write_changes(Values const &changes) {
   Values const before = snapshot();
   auto const traces_before = enabled_traces();
   auto const unit_before = read_back.settings.verticalUnit;
@@ -482,8 +492,6 @@ Result<WriteReport> RsaDevice::write(Values const &changes, [[maybe_unused]] Pro
   }
 
   if(auto const sent = send_steps(changes, state); !sent.has_value()) {
-    ++settings_sequence; // the device may have taken a part: the next frame is not of the settings before
-    held_frame.reset();
     return std::unexpected{sent.error()};
   }
   if(state.generator_failed) {
