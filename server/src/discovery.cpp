@@ -14,6 +14,7 @@
 namespace rfbench::server {
 namespace {
 
+// The plugin (the address up to its first ':'), then the label, then the address.
 auto listing_key(std::string const &address, std::string const &label) {
   return std::make_tuple(address.substr(0, address.find(':')), label, address);
 }
@@ -101,8 +102,6 @@ void DeviceManager::Impl::discover_round(Caller const &caller, bool local) {
     });
   }
 }
-
-// The plugin (the address up to its first ':'), then the label, then the address.
 
 void DeviceManager::Impl::finish_discover(Caller const &caller, std::shared_ptr<std::vector<device::Found>> const &found) {
   nlohmann::json devices = nlohmann::json::array();
