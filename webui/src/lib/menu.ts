@@ -10,6 +10,8 @@ export interface MenuItem {
   run: () => void;
 }
 
+export const sweepSettingsEntry = (shown: boolean, run: () => void): MenuItem => ({ label: shown ? "Hide sweep settings" : "Show sweep settings", run });
+
 /** x in the frame's x unit, levels in dB */
 export interface Levels {
   xs: ArrayLike<number>;

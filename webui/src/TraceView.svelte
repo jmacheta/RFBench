@@ -15,7 +15,7 @@
   import { traceUnits } from "./lib/trace_units";
   import type { KeyAction } from "./lib/keys";
   import { applies, dataKind } from "./lib/data_kind";
-  import { type Levels, type MenuItem } from "./lib/menu";
+  import { type Levels, type MenuItem, sweepSettingsEntry } from "./lib/menu";
   import PlotMenu from "./PlotMenu.svelte";
   import TracePlot from "./TracePlot.svelte";
   import { plannedRun, resultFrame, resultRange, runSpan, underWay } from "./lib/run";
@@ -272,7 +272,7 @@
       menu: () => [
         { label: layout === "split" ? "Overlay the traces" : "One plot per trace", run: () => onSettings({ trace_layout: layout === "split" ? "overlay" : "split" }) },
         ...(canLog ? [{ label: logFrequency ? "Linear frequency axis" : "Logarithmic frequency axis", run: () => onSettings({ log_x: !logFrequency }) }] : []),
-        { label: showProvenance ? "Hide provenance" : "Show provenance", run: () => (showProvenance = !showProvenance) },
+        sweepSettingsEntry(showProvenance, () => (showProvenance = !showProvenance)),
       ],
     }),
   );

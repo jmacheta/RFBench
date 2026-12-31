@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { sweepSettingsEntry } from "./lib/menu";
   import type { TileExports } from "./tile_ops";
   import { getContext, onMount } from "svelte";
   import AxisControl from "./AxisControl.svelte";
@@ -151,7 +152,7 @@
   onMount(() =>
     tile?.tools({
       picture,
-      menu: () => [{ label: showProvenance ? "Hide provenance" : "Show provenance", run: () => (showProvenance = !showProvenance) }],
+      menu: () => [sweepSettingsEntry(showProvenance, () => (showProvenance = !showProvenance))],
     }),
   );
 </script>

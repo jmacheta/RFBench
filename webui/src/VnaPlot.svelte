@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { sweepSettingsEntry } from "./lib/menu";
   import { viewLabel } from "./lib/views";
   import { vnaScene, type VnaScene } from "./lib/vna_scene";
   import { drawLimitArt, drawMarkerLines, drawTimeArt } from "./lib/vna_layers";
@@ -386,7 +387,7 @@
     tile?.tools({
       controls: viewControls,
       picture,
-      menu: () => [{ label: showProvenance ? "Hide provenance" : "Show provenance", run: () => (showProvenance = !showProvenance) }],
+      menu: () => [sweepSettingsEntry(showProvenance, () => (showProvenance = !showProvenance))],
     }),
   );
 </script>
