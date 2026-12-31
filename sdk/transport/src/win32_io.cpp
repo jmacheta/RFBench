@@ -1,8 +1,5 @@
 #include "win32_io.hpp"
 
-#include <algorithm>
-#include <array>
-#include <limits>
 #include <system_error>
 
 #include <windows.h>
@@ -63,31 +60,6 @@ std::string narrow(std::wstring_view text) {
   std::string bytes(static_cast<std::size_t>(length), '\0');
   WideCharToMultiByte(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), bytes.data(), length, nullptr, nullptr);
   return bytes;
-}
-
-Result<std::string> read_until(ReadSome const &read_some, std::string &pending, std::string_view delimiter, std::chrono::milliseconds timeout) {
-  constexpr std::chrono::milliseconds longest{std::numeric_limits<int>::max()}; // a longer one would overflow the clock
-  auto const deadline = std::chrono::steady_clock::now() + std::min(timeout, longest);
-  std::size_t searched = 0; // the bytes of pending that cannot start the delimiter
-  while(true) {
-    if(auto const found = pending.find(delimiter, searched); found != std::string::npos) {
-      std::string reply = pending.substr(0, found + delimiter.size());
-      pending.erase(0, reply.size());
-      return reply;
-    }
-    searched = pending.size() >= delimiter.size() ? pending.size() - delimiter.size() + 1 : 0;
-    auto const left =
-        std::max(std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now()), std::chrono::milliseconds{0});
-    std::array<char, 4096> chunk{};
-    auto const count = read_some(chunk, left);
-    if(!count.has_value()) {
-      return std::unexpected{count.error()};
-    }
-    if(*count == 0) {
-      return std::unexpected{Error{.status = Status::timeout, .message = "no " + std::to_string(delimiter.size()) + "-byte delimiter in time"}};
-    }
-    pending.append(chunk.data(), *count);
-  }
 }
 
 } // namespace rfbench::transport::win32

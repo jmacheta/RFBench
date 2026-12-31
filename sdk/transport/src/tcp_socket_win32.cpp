@@ -9,6 +9,7 @@
 #include <winsock2.h>
 #include <ws2tcpip.h>
 
+#include "read_until.hpp"
 #include "rfbench/transport/tcp_socket.hpp"
 #include "win32_io.hpp"
 
@@ -147,7 +148,7 @@ Result<void> TcpSocket::write(std::string_view data) {
 }
 
 Result<std::string> TcpSocket::read_until(std::string_view delimiter, std::chrono::milliseconds timeout) {
-  return win32::read_until(
+  return transport::read_until(
       [this](std::span<char> buffer, std::chrono::milliseconds left) -> Result<std::size_t> {
         auto const ready = wait_for(impl->descriptor, POLLRDNORM, left);
         if(!ready.has_value()) {

@@ -26,6 +26,7 @@
 #include "posix_io.hpp"
 #endif
 
+#include "read_until.hpp"
 #include "rfbench/test_support/latency.hpp"
 #include "rfbench/test_support/posix.hpp"
 #include "rfbench/transport/announce.hpp"
@@ -623,6 +624,21 @@ TEST(TcpSocket, APeerThatClosesInTheMiddleOfAReadDisconnects) {
   EXPECT_EQ(reply.error().status, Status::disconnected) << reply.error().message;
 }
 #endif
+
+TEST(ReadUntil, GivesUpAtTheDeadlineWhileBytesKeepComing) {
+  auto const begin = std::chrono::steady_clock::now();
+  std::string pending;
+  auto const reply = rfbench::transport::read_until(
+      [&](std::span<char> buffer, std::chrono::milliseconds /*left*/) -> rfbench::transport::Result<std::size_t> {
+        std::this_thread::sleep_for(1ms);
+        buffer[0] = std::chrono::steady_clock::now() - begin < rfbench::test_support::latency(2s) ? 'x' : '\n';
+        return 1;
+      },
+      pending, "\n", 50ms);
+  ASSERT_FALSE(reply.has_value());
+  EXPECT_EQ(reply.error().status, Status::timeout);
+  EXPECT_FALSE(pending.empty()) << "what came stays for the next call";
+}
 
 TEST(Scpi, AnAbortEndsAQueryAtOnce) {
   bool const aborted = true;

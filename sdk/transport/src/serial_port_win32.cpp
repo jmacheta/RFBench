@@ -7,6 +7,7 @@
 
 #include <windows.h>
 
+#include "read_until.hpp"
 #include "rfbench/transport/serial_port.hpp"
 #include "win32_io.hpp"
 
@@ -145,7 +146,7 @@ Result<void> SerialPort::write(std::string_view data) {
 }
 
 Result<std::string> SerialPort::read_until(std::string_view delimiter, std::chrono::milliseconds timeout) {
-  return win32::read_until(
+  return transport::read_until(
       [this](std::span<char> buffer, std::chrono::milliseconds left) -> Result<std::size_t> {
         OVERLAPPED transfer{};
         transfer.hEvent = impl->done;
