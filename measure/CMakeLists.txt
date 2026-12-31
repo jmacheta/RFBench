@@ -70,9 +70,11 @@ if (RFBENCH_TESTS)
     tests/ut_run.cpp
     tests/ut_spectrum.cpp
     tests/ut_spectrum_measurements.cpp
+    tests/ut_spectrum_tones.cpp
     tests/ut_time_domain.cpp
     tests/ut_traces.cpp
     tests/ut_transducers.cpp
+    tests/ut_verdicts.cpp
     tests/ut_vna.cpp
   )
   target_link_libraries(rfbench_ut_measure PRIVATE rfbench_measure rfbench_test_support GTest::gtest_main)

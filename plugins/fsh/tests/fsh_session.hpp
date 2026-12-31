@@ -3,6 +3,7 @@
 
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
 #include <filesystem>
 #include <memory>
 #include <mutex>
@@ -241,6 +242,27 @@ private:
   std::string open_message;
   std::optional<Code> open_code;
 };
+
+inline double seconds_since(SteadyTime start) { return std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count(); }
+
+// As the FSH answers, in decimal degrees.
+constexpr double dms(double degrees, double minutes, double seconds) { return degrees + (minutes / 60.0) + (seconds / 3600.0); }
+
+// As hw_fsh_fixture.hpp makes it.
+inline Values standard_write() {
+  return {{Id{"sweep.center"}, Value{433.92e6}},
+          {Id{"sweep.span"}, Value{2e6}},
+          {Id{"rbw.auto"}, Value{false}},
+          {Id{"rbw"}, Value{30e3}},
+          {Id{"vbw.auto"}, Value{true}},
+          {Id{"trace[1].mode"}, Value{std::string{"clear_write"}}},
+          {Id{"trace[1].average_count"}, Value{std::int64_t{1}}},
+          {Id{"ref_level"}, Value{-30.0}},
+          {Id{"attenuation.auto"}, Value{false}},
+          {Id{"attenuation"}, Value{10.0}},
+          {Id{"preamp"}, Value{false}},
+          {Id{"sweep_time.auto"}, Value{true}}};
+}
 
 } // namespace rfbench::fsh_test
 

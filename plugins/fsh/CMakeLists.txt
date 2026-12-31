@@ -30,7 +30,17 @@ rfbench_add_plugin(fsh SOURCES src/plugin.cpp)
 target_link_libraries(rfbench_plugin_fsh PRIVATE rfbench_fsh)
 
 if (RFBENCH_TESTS)
-  add_executable(rfbench_ut_fsh tests/ut_fsh.cpp tests/ut_fsh_state.cpp)
+  add_executable(
+    rfbench_ut_fsh
+    tests/ut_fsh.cpp
+    tests/ut_fsh_markers.cpp
+    tests/ut_fsh_network.cpp
+    tests/ut_fsh_settings.cpp
+    tests/ut_fsh_state.cpp
+    tests/ut_fsh_status.cpp
+    tests/ut_fsh_sweep.cpp
+    tests/ut_fsh_transducers.cpp
+  )
   target_include_directories(rfbench_ut_fsh PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/include_private)
   target_link_libraries(rfbench_ut_fsh PRIVATE rfbench_fsh rfbench_test_support GTest::gtest_main)
   target_compile_definitions(
@@ -48,7 +58,7 @@ if (RFBENCH_TESTS)
   add_dependencies(rfbench_conformance_fsh rfbench_plugin_fsh)
   gtest_discover_tests(rfbench_conformance_fsh PROPERTIES LABELS conformance)
 
-  add_executable(rfbench_hw_fsh tests/hw_fsh.cpp)
+  add_executable(rfbench_hw_fsh tests/hw_fsh.cpp tests/hw_fsh_network.cpp tests/hw_fsh_settings.cpp)
   target_link_libraries(rfbench_hw_fsh PRIVATE rfbench_fsh rfbench_test_support GTest::gtest_main)
   gtest_discover_tests(
     rfbench_hw_fsh TEST_FILTER

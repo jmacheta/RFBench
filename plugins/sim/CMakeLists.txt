@@ -24,7 +24,7 @@ rfbench_add_plugin(sim SOURCES src/plugin.cpp)
 target_link_libraries(rfbench_plugin_sim PRIVATE rfbench_sim)
 
 if (RFBENCH_TESTS)
-  add_executable(rfbench_ut_sim tests/ut_sim.cpp)
+  add_executable(rfbench_ut_sim tests/ut_sim.cpp tests/ut_sim_signal.cpp tests/ut_sim_sweep.cpp tests/ut_sim_vna.cpp)
   # The recorder builds entries with partial designated initializers; the missing fields are the intended defaults.
   target_compile_options(rfbench_ut_sim PRIVATE $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-Wno-missing-field-initializers>)
   target_link_libraries(rfbench_ut_sim PRIVATE rfbench_sim rfbench_test_support GTest::gtest_main)

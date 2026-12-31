@@ -25,7 +25,7 @@ if (RFBENCH_TESTS)
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:rfbench_plugin_sim>" "$<TARGET_FILE:rfbench_plugin_remote>" "${server_plugins}"
     DEPENDS rfbench_plugin_sim rfbench_plugin_remote VERBATIM
   )
-  add_executable(rfbench_ut_remote tests/ut_remote.cpp)
+  add_executable(rfbench_ut_remote tests/ut_remote.cpp tests/ut_remote_connection.cpp)
   target_link_libraries(rfbench_ut_remote PRIVATE rfbench_remote rfbench_server rfbench_test_support civetweb-c-library GTest::gtest_main)
   target_include_directories(rfbench_ut_remote PRIVATE src/include_private) # the Link and the Mirror by themselves
   target_compile_definitions(rfbench_ut_remote PRIVATE RFBENCH_UT_REMOTE_SERVER_PLUGINS="${server_plugins}")

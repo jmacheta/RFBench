@@ -30,7 +30,20 @@ rfbench_add_plugin(soapy SOURCES src/plugin.cpp)
 target_link_libraries(rfbench_plugin_soapy PRIVATE rfbench_soapy)
 
 if (RFBENCH_TESTS)
-  add_executable(rfbench_ut_soapy tests/ut_points.cpp tests/ut_soapy.cpp tests/ut_waveform.cpp)
+  add_executable(
+    rfbench_ut_soapy
+    tests/ut_points.cpp
+    tests/ut_soapy.cpp
+    tests/ut_soapy_generator.cpp
+    tests/ut_soapy_mimo.cpp
+    tests/ut_soapy_pluto.cpp
+    tests/ut_soapy_settings.cpp
+    tests/ut_soapy_stream.cpp
+    tests/ut_soapy_sweep.cpp
+    tests/ut_soapy_trace.cpp
+    tests/ut_soapy_tracking.cpp
+    tests/ut_waveform.cpp
+  )
   target_include_directories(rfbench_ut_soapy PRIVATE src/include_private)
   target_link_libraries(rfbench_ut_soapy PRIVATE rfbench_soapy rfbench_test_support GTest::gtest_main)
   target_compile_definitions(rfbench_ut_soapy PRIVATE RFBENCH_UT_MODULE_SOAPY="$<TARGET_FILE:rfbench_plugin_soapy>")
@@ -56,7 +69,7 @@ if (RFBENCH_TESTS)
   gtest_discover_tests(rfbench_conformance_soapy PROPERTIES LABELS conformance TIMEOUT 60)
 
   # The filters are suite-scoped so that no test is registered twice; the plutosdr ladder runs CF32 and CS16, 10 s a step.
-  add_executable(rfbench_hw_soapy tests/hw_soapy.cpp)
+  add_executable(rfbench_hw_soapy tests/hw_soapy.cpp tests/hw_soapy_pluto.cpp tests/hw_soapy_transmit.cpp)
   target_link_libraries(rfbench_hw_soapy PRIVATE rfbench_soapy rfbench_test_support GTest::gtest_main)
   gtest_discover_tests(
     rfbench_hw_soapy TEST_FILTER "SoapyHardware.*:-SoapyHardware.ALimeSdrFindsTheHighestSustainableSampleRate" PROPERTIES LABELS hardware TIMEOUT 180

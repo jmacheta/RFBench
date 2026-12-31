@@ -1,6 +1,21 @@
-#include "acquire_schedule.hpp"
+#include <atomic>
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <expected>
+#include <memory>
+#include <span>
+#include <stdexcept>
+#include <string>
+#include <thread>
+#include <utility>
+#include <variant>
+#include <vector>
+
+#include <gtest/gtest.h>
+
 #include "fake_device.hpp"
-#include "frame_check.hpp"
+
 #include "rfbench/test_support/latency.hpp"
 
 namespace {
@@ -545,33 +560,6 @@ TEST(DeviceRunner, ADeviceWatchedTwiceIsAcquiredUntilTheSecondUnwatch) {
   }
 }
 
-TEST(AcquireSchedule, ErrorsDoubleTheWaitUpToTenSecondsAndAReturnStartsOver) {
-  AcquireSchedule schedule;
-  auto const start = std::chrono::steady_clock::time_point{} + 100s;
-  for(auto const wait : {1s, 2s, 4s, 8s, 10s, 10s}) {
-    schedule.started();
-    schedule.failed(start);
-    EXPECT_FALSE(schedule.due(start + wait - 1ms, true));
-    EXPECT_TRUE(schedule.due(start + wait, true));
-  }
-  schedule.returned(start, false);
-  EXPECT_FALSE(schedule.due(start + 999ms, true));
-  EXPECT_TRUE(schedule.due(start + 1s, true));
-}
-
-TEST(AcquireSchedule, APauseIsTakenUpAtOnceAndOwesAnIdleCall) {
-  AcquireSchedule schedule;
-  auto const start = std::chrono::steady_clock::time_point{} + 100s;
-  schedule.started();
-  schedule.returned(start, false);
-  EXPECT_FALSE(schedule.due(start + 1h, false)); // unwatched and nothing owed
-  schedule.started();
-  schedule.last_stop = StopReason::pause;
-  schedule.returned(start, false);
-  EXPECT_TRUE(schedule.due(start, true));
-  EXPECT_TRUE(schedule.due(start, false));
-}
-
 TEST(DeviceRunner, ProgressEveryTenSecondsIsNeverUnresponsive) {
   Harness harness;
   harness.dev->run_fn = [&clock = harness.clock](Id const &, Values const &, Progress &progress) -> Result<Values> {
@@ -918,45 +906,6 @@ TEST(DeviceRunner, ASinkChangeKeepsItsSettingsSequenceForLaterReads) {
   EXPECT_EQ(reread.number, 7U); // the read of the new watch carries the device's last sequence
   ASSERT_EQ(reread.values.size(), 1U);
   EXPECT_EQ(std::get<double>(reread.values[0].second), 1.0);
-}
-
-TEST(FrameCheck, AFrameMustFitItsAxesAndItsStream) {
-  Schema schema;
-  schema.streams.push_back(Stream{.id = "a", .channels = {"one", "two"}});
-  Frame good;
-  good.stream = "a";
-  good.x = Axis{.points = Grid{.start = 0, .stop = 1, .count = 2}, .unit = "s"};
-  good.channels = {Channel{.id = "one", .unit = "", .data = std::vector<float>(2)}, Channel{.id = "two", .unit = "", .data = std::vector<float>(2)}};
-  EXPECT_EQ(shape_breach_of(good), "");
-  EXPECT_EQ(breach_of(good, schema), "");
-
-  Frame frame = good;
-  frame.channels[1].data = std::vector<float>(1);
-  EXPECT_NE(shape_breach_of(frame), "");
-
-  frame = good;
-  frame.y = Axis{.points = std::vector<double>{1, 2, 3}, .unit = "s"};
-  EXPECT_NE(shape_breach_of(frame), "");
-  frame.channels[0].data = std::vector<float>(6);
-  frame.channels[1].data = std::vector<float>(6);
-  EXPECT_EQ(shape_breach_of(frame), "");
-
-  auto const nan = std::numeric_limits<double>::quiet_NaN();
-  frame.y->points = std::vector<double>{1, nan, 3};
-  EXPECT_NE(shape_breach_of(frame), "");
-  frame = good;
-  frame.x.points = Grid{.start = 0, .stop = nan, .count = 2};
-  EXPECT_NE(shape_breach_of(frame), "");
-
-  frame = good;
-  frame.channels[0].id = "three";
-  EXPECT_NE(breach_of(frame, schema), "");
-  frame = good;
-  std::swap(frame.channels[0], frame.channels[1]);
-  EXPECT_NE(breach_of(frame, schema), "");
-  frame = good;
-  frame.stream = "b";
-  EXPECT_NE(breach_of(frame, schema), "");
 }
 
 TEST(DeviceRunner, AFrameOfAWrongSizeIsDroppedWhileASchemaChangeIsPending) {

@@ -28,7 +28,10 @@ rfbench_add_plugin(tinysa SOURCES src/plugin.cpp)
 target_link_libraries(rfbench_plugin_tinysa PRIVATE rfbench_tinysa)
 
 if (RFBENCH_TESTS)
-  add_executable(rfbench_ut_tinysa tests/ut_tinysa.cpp)
+  add_executable(
+    rfbench_ut_tinysa tests/ut_tinysa.cpp tests/ut_tinysa_generator.cpp tests/ut_tinysa_modes.cpp tests/ut_tinysa_scan.cpp
+                      tests/ut_tinysa_settings.cpp
+  )
   target_link_libraries(rfbench_ut_tinysa PRIVATE rfbench_tinysa rfbench_test_support GTest::gtest_main)
   target_include_directories(rfbench_ut_tinysa PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/include_private)
   target_compile_definitions(
@@ -47,7 +50,7 @@ if (RFBENCH_TESTS)
   add_dependencies(rfbench_conformance_tinysa rfbench_plugin_tinysa)
   gtest_discover_tests(rfbench_conformance_tinysa PROPERTIES LABELS conformance)
 
-  add_executable(rfbench_hw_tinysa tests/hw_tinysa.cpp)
+  add_executable(rfbench_hw_tinysa tests/hw_tinysa.cpp tests/hw_tinysa_scan.cpp)
   target_link_libraries(rfbench_hw_tinysa PRIVATE rfbench_tinysa rfbench_test_support GTest::gtest_main)
   # gtest splits a filter at the first "-": what follows is the negative list
   gtest_discover_tests(
