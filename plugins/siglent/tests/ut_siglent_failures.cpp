@@ -198,4 +198,30 @@ TEST_F(SiglentFailures, ALostEndOfANetworkSweepTimesOut) {
   EXPECT_EQ(ended.error().code, Code::timeout);
 }
 
+TEST_F(SiglentFailures, ASweepAfterARefreshThatFailedHasNoUnitToCompare) {
+  options.status_interval = 1h;
+  open();
+  measure();
+  instrument->mode = "VNA";
+  ASSERT_TRUE(device->read({}, sink).has_value());
+  instrument->mode = "SA";
+  instrument->analyzer["FREQ:CENT"] = "nonsense";
+  ASSERT_FALSE(device->read({}, sink).has_value());
+  ASSERT_TRUE(device->run("single_sweep", {}, sink).has_value());
+  EXPECT_NO_THROW(std::ignore = acquire_one());
+}
+
+TEST_F(SiglentFailures, AnEdgeThatIsNoNumberEndsTheSweepInAnError) {
+  options.status_interval = 1h;
+  open();
+  instrument->sweep = 200ms;
+  ASSERT_TRUE(device->run("single_sweep", {}, sink).has_value());
+  sink.done = [](TestSink const &seen) { return !seen.note.empty(); };
+  ASSERT_TRUE(device->acquire(sink).has_value());
+  instrument->analyzer["FREQ:STOP"] = "nonsense";
+  auto const ended = acquire_one();
+  ASSERT_FALSE(ended.has_value());
+  EXPECT_NE(ended.error().message.find("axis of the sweep"), std::string::npos) << ended.error().message;
+}
+
 } // namespace

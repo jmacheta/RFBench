@@ -234,7 +234,7 @@ void SiglentDevice::release() {
 Result<bool> SiglentDevice::unit_changed() {
   auto const &table = tables.at(mode);
   auto const setting = std::ranges::find(table, std::string_view{"unit.power"}, &Setting::id);
-  if(setting == table.end() || !available(*setting)) {
+  if(setting == table.end() || !available(*setting) || !held.contains(setting->id)) {
     return false;
   }
   return ask(setting->command + "?").and_then([&](std::string const &reply) { return value_of(*setting, reply); }).transform([&](Value const &now) {
@@ -273,6 +273,9 @@ Result<std::optional<Frame>> SiglentDevice::swept_frame(Pending const &sweep) {
     changed = changed || !took(Value{held_number(held, "sweep.start", start)}, Value{start}) ||
               !took(Value{held_number(held, "sweep.stop", stop)}, Value{stop});
   }
+  if(!std::isfinite(start) || !std::isfinite(stop)) {
+    return fail(Code::device_error, "the axis of the sweep is not known");
+  }
   if(changed) {
     return std::optional<Frame>{};
   }
@@ -288,9 +291,6 @@ Result<std::optional<Frame>> SiglentDevice::swept_frame(Pending const &sweep) {
   std::size_t const points = points_of(frame.channels.front());
   if(points < 2 || std::ranges::any_of(frame.channels, [&](Channel const &channel) { return points_of(channel) != points; })) {
     return fail(Code::device_error, std::format("the traces do not have the same {} points", points));
-  }
-  if(!std::isfinite(start) || !std::isfinite(stop)) {
-    return fail(Code::device_error, "the axis of the sweep is not known");
   }
   frame.x = Axis{.points = Grid{.start = start, .stop = stop, .count = static_cast<std::uint32_t>(points)}, .unit = zero_span ? "s" : "Hz"};
   return std::optional{std::move(frame)};
