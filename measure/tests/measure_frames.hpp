@@ -275,7 +275,9 @@ inline std::vector<std::complex<float>> delay_line(double delta_f, double mult, 
 
 // The names of the parameterised cases.
 template <class Value> Value named(std::string_view name, std::initializer_list<std::string_view> names) {
-  return static_cast<Value>(std::ranges::find(names, name) - names.begin());
+  auto const found = std::ranges::find(names, name);
+  EXPECT_NE(found, names.end()) << "no such name: " << name;
+  return static_cast<Value>(found - names.begin());
 }
 
 inline std::shared_ptr<Frame const> points_frame(std::vector<double> freqs, std::vector<float> values, std::string unit = "dBm",

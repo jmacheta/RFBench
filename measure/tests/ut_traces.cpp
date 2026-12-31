@@ -841,6 +841,20 @@ TEST(Measure, ATraceMathSubtractsAnotherTracesChannel) {
   EXPECT_NEAR(values[1], 0.0, 1e-5);
 }
 
+TEST(Measure, ATraceMathBetweenTwoChannelsKeepsItsOrder) {
+  Settings settings = mode(TraceMode::clear_write);
+  settings.traces[1].mode = TraceMode::clear_write;
+  settings.traces[1].source = "trace[2]";
+  settings.traces[1].math = "-T1";
+  Processor processor{settings};
+  auto const result = processor.process(two_channel_frame({-10.0F, -30.0F}, {-15.0F, -20.0F}), schema(), 1);
+  ASSERT_TRUE(result.has_value());
+  EXPECT_EQ(result->traces.at(1).math_reason, "");
+  auto const &values = std::get<std::vector<float>>(result->frame->channels.at(1).data);
+  EXPECT_NEAR(values.at(0), -5.0, 1e-5); // T2 - T1
+  EXPECT_NEAR(values.at(1), 10.0, 1e-5);
+}
+
 TEST(Measure, ATraceMathAddsInPower) {
   // T1 + T1 of −10 dBm is 10·log10(2·10^(−1)) = −6.99 dBm: a level, in the channel's unit.
   Settings settings = mode(TraceMode::clear_write);

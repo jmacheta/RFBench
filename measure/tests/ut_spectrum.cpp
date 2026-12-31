@@ -217,6 +217,21 @@ TEST(IqSpectrumStream, NoFftMixesSamplesAcrossAChange) {
   }
 }
 
+TEST(IqSpectrumStream, TwoChannelsHaveASpectrumEach) {
+  IqSpectrum spectrum{{}};
+  Source source;
+  auto block = source.block(tone(1.0, 100e3, one_update));
+  block.channels.push_back(device::Channel{.id = "rx[2]", .unit = "", .data = tone(0.1, -100e3, one_update)});
+  auto const frames = spectrum.add(block, iq_schema());
+  ASSERT_EQ(frames.size(), 1U);
+  ASSERT_EQ(frames[0]->channels.size(), 2U);
+  EXPECT_EQ(frames[0]->channels[1].id, "rx[2]");
+  auto const &second = std::get<std::vector<float>>(frames[0]->channels[1].data);
+  EXPECT_NEAR(levels(*frames[0])[2448], 0.0, 0.05); // 100 kHz above the center
+  EXPECT_NEAR(second[1648], -20.0, 0.05);           // 100 kHz below
+  EXPECT_LT(second[2448], -80.0);
+}
+
 TEST(IqSpectrumStream, DroppedBlocksRestartAndMarkTheNextFrameOnce) {
   IqSpectrum spectrum{{}};
   Source source;

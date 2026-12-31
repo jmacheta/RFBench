@@ -687,7 +687,48 @@ TEST(Measurements, SayWhatAGapDoes) {
       EXPECT_TRUE(result.value.has_value());
     } else {
       EXPECT_TRUE(mentions(result, row.gap_warning));
+      if(row.gap_warning == "the trace has points without a value") {
+        EXPECT_FALSE(result.value.has_value());
+        EXPECT_NE(result.passed, true);
+      }
     }
+  }
+}
+
+TEST(Measurements, ALimitOverAGapDoesNotPass) {
+  for(Case const &row : cases()) {
+    if(row.id != "channel_power" && row.id != "aclr" && row.id != "obw") {
+      continue;
+    }
+    SCOPED_TRACE(row.id);
+    auto spec = row.spec;
+    if(row.id == "aclr") {
+      for(auto &adjacent : spec.fields["adjacent"]) {
+        adjacent["limit"] = 1e9;
+      }
+    } else {
+      spec.fields["limit"] = 1e9; // generous: only the gap keeps it from passing
+    }
+    EXPECT_EQ(run(spec, clean_frame(row.domain, row.levels)).passed, true);
+    auto const gapped = [&row](double at_x) {
+      return std::abs(at_x - row.gap_at) < 0.5 ? std::numeric_limits<double>::quiet_NaN() : row.levels(at_x);
+    };
+    EXPECT_NE(run(spec, clean_frame(row.domain, gapped)).passed, true);
+  }
+}
+
+// No limit hangs on these: the points beside the hole are joined, and the value is read from that line.
+TEST(Measurements, AnEdgeInAHoleIsReadFromThePointsBesideIt) {
+  for(Case const &row : cases()) {
+    if(row.id != "filter" && row.id != "compression") {
+      continue;
+    }
+    SCOPED_TRACE(row.id);
+    double const edge = row.id == "filter" ? 470 : -8;
+    auto const holed = [&row, edge](double at_x) {
+      return std::abs(at_x - edge) < 0.01 ? std::numeric_limits<double>::quiet_NaN() : row.levels(at_x);
+    };
+    row.truth(run(row.spec, clean_frame(row.domain, holed)));
   }
 }
 

@@ -143,7 +143,7 @@ TEST(Measure, TheGroupDelayOfADelayLineIsItsDelayForAnyAperture) {
 
 TEST(Measure, SmoothingKeepsAGapAGapAndTheRestItsValue) {
   float const none = std::numeric_limits<float>::quiet_NaN();
-  Settings settings;
+  Settings settings = with_limits({limit_line("L1", {{0, -3}, {4, -3}}, "dB")});
   settings.traces[0].smoothing = 40;
   Processor processor{std::move(settings)};
   auto const result = processor.process(complex_frame({{1, 0}, {none, none}, {1, 0}, {1, 0}, {1, 0}}), schema(), 1);
@@ -153,6 +153,7 @@ TEST(Measure, SmoothingKeepsAGapAGapAndTheRestItsValue) {
     EXPECT_NEAR(values[point].real(), 1.0, 1e-6) << point;
   }
   EXPECT_TRUE(std::isnan(values[1].real()));
+  EXPECT_EQ(result->limits.value().passed, false); // 0 dB after the gap is over the line
 }
 
 TEST(Measure, SmoothingAveragesTheComplexPointsOverItsWindow) {

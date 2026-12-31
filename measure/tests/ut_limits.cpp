@@ -695,6 +695,7 @@ TEST(Measure, AComplexPointWithoutAValueGivesNoPassToALineOrABand) {
   // A running sweep is not judged as passed before the line was swept.
   auto const running = run({{0.1F, 0}, {none, none}, {none, none}}, 2, 1);
   EXPECT_FALSE(running.limits.value().lines.at(0).evaluated);
+  EXPECT_FALSE(running.limits.value().passed.has_value());
 }
 
 TEST(Measure, ADelayLineBesideAGapIsNotPassed) {

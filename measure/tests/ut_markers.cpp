@@ -632,13 +632,13 @@ TEST(Measure, AnOffMarkerStillPlacesTheMarkerRelativeToOne) {
   off.enabled = false;
   settings.markers = {off, marker("M2", MarkerKind::next_peak, "M1")};
   Processor processor{settings};
-  // Peaks −5 at x 1–2 and −10 at x 4–5 over a −30 valley: both plateaus place at their first point, x = 1 and x = 4.
-  auto const result = processor.process(frame({-30.0F, -5.0F, -5.0F, -30.0F, -10.0F, -10.0F, -30.0F}), schema(), 1);
+  // Peaks −5 at x 1–3 and −10 at x 5–7 over a −30 valley: a plateau is placed at its middle, x = 2 and x = 6.
+  auto const result = processor.process(frame({-30.0F, -5.0F, -5.0F, -5.0F, -30.0F, -10.0F, -10.0F, -10.0F, -30.0F}), schema(), 1);
   ASSERT_TRUE(result.has_value());
   ASSERT_EQ(result->markers.size(), 1U); // only the on marker reads
   EXPECT_EQ(result->markers[0].id, "M2");
   ASSERT_TRUE(result->markers[0].found);
-  EXPECT_EQ(result->markers[0].x, 4.0); // the peak below M1's
+  EXPECT_EQ(result->markers[0].x, 6.0); // the peak below M1's
   ASSERT_TRUE(result->markers[0].y.has_value());
   EXPECT_NEAR(*result->markers[0].y, -10.0, 1e-3);
 }
