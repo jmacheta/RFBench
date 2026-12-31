@@ -223,9 +223,7 @@ Emissions emissions_of(Judged const &judged, JudgeRules const &rules, double wit
   }
   std::ranges::stable_sort(out.found, {}, &Finding::margin);
   if(out.found.size() > max_emissions) {
-    if(Finding const &next = out.found[max_emissions]; next.margin < 0) {
-      out.beyond = next;
-    }
+    out.beyond = out.found[max_emissions];
     out.found.resize(max_emissions);
   }
   return out;

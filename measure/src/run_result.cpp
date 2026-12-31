@@ -28,6 +28,24 @@ bool awaits_again(RunResult const &run, std::size_t step) {
   return false;
 }
 
+/** Whether a window of this step, or one this step measures again, left a passing emission near its limit out of the list. */
+bool leaves_out(RunResult const &run, std::size_t step) {
+  for(std::size_t index = 0; index < run.steps.size(); ++index) {
+    auto const &one = run.profile.steps[index];
+    if(one.action != StepAction::remeasure || !run.steps[index].chosen) {
+      continue;
+    }
+    for(std::size_t other = 0; other < run.steps.size(); ++other) {
+      if((index == step || other == step) && std::ranges::any_of(run.steps[other].windows, [&one](RunWindow const &window) {
+           return window.beyond.has_value() && window.beyond->passed() && window.beyond->margin < one.within;
+         })) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 /** The smallest margin of the step's emissions, else of its traces; of a remeasure step: of the final levels. */
 std::optional<Finding> worst_of_step(RunResult const &run, std::size_t step) {
   bool const again = run.profile.steps[step].action == StepAction::remeasure;
@@ -81,7 +99,7 @@ std::optional<double> margin_of(RunResult const &run, LimitPiece const &piece, R
     }
   };
   std::ranges::for_each(run.emissions, take);
-  // Over the limit and not listed: it fails its piece too.
+  // Not listed: it counts for its piece too.
   if(window.beyond.has_value()) {
     take({.step = piece.step, .found = *window.beyond});
   }
@@ -200,7 +218,7 @@ StepVerdict RunResult::step_verdict(std::size_t step) const {
     }
   } else if(out.worst && !out.worst->passed()) {
     out.passed = false;
-  } else if(out.worst && steps[step].covered && !waits && !lacks_reference(*this, step)) {
+  } else if(out.worst && steps[step].covered && !waits && !leaves_out(*this, step) && !lacks_reference(*this, step)) {
     out.passed = true;
   }
   return out;

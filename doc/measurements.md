@@ -147,6 +147,8 @@ An occupied bandwidth over a window swept in part can fail but not pass; over po
 
 Each finished step is judged once. An emission near or over its limit is measured again, in zero span where the device and
 the standard allow it; that result replaces the first one.
+Of more than 32 emissions in a window the rest is not measured again: one over its limit fails the step, one near it leaves
+the step without a pass.
 
 ### Your own limits as JSON
 

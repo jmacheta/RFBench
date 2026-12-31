@@ -448,6 +448,11 @@ TEST(RunJudge, AnEmissionThatNoLongerFitsTheListIsKeptAside) {
   EXPECT_EQ(out.found.size(), max_emissions);
   ASSERT_TRUE(out.beyond.has_value());
   EXPECT_NEAR(out.beyond->margin, -10.7, 1e-9);
+  // Passing, but near the limit: left aside too.
+  auto const near = rules({.limit = flat(0, 100e3, -45)});
+  auto const passing = emissions_of(judge_trace(trace, near), near, 6, 6);
+  ASSERT_TRUE(passing.beyond.has_value());
+  EXPECT_NEAR(passing.beyond->margin, 4.3, 1e-9);
 }
 
 TEST(RunJudge, OnlyAPointWithoutALevelInsideALimitIsAGap) {
@@ -585,6 +590,19 @@ TEST(RunVerdict, NothingPassesWithAnEmissionThatWasNotMeasuredAgain) {
   EXPECT_EQ(run.step_verdict(2).passed, std::nullopt);
   run.emissions[0].found.margin = -5;
   EXPECT_EQ(run.step_verdict(2).passed, false);
+}
+
+TEST(RunVerdict, APassingEmissionLeftOutOfTheListIsNotPassed) {
+  RunResult run = measured_run();
+  run.steps[1].windows[0].beyond = Finding{.x = 150e6, .level = -53, .limit = -50, .margin = 3};
+  run.emissions = {{.id = 1, .step = 1, .found = {.x = 160e6, .level = -53, .limit = -50, .margin = 3}, .prescan_margin = 3, .final = true}};
+  EXPECT_EQ(run.step_verdict(1).passed, std::nullopt);
+  EXPECT_EQ(run.step_verdict(2).passed, std::nullopt);
+  run.steps[2].chosen = false; // nothing is measured again
+  EXPECT_EQ(run.step_verdict(1).passed, true);
+  run.steps[2].chosen = true;
+  run.steps[1].windows[0].beyond->margin = 7; // not near the limit
+  EXPECT_EQ(run.step_verdict(1).passed, true);
 }
 
 TEST(RunJudge, AWindowWithHolesHasAWidthButNoFit) {

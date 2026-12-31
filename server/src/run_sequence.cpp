@@ -552,7 +552,7 @@ private:
       warn(index, "no level at points of a limit");
     }
     if(emissions.beyond) {
-      warn(index, std::format("more than {} emissions, the rest is judged as swept", measure::max_emissions));
+      warn(index, std::format("more than {} emissions, the rest is not measured again", measure::max_emissions));
     }
     if(trace.wide) {
       warn(index, "the RBW is wider than the reference bandwidth, noise is corrected, tones are not");
