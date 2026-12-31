@@ -30,6 +30,9 @@ test("DPX mode shows the persistence with its traces and markers and the spectro
   const view = (tile: number) => page.getByRole("combobox", { name: `View of tile ${tile}` });
   await expect(view(1)).toHaveValue("persistence|persistence");
   await expect(view(2)).toHaveValue("spectrogram|spectrogram");
+  // a view and a stream of one name are said once
+  await expect(view(1).locator("option:checked")).toHaveText("Persistence");
+  await expect(view(2).locator("option:checked")).toHaveText("Spectrogram");
   const first = page.locator("[data-tile-id]").first();
   await expect(first.locator("[data-heatmap]")).toHaveAttribute("data-heatmap", "101x51");
   await expect(first.locator(".legend")).toContainText("Trace 1");

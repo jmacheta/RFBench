@@ -112,7 +112,8 @@
   function offerLabel(offer: { stream: string; view: string }): string {
     const view = views.find((candidate) => candidate.id === offer.view)?.label ?? offer.view;
     const named = (schema?.streams ?? []).find((candidate) => candidate.id === offer.stream);
-    return streamCount > 1 ? `${view} · ${named?.label || offer.stream}` : view;
+    const stream = named?.label || offer.stream;
+    return streamCount > 1 && stream !== view ? `${view} · ${stream}` : view;
   }
 
   /** The result stands in the view list as its base. */
