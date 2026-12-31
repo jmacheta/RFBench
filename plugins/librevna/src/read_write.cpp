@@ -182,6 +182,7 @@ Result<void> LibreVnaDevice::apply_mode(WriteState &state) {
     }
     return {};
   }
+  armed = false;        // an arm was for a sweep of the old mode
   frames_delivered = 0; // the acquisition limit's count starts over with the mode
   mode = target.value();
   active().output = false; // the outputs reset with the mode
@@ -358,6 +359,9 @@ Result<void> LibreVnaDevice::write_entries(WriteState &state) {
   validate_entries(state);
   if(auto const done = apply_mode(state); !done.has_value()) {
     return done;
+  }
+  if(std::ranges::all_of(state.entries, [](Entry const &entry) { return entry.refused.has_value(); })) {
+    return {}; // a refused mode switch leaves nothing to do, and no SetIdle to send again
   }
   if(state.shaping) {
     // SetIdle when the device is not idle.

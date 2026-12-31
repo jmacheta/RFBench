@@ -436,6 +436,30 @@ TEST(LibreVna, ALogSweepStartsAtOneHertzAtLeast) {
   }
 }
 
+TEST(LibreVna, AModeSwitchDropsAnArmedSweep) {
+  Session session;
+  ASSERT_TRUE(session.open()) << session.error.message;
+  write_ok(session, {{"continuous", false}}, "continuous off");
+  ASSERT_TRUE(session.run("single_sweep").has_value());
+  write_ok(session, {{"mode", text("generator")}}, "away");
+  write_ok(session, {{"mode", text("network_analyzer")}}, "and back");
+  ASSERT_TRUE(session.device->acquire(session.sink).has_value());
+  EXPECT_TRUE(session.sink.received_frames().empty());
+}
+
+TEST(LibreVna, ARefusedSetIdleRejectsTheModeSwitchInASweep) {
+  Session session;
+  ASSERT_TRUE(session.open(test_options(2s))) << session.error.message;
+  write_ok(session, {{"sweep.points", std::int64_t{11}}, {"if_bandwidth", 10e3}}, "the sweep");
+  session.fake->budget = 5;
+  pause_mid_cycle(session, 5, session.sink);
+  session.sink.request(StopReason::none);
+  session.fake->refuse = PacketType::SetIdle;
+  auto const report = session.write({{"mode", text("analyzer")}});
+  ASSERT_TRUE(report.has_value()) << report.error().message;
+  EXPECT_EQ(report->results.front().outcome, Outcome::rejected);
+}
+
 // As the GUI derives them: fixed power when the two excitation levels are equal; DFT with the tracking generator off, a span and
 // an RBW of at most 3 kHz.
 TEST(LibreVna, ADerivedBitsGoOutAsTheGuiDerivesThem) {
