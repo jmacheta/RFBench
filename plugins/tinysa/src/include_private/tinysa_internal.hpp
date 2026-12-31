@@ -335,6 +335,7 @@ private:
   device::Result<void> refresh_after_mode(device::Sink &sink);
 
   [[nodiscard]] device::Result<device::Values> read_values(std::span<device::Id const> ids, device::Progress &progress);
+  [[nodiscard]] device::Result<void> enter_unread_mode(device::Values const &changes, WriteState &state);
   [[nodiscard]] device::Result<device::WriteReport> write_values(device::Values const &changes, device::Progress &progress);
 
   /** Moves the settings sequence when a shaping value is another one; `filled_counts`: also when it was unknown before. */

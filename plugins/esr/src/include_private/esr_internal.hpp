@@ -128,6 +128,7 @@ private:
 
   // write.cpp
   std::expected<void, std::string> apply(device::Id const &id, device::Value const &value);
+  int rank_of(device::Parameter const *parameter, device::Id const &id, device::Value const &value) const;
   std::expected<void, std::string> write_level(std::size_t index, std::string const &detector) RFBENCH_PRE(index < max_levels);
   std::expected<void, std::string> write_ranges(device::Table const &table);
   std::expected<void, std::string> write_peaks(device::Table const &table);

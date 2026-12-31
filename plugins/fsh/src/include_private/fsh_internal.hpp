@@ -451,6 +451,7 @@ private:
   device::Result<Step> begin_watch(device::Sink &sink, bool &mode_checked);
   device::Result<Step> prepare_watch_pass(device::Sink &sink, bool &mode_checked);
   device::Result<Step> wait_sweep_window(device::Sink &sink, double sweep_time_s);
+  device::Result<void> poll_due_flags(device::Sink &sink);
   device::Result<Step> wait_for_trigger(device::Sink &sink);
   device::Result<Step> acquire_single(device::Sink &sink, bool &mode_checked);
   device::Result<Step> continuous_stop(device::Sink &sink);

@@ -35,6 +35,43 @@ double fit(Parameter const &parameter, double wanted) {
   return parameter.ranges.empty() ? wanted : std::clamp(wanted, parameter.ranges.front().min, parameter.ranges.front().max);
 }
 
+/**
+ * The device keeps the on time inside the period: a longer period goes before it, a shorter one after it. The trigger is armed
+ * behind its level, `measure` carries the width, and an automatic that goes off takes the value written with it.
+ */
+int setting_rank(Parameter const *parameter, Id const &id, Value const &value, std::optional<double> const &held_period_s) {
+  bool const *const flag = std::get_if<bool>(&value);
+  bool const goes_off = flag != nullptr && !*flag;
+  if(id == "rbw") {
+    return value_rank - 4;
+  }
+  if(id == "rbw.auto" && goes_off) {
+    return value_rank - 3;
+  }
+  if(id == "attenuation") {
+    return value_rank - 2;
+  }
+  if(id == "attenuation.auto" && goes_off) {
+    return value_rank - 1;
+  }
+  if(id == "measurement.channel_width") {
+    return value_rank - 1;
+  }
+  if(id == "trigger.level") {
+    return value_rank;
+  }
+  if(id == "trigger.mode") {
+    return value_rank + 1;
+  }
+  if(id == "generator.modulation.on_time") {
+    return value_rank + 2;
+  }
+  if(id == "generator.modulation.period" && held_period_s.has_value() && as_number(value).value_or(0) < *held_period_s) {
+    return value_rank + 3;
+  }
+  return write_rank(parameter, id, value);
+}
+
 } // namespace
 
 // Rejected when the device answered `?` or its usage line; an error when the call itself could not go on.
@@ -418,6 +455,25 @@ Result<WriteReport> TinySaDevice::write(Values const &changes, Progress &progres
   return report;
 }
 
+// No mode is read, so the device may be a generator: it gets its mode before the first setting, as before the first scan.
+Result<void> TinySaDevice::enter_unread_mode(Values const &changes, WriteState &state) {
+  auto const setting_of_a_mode = [this](std::pair<Id, Value> const &change) {
+    auto const &[id, value] = change;
+    return id != "continuous" && id != "sweep.points" && id != "measurement.channel_width" && id != "calibration.output" &&
+           !check_change(current_schema.parameters, id, value).has_value();
+  };
+  bool const names_mode = std::ranges::contains(changes, Id{"mode"}, &std::pair<Id, Value>::first);
+  if(mode.has_value() || names_mode || std::ranges::none_of(changes, setting_of_a_mode)) {
+    return {};
+  }
+  if(auto const low = ensure_low_input(state.progress); !low.has_value()) {
+    return std::unexpected(low.error());
+  }
+  forget_reset_settings();
+  state.read_back |= read_rbw | read_attenuation | read_sweep_time;
+  return {};
+}
+
 Result<WriteReport> TinySaDevice::write_values(Values const &changes, Progress &progress) {
   if(auto const kept = keep_pending_scan(progress); !kept.has_value()) { // the frame drops only if a shaping value changes
     return std::unexpected(kept.error());
@@ -435,19 +491,8 @@ Result<WriteReport> TinySaDevice::write_values(Values const &changes, Progress &
     before.emplace_back(id, value_of(id));
   }
 
-  // No mode is read, so the device may be a generator: it gets its mode before the first setting, as before the first scan.
-  auto const setting_of_a_mode = [this](std::pair<Id, Value> const &change) {
-    auto const &[id, value] = change;
-    return id != "continuous" && id != "sweep.points" && id != "measurement.channel_width" && id != "calibration.output" &&
-           !check_change(current_schema.parameters, id, value).has_value();
-  };
-  bool const names_mode = std::ranges::contains(changes, Id{"mode"}, &std::pair<Id, Value>::first);
-  if(!mode.has_value() && !names_mode && std::ranges::any_of(changes, setting_of_a_mode)) {
-    if(auto const low = ensure_low_input(progress); !low.has_value()) {
-      return std::unexpected(low.error());
-    }
-    forget_reset_settings();
-    state.read_back |= read_rbw | read_attenuation | read_sweep_time;
+  if(auto const done = enter_unread_mode(changes, state); !done.has_value()) {
+    return std::unexpected(done.error());
   }
 
   auto const apply = [&](std::size_t index) -> Result<void> {
@@ -479,39 +524,8 @@ Result<WriteReport> TinySaDevice::write_values(Values const &changes, Progress &
   if(auto const done = apply_window(changes, state); !done.has_value()) {
     return std::unexpected(done.error());
   }
-  // The device keeps the on time inside the period: a longer period goes before it, a shorter one after it. The trigger is
-  // armed behind its level, `measure` carries the width, and an automatic that goes off takes the value written with it.
   auto const rank = [this](Parameter const *parameter, Id const &id, Value const &value) {
-    bool const *const flag = std::get_if<bool>(&value);
-    bool const goes_off = flag != nullptr && !*flag;
-    if(id == "rbw") {
-      return value_rank - 4;
-    }
-    if(id == "rbw.auto" && goes_off) {
-      return value_rank - 3;
-    }
-    if(id == "attenuation") {
-      return value_rank - 2;
-    }
-    if(id == "attenuation.auto" && goes_off) {
-      return value_rank - 1;
-    }
-    if(id == "measurement.channel_width") {
-      return value_rank - 1;
-    }
-    if(id == "trigger.level") {
-      return value_rank;
-    }
-    if(id == "trigger.mode") {
-      return value_rank + 1;
-    }
-    if(id == "generator.modulation.on_time") {
-      return value_rank + 2;
-    }
-    if(id == "generator.modulation.period" && burst_period_s.has_value() && as_number(value).value_or(0) < *burst_period_s) {
-      return value_rank + 3;
-    }
-    return write_rank(parameter, id, value);
+    return setting_rank(parameter, id, value, burst_period_s);
   };
   for(auto const index : write_order(current_schema.parameters, changes, rank)) {
     if(applied[index] || is_window_id(changes[index].first)) {

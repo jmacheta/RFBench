@@ -1712,11 +1712,11 @@ TEST_F(Sim, AGeneratorOutputDoesNotComeBackWithItsMode) {
   ManualClock const manual;
   SilentProgress progress;
   auto const device = make_sim_analyzer(manual, {});
-  auto const to = [&](char const *mode) { ASSERT_TRUE(device->write({{Id{"mode"}, Value{std::string{mode}}}}, progress).has_value()); };
-  to("generator");
+  auto const enter = [&](char const *mode) { ASSERT_TRUE(device->write({{Id{"mode"}, Value{std::string{mode}}}}, progress).has_value()); };
+  enter("generator");
   ASSERT_TRUE(device->write({{Id{"generator.output"}, Value{true}}}, progress).has_value());
-  to("analyzer");
-  to("generator");
+  enter("analyzer");
+  enter("generator");
   auto const read = device->read(std::vector<Id>{"generator.output"}, progress);
   ASSERT_TRUE(read.has_value());
   EXPECT_FALSE(std::get<bool>(read->at(0).second));

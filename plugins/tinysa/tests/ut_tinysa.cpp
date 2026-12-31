@@ -15,7 +15,6 @@
 #include <optional>
 #include <random>
 #include <ranges>
-#include <sstream>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -343,15 +342,6 @@ std::string line_data(std::string_view line) {
     }
   }
   return out;
-}
-
-std::vector<std::string> split_tokens(std::string_view command) {
-  std::vector<std::string> tokens;
-  std::istringstream input{std::string{command}};
-  for(std::string token; input >> token;) {
-    tokens.push_back(token);
-  }
-  return tokens;
 }
 
 // As the FM-band hardware session writes it.
@@ -2559,7 +2549,7 @@ TEST(TinySa, ATinySaBasicScreenIs320By240) {
   ASSERT_TRUE(results.has_value()) << results.error().message;
   auto const &png = std::get<std::vector<std::byte>>(results->front().second);
   ASSERT_GT(png.size(), 24U);
-  auto const word = [&](std::size_t at) { return std::to_integer<int>(png[at]) * 256 + std::to_integer<int>(png[at + 1]); };
+  auto const word = [&](std::size_t offset) { return (std::to_integer<int>(png[offset]) * 256) + std::to_integer<int>(png[offset + 1]); };
   EXPECT_EQ(word(18), 320); // the PNG's IHDR
   EXPECT_EQ(word(22), 240);
 }

@@ -116,10 +116,8 @@ Result<Step> FshDevice::acquire_continuous(Sink &sink, bool &mode_checked) {
        !waited.has_value() || *waited != Step::go_on) {
       return waited;
     }
-    if(std::exchange(flags_due, false)) { // a poll before the wait would bring the old flags
-      if(auto const ok = poll_continuous(sink); !ok.has_value()) {
-        return std::unexpected(ok.error());
-      }
+    if(auto const ok = poll_due_flags(sink); !ok.has_value()) {
+      return std::unexpected(ok.error());
     }
     if(nan) {
       if(auto const pass = read_nan_frame(sink); !pass.has_value() || *pass != Step::go_on) {
@@ -135,6 +133,9 @@ Result<Step> FshDevice::acquire_continuous(Sink &sink, bool &mode_checked) {
     }
   }
 }
+
+// Behind the wait for the sweep: a poll before it would bring the old flags.
+Result<void> FshDevice::poll_due_flags(Sink &sink) { return std::exchange(flags_due, false) ? poll_continuous(sink) : Result<void>{}; }
 
 // go_on when the pass may read its trace.
 Result<Step> FshDevice::prepare_watch_pass(Sink &sink, bool &mode_checked) {

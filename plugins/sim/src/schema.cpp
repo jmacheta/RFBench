@@ -48,21 +48,28 @@ std::vector<Parameter> signal_parameters(Mode mode) {
   return out;
 }
 
+Group group_of(Mode mode) {
+  switch(mode) {
+  case Mode::generator:
+    return {.id = "generator", .label = "Generator", .parent = ""};
+  case Mode::iq:
+    return {.id = "iq", .label = "IQ", .parent = ""};
+  case Mode::analyzer:
+  case Mode::dpx:
+    break;
+  }
+  return {.id = "spectrum", .label = "Spectrum", .parent = ""};
+}
+
 } // namespace
 
 Schema SimDevice::schema_for(Mode mode) const {
   Schema schema{};
   schema.device_label = "Simulated analyzer (sim)";
   auto add = [&](Parameter parameter) { schema.parameters.push_back(std::move(parameter)); };
-  if(mode == Mode::generator) {
-    schema.groups.push_back(Group{.id = "generator", .label = "Generator", .parent = ""});
-  } else if(mode == Mode::iq) {
-    schema.groups.push_back(Group{.id = "iq", .label = "IQ", .parent = ""});
-  } else { // analyzer and dpx
-    schema.groups.push_back(Group{.id = "spectrum", .label = "Spectrum", .parent = ""});
-  }
+  schema.groups.push_back(group_of(mode));
   // the simulated tone is what the device hears: not when it sends, nor when a cable is at its input
-  bool const tone_heard = mode != Mode::generator && !(mode == Mode::iq && options.cable);
+  bool const tone_heard = mode != Mode::generator && (mode != Mode::iq || !options.cable);
   if(mode != Mode::generator) {
     schema.groups.push_back(Group{.id = "tone", .label = "Tone", .parent = ""});
   }
