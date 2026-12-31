@@ -141,6 +141,20 @@ TEST(Measure, TheGroupDelayOfADelayLineIsItsDelayForAnyAperture) {
   EXPECT_TRUE(std::isnan(single[0]));
 }
 
+TEST(Measure, SmoothingKeepsAGapAGapAndTheRestItsValue) {
+  float const none = std::numeric_limits<float>::quiet_NaN();
+  Settings settings;
+  settings.traces[0].smoothing = 40;
+  Processor processor{std::move(settings)};
+  auto const result = processor.process(complex_frame({{1, 0}, {none, none}, {1, 0}, {1, 0}, {1, 0}}), schema(), 1);
+  ASSERT_TRUE(result.has_value());
+  auto const &values = std::get<std::vector<std::complex<float>>>(result->frame->channels.front().data);
+  for(std::size_t const point : {0U, 2U, 3U, 4U}) {
+    EXPECT_NEAR(values[point].real(), 1.0, 1e-6) << point;
+  }
+  EXPECT_TRUE(std::isnan(values[1].real()));
+}
+
 TEST(Measure, SmoothingAveragesTheComplexPointsOverItsWindow) {
   // h = round(percent/100·(count−1)/2) points either side, clipped to the trace: [0,0,4,0,0] gives [0, 4/3, 4/3, 4/3, 0] at 40 %
   // and [4/3, 1, 0.8, 1, 4/3] at 100 %.

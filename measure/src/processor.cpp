@@ -242,7 +242,10 @@ std::expected<std::shared_ptr<device::Channel const>, std::string> math_target(T
   return std::shared_ptr<device::Channel const>{std::shared_ptr<void>{}, &stored->channels.front()};
 }
 
-/** The mean of the h points either side, clipped to the trace: h = round(percent / 100 · (count − 1) / 2). */
+/**
+ * The mean of the finite points of the h either side, clipped to the trace: h = round(percent / 100 · (count − 1) / 2). A point that
+ * has no value keeps none.
+ */
 void smooth_channel(device::Channel &channel, double percent) {
   auto *const values = std::get_if<std::vector<std::complex<float>>>(&channel.data);
   if(values == nullptr || percent <= 0 || values->size() < 2) {
@@ -254,24 +257,35 @@ void smooth_channel(device::Channel &channel, double percent) {
   }
   std::vector<std::complex<float>> out(values->size());
   std::complex<double> sum{0, 0};
+  std::size_t finite = 0;
+  auto const is_finite = [](std::complex<float> value) { return std::isfinite(value.real()) && std::isfinite(value.imag()); };
+  // A point that is no number would stay in the running sum for good.
+  auto const count_in = [&](std::size_t point, int sign) {
+    if(is_finite((*values)[point])) {
+      sum += static_cast<double>(sign) * static_cast<std::complex<double>>((*values)[point]);
+      finite = sign > 0 ? finite + 1 : finite - 1;
+    }
+  };
   std::size_t low = 0;
   std::size_t high = std::min(values->size() - 1, half);
   for(auto point : iota(low, high + 1)) {
-    sum += static_cast<std::complex<double>>((*values)[point]);
+    count_in(point, 1);
   }
   for(auto index : iota(std::size_t{0}, values->size())) {
     RFBENCH_ASSERT(low <= index && index <= high && high < values->size());
-    auto const width = static_cast<double>(high - low + 1);
-    out[index] = std::complex<float>{static_cast<float>(sum.real() / width), static_cast<float>(sum.imag() / width)};
+    auto const width = static_cast<double>(finite);
+    out[index] = is_finite((*values)[index])
+                     ? std::complex<float>{static_cast<float>(sum.real() / width), static_cast<float>(sum.imag() / width)}
+                     : (*values)[index];
     if(index + 1 < values->size()) {
       std::size_t const next_low = index + 1 >= half ? index + 1 - half : 0;
       std::size_t const next_high = std::min(values->size() - 1, index + 1 + half);
       while(low < next_low) {
-        sum -= static_cast<std::complex<double>>((*values)[low]);
+        count_in(low, -1);
         ++low;
       }
       while(high < next_high) {
-        sum += static_cast<std::complex<double>>((*values)[++high]);
+        count_in(++high, 1);
       }
     }
   }
