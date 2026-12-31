@@ -272,7 +272,7 @@ Answer DeviceManager::Impl::monitor_clear(ClientId const & /*client*/, std::shar
   return nlohmann::json::object();
 }
 
-// NOLINTNEXTLINE(readability-convert-member-functions-to-static): a request as the others, for do_run_of
+// NOLINTNEXTLINE(readability-convert-member-functions-to-static): a handler like the others
 Answer DeviceManager::Impl::monitor_events(ClientId const & /*client*/, std::shared_ptr<DeviceEntry> const &entry,
                                            nlohmann::json const & /*params*/) {
   return nlohmann::json{{"events", entry->monitor == nullptr ? nlohmann::json::array() : entry->monitor->all_events()}};

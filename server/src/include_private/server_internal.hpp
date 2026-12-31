@@ -306,7 +306,6 @@ public:
   // discovery.cpp
   void do_discover(MethodCall const &call);
   void discover_round(Caller const &caller, bool local);
-  [[nodiscard]] static auto listing_key(std::string const &address, std::string const &label);
   void finish_discover(Caller const &caller, std::shared_ptr<std::vector<device::Found>> const &found);
   [[nodiscard]] device::Found const *discovered_of(std::string const &address) RFBENCH_REQUIRES(mutex);
   [[nodiscard]] device::DiscoveryContext discovery_context(std::vector<std::string> configured_addresses);

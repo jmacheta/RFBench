@@ -27,8 +27,7 @@ Answer import_level(std::string const &key, nlohmann::json const &params, LevelR
   if(bytes->size() > max_file_bytes) {
     return refused("bad_request", "the calibration file is too large");
   }
-  std::string text;
-  std::ranges::transform(*bytes, std::back_inserter(text), [](std::byte byte) { return static_cast<char>(byte); });
+  std::string const text = to_string(*bytes);
   measure::LevelCalibration calibration;
   if(text.starts_with('{')) {
     auto parsed = parse_level(text);

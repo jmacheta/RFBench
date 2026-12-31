@@ -136,11 +136,9 @@ QueuedAnswer DeviceManager::Impl::do_watch(MethodCall const &call, std::shared_p
   auto const queued = queue_reply(call.caller, nlohmann::json::object());
   if(first) {                            // a client that watches again only changes its stream choices
     entry.stats.new_window(clock.now()); // the frame statistics start with the first watcher
-    if(entry.cache.has_schema) {
-      queue->push_text(schema_event(entry));
-      queue->push_text(run_event(entry));
-      queue->push_text(values_event(entry, entry.cache.values, entry.cache.settings_sequence));
-    }
+    queue->push_text(schema_event(entry));
+    queue->push_text(run_event(entry));
+    queue->push_text(values_event(entry, entry.cache.values, entry.cache.settings_sequence));
     push_state(entry, *queue);
     if(entry.monitor != nullptr) {
       queue->push_text(monitor_event(entry));
