@@ -383,7 +383,7 @@ int write_rank(Parameter const *parameter, Id const &id, Value const &value) {
   if(id == "mode") {
     return mode_rank;
   }
-  if(id == "unit.power" || id == "display.range" || id.ends_with("rbw.filter") || (parameter != nullptr && !parameter->auto_of.empty())) {
+  if(id == "unit.power" || id.ends_with("rbw.filter") || id.ends_with(".auto") || (parameter != nullptr && !parameter->auto_of.empty())) {
     return basis_rank;
   }
   return parameter != nullptr && parameter->applies_when.has_value() ? value_rank + 1 : value_rank;

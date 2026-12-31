@@ -314,7 +314,7 @@ void set_defaults(std::span<Parameter> parameters, Values const &defaults);
 // Where an entry of a write stands, the lower the earlier; a plugin puts its own between them.
 constexpr int output_off_rank = 0;
 constexpr int mode_rank = 1;
-constexpr int basis_rank = 2;  // what other values are read with: the unit, the display range, the filter, the automatics
+constexpr int basis_rank = 2;  // what other values are read with: the unit, the filter, the automatics
 constexpr int value_rank = 10; // one more for each setting that makes this one available
 constexpr int output_on_rank = 100;
 

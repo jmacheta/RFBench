@@ -86,7 +86,7 @@ Result<WriteReport> EsrDevice::write(Values const &changes, Progress &progress) 
   ProgressScope const running{current, progress};
   auto const parameters = schema().parameters;
   auto const order = write_order(parameters, changes, [this](Parameter const *parameter, Id const &id, Value const &value) {
-    int rank = write_rank(parameter, id, value);
+    int rank = id == "display.range" ? basis_rank : write_rank(parameter, id, value); // the range decides what a level means
     if(rank >= value_rank && rank < output_on_rank) { // a setting another one needs goes before it; the mode may change in this write
       for(auto const &[name, table] : tables) {
         rank = std::max(rank, value_rank + when_depth(table, id));

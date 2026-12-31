@@ -443,13 +443,17 @@ Result<WriteReport> TinySaDevice::write_values(Values const &changes, Progress &
     return {};
   };
 
-  // Ahead of the other entries: a window change makes the device raise a sweeptime below the new span's minimum. A mode entry
-  // written before them goes first, since the window belongs to the mode.
-  auto const windowed = std::ranges::find_if(changes, [](auto const &change) { return is_window_id(change.first); });
-  auto const first_window = windowed == changes.end() ? std::size_t{0} : static_cast<std::size_t>(windowed - changes.begin());
-  auto const goes_first = [&](std::size_t index) { return index < first_window && changes[index].first == "mode"; };
-  for(auto const index : iota(std::size_t{0}, first_window)) {
-    if(goes_first(index)) {
+  // An output off and the mode go first, since the settings belong to the mode. Then the window: a window change makes the
+  // device raise a sweeptime below the new span's minimum.
+  auto const first = [&](std::size_t index) {
+    auto const &[id, value] = changes[index];
+    int const rank = write_rank(nullptr, id, value);
+    return rank == mode_rank || (rank == output_off_rank && find_parameter(current_schema.parameters, id) != nullptr);
+  };
+  std::vector<bool> applied(changes.size());
+  for(auto const index : write_order(current_schema.parameters, changes)) {
+    if(first(index)) {
+      applied[index] = true;
       if(auto const done = apply(index); !done.has_value()) {
         return std::unexpected(done.error());
       }
@@ -458,8 +462,42 @@ Result<WriteReport> TinySaDevice::write_values(Values const &changes, Progress &
   if(auto const done = apply_window(changes, state); !done.has_value()) {
     return std::unexpected(done.error());
   }
-  for(auto const index : iota(std::size_t{0}, changes.size())) {
-    if(goes_first(index) || is_window_id(changes[index].first)) {
+  // The device keeps the on time inside the period: a longer period goes before it, a shorter one after it. The trigger is
+  // armed behind its level, `measure` carries the width, and an automatic that goes off takes the value written with it.
+  auto const rank = [this](Parameter const *parameter, Id const &id, Value const &value) {
+    bool const *const flag = std::get_if<bool>(&value);
+    bool const goes_off = flag != nullptr && !*flag;
+    if(id == "rbw") {
+      return value_rank - 4;
+    }
+    if(id == "rbw.auto" && goes_off) {
+      return value_rank - 3;
+    }
+    if(id == "attenuation") {
+      return value_rank - 2;
+    }
+    if(id == "attenuation.auto" && goes_off) {
+      return value_rank - 1;
+    }
+    if(id == "measurement.channel_width") {
+      return value_rank - 1;
+    }
+    if(id == "trigger.level") {
+      return value_rank;
+    }
+    if(id == "trigger.mode") {
+      return value_rank + 1;
+    }
+    if(id == "generator.modulation.on_time") {
+      return value_rank + 2;
+    }
+    if(id == "generator.modulation.period" && burst_period_s.has_value() && as_number(value).value_or(0) < *burst_period_s) {
+      return value_rank + 3;
+    }
+    return write_rank(parameter, id, value);
+  };
+  for(auto const index : write_order(current_schema.parameters, changes, rank)) {
+    if(applied[index] || is_window_id(changes[index].first)) {
       continue;
     }
     if(auto const done = apply(index); !done.has_value()) {
