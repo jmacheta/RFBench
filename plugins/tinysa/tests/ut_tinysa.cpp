@@ -353,20 +353,6 @@ std::vector<std::string> split_tokens(std::string_view command) {
   return tokens;
 }
 
-bool is_never_send(std::string_view command) {
-  auto const tokens = split_tokens(command);
-  if(tokens.empty()) {
-    return false;
-  }
-  static constexpr std::array<char const *, 14> whole = {"saveconfig", "clearconfig", "vbat_offset", "freq_corr", "deviceid",  "usart_cfg", "if1",
-                                                         "reset",      "selftest",    "test",        "touchcal",  "touchtest", "sd_delete", "wait"};
-  if(std::ranges::find(whole, tokens[0]) != whole.end()) {
-    return true;
-  }
-  // Never sent with values.
-  return tokens.size() > 1 && (tokens[0] == "if" || tokens[0] == "correction" || tokens[0] == "leveloffset");
-}
-
 // As the FM-band hardware session writes it.
 Values fm_matrix() {
   return {{Id{"sweep.start"}, Value{88e6}},
@@ -519,7 +505,7 @@ TEST(TinySa, NoRecordingContainsANeverSendCommand) {
       }
       ++lines;
       auto const command = line_data(line);
-      EXPECT_FALSE(is_never_send(command)) << entry.path().filename() << ": never-send command '" << command << "'";
+      EXPECT_FALSE(rfbench::tinysa_fake::is_never_send(command)) << entry.path().filename() << ": never-send command '" << command << "'";
     }
   }
   EXPECT_GT(lines, 0U) << "the recordings hold no tx lines";
@@ -2542,6 +2528,21 @@ TEST(TinySa, ALostConnectionIsReportedWhereverItHappens) {
                                           sink);
         return written.has_value() ? device.acquire(sink) : std::unexpected(written.error());
       });
+}
+
+TEST(TinySa, ATinySaBasicScreenIs320By240) {
+  rfbench::test_support::QuietHost host{std::filesystem::temp_directory_path()};
+  TestProgress progress;
+  auto const log = std::make_shared<std::vector<std::string>>();
+  auto device = open_tinysa(std::make_unique<rfbench::tinysa_fake::FakeTinySa>(log, true), host, progress, quick);
+  ASSERT_TRUE(device.has_value()) << device.error().message;
+  auto const results = (*device)->run("screen.capture", {}, progress);
+  ASSERT_TRUE(results.has_value()) << results.error().message;
+  auto const &png = std::get<std::vector<std::byte>>(results->front().second);
+  ASSERT_GT(png.size(), 24U);
+  auto const word = [&](std::size_t at) { return std::to_integer<int>(png[at]) * 256 + std::to_integer<int>(png[at + 1]); };
+  EXPECT_EQ(word(18), 320); // the PNG's IHDR
+  EXPECT_EQ(word(22), 240);
 }
 
 } // namespace

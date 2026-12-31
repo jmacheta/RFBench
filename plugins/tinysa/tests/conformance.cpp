@@ -122,7 +122,23 @@ std::vector<Fixture> fixtures() {
   fixture.opt_outs = {
       {Check::stop, "cancel", "its only action, single_sweep, arms one scan and returns; it has no long-running, cancellable action"},
   };
-  return {fixture};
+  // The Basic: its own ranges, ladder, words and screen. No recording of one exists, so all runs on the fake.
+  Fixture basic = fixture;
+  basic.label = "tinysa_basic";
+  basic.golden = "tinysa_basic";
+  basic.open = [harness](Check /*check*/, rfbench::device::Host &host, rfbench::device::Progress &progress) {
+    harness->writes = std::make_shared<std::vector<std::string>>();
+    return rfbench::plugins::tinysa::open_tinysa(std::make_unique<rfbench::tinysa_fake::FakeTinySa>(harness->writes, true), host, progress);
+  };
+  basic.open_mode = [open = basic.open](std::string const &mode, rfbench::device::Host &host, rfbench::device::Progress &progress) {
+    auto device = open(Check::schema, host, progress);
+    if(device.has_value() && mode != "analyzer") {
+      EXPECT_TRUE((*device)->write({{"mode", Value{mode}}}, progress).has_value());
+    }
+    return device;
+  };
+  basic.safe_writes[3].value = Value{100e6};
+  return {fixture, basic};
 }
 
 } // namespace

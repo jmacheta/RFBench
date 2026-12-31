@@ -223,7 +223,7 @@ Result<WriteResult> TinySaDevice::write_measurement(std::string const &wanted, W
 }
 
 Result<WriteResult> TinySaDevice::write_channel_width(Parameter const &parameter, double wanted, WriteState &state) {
-  double const chosen = std::round(fit(parameter, wanted));
+  double const chosen = fit(parameter, std::floor(wanted + 0.5)); // whole Hz, never past the limit
   double const held = std::exchange(channel_width_hz, chosen);
   if(!measuring()) {
     return accepted(parameter.id, chosen != wanted); // no device command: the next `measure` carries it
