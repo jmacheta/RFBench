@@ -51,11 +51,8 @@ std::expected<std::optional<Message>, std::string> Wire::receive(std::chrono::mi
 }
 
 std::expected<nlohmann::json, std::string> parse(std::string const &payload) {
-  if(!device::nested_too_deep(payload)) {
-    auto parsed = nlohmann::json::parse(payload, nullptr, false);
-    if(parsed.is_object()) {
-      return parsed;
-    }
+  if(auto parsed = device::parsed_json(payload); parsed.is_object()) {
+    return parsed;
   }
   return std::unexpected("a malformed message");
 }

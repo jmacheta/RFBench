@@ -1,5 +1,6 @@
 #include "link.hpp"
 #include "librevna_internal.hpp"
+#include "rfbench/device/json.hpp"
 #include "rfbench/transport/contract.hpp"
 
 #include <algorithm>
@@ -463,7 +464,7 @@ Result<std::unique_ptr<PacketLink>> replay_link(std::filesystem::path const &fil
   std::string text;
   std::size_t line = 1;
   for(; std::getline(input, text); ++line) {
-    auto const json = nlohmann::json::parse(text, nullptr, false);
+    auto const json = device::parsed_json(text);
     if(!json.is_object()) {
       return unreadable(file.string() + " line " + std::to_string(line) + ": not a JSON object");
     }

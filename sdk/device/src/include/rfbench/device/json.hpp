@@ -83,14 +83,14 @@ inline constexpr int protocol_version = 2;
 [[nodiscard]] Result<Values> values_from_json(nlohmann::json const &json, std::span<Parameter const> parameters = {});
 
 /**
- * Tells whether a JSON text is nested deeper than any message of RFBench, so deep that a recursive walk of the parsed
- * value would overflow the stack.
+ * The JSON of a text from outside: every reader of a file, a client or another program parses with this.
  *
- * @param text the text, not yet parsed
+ * @param text the text
  *
- * @return true when it is
+ * @return the value; discarded when the text is malformed or nested deeper than any message, so deep that a recursive walk of
+ * the value would overflow the stack
  */
-[[nodiscard]] bool nested_too_deep(std::string_view text);
+[[nodiscard]] nlohmann::json parsed_json(std::string_view text);
 
 /**
  * Converts a schema into JSON: objects with the C++ field names, enums as their names, every field written.

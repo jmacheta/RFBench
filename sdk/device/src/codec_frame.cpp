@@ -268,8 +268,8 @@ Result<std::pair<std::string, Frame>> decode_frame(std::string_view bytes) {
     return std::unexpected(invalid("a frame message holds fewer bytes than its header length names"));
   }
   auto const text = bytes.substr(length_field_bytes, length);
-  auto const header = nested_too_deep(text) ? nlohmann::json() : nlohmann::json::parse(text, nullptr, false);
-  if(header.is_discarded() || !header.is_object()) {
+  auto const header = parsed_json(text);
+  if(!header.is_object()) {
     return std::unexpected(invalid("a frame header is a JSON object"));
   }
 

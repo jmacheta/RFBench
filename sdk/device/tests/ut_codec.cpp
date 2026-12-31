@@ -928,25 +928,26 @@ TEST(Codec, AHeaderThatEndsTheMessageAndAnEmptyAxisAreRead) {
   EXPECT_TRUE(std::get<std::vector<float>>(empty->second.channels.at(0).data).empty());
 }
 
-TEST(Codec, ATextNestedDeeperThanAnyMessageIsDetectedBeforeItIsParsed) {
+TEST(Codec, ATextNestedDeeperThanAnyMessageIsNotParsed) {
   auto const nested = [](std::size_t depth, std::string const &inside) { return std::string(depth, '[') + inside + std::string(depth, ']'); };
-  EXPECT_FALSE(nested_too_deep(nested(32, "")));
-  EXPECT_TRUE(nested_too_deep(nested(33, "")));
-  EXPECT_TRUE(nested_too_deep(std::string(100000, '{')));
+  auto const refused = [](std::string const &text) { return parsed_json(text).is_discarded(); };
+  EXPECT_FALSE(refused(nested(32, "")));
+  EXPECT_TRUE(refused(nested(33, "")));
+  EXPECT_TRUE(refused(nested(100000, "")));
   std::string objects;
   for(int i = 0; i < 33; ++i) {
     objects += R"({"a":1,"b":)";
   }
-  EXPECT_TRUE(nested_too_deep(objects));
+  EXPECT_TRUE(refused(objects + "0" + std::string(33, '}')));
   // Depth counts, not the number of brackets: siblings close before the next one opens.
   std::string siblings = "[";
   for(int i = 0; i < 100; ++i) {
     siblings += R"({"a":[1]},)";
   }
-  EXPECT_FALSE(nested_too_deep(siblings + "0]"));
+  EXPECT_FALSE(refused(siblings + "0]"));
   // Brackets inside a string nest nothing, also after an escaped quote; a string that ends in a backslash does end.
   std::string const brackets(40, '[');
-  EXPECT_FALSE(nested_too_deep('"' + brackets + '"'));
-  EXPECT_FALSE(nested_too_deep(R"("a\")" + brackets + '"'));
-  EXPECT_TRUE(nested_too_deep(R"(["a\\",)" + brackets));
+  EXPECT_FALSE(refused('"' + brackets + '"'));
+  EXPECT_FALSE(refused(R"("a\")" + brackets + '"'));
+  EXPECT_TRUE(refused(R"(["a\\",)" + nested(32, "") + "]"));
 }

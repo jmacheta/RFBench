@@ -84,7 +84,7 @@ nlohmann::json level_json(measure::LevelCalibration const &calibration) {
 }
 
 std::expected<measure::LevelCalibration, std::string> parse_level(std::string const &text) {
-  auto const json = device::nested_too_deep(text) ? nlohmann::json() : nlohmann::json::parse(text, nullptr, false);
+  auto const json = device::parsed_json(text);
   if(!json.is_object() || json.value("format", nlohmann::json()) != nlohmann::json(level_format) || json.value("version", nlohmann::json()) != 1) {
     return std::unexpected("the file is not a level calibration");
   }

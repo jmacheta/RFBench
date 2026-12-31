@@ -15,6 +15,7 @@
 #include "calibration_internal.hpp"
 #include "write_file.hpp"
 
+#include "rfbench/device/json.hpp"
 #include "rfbench/measure/deembed.hpp"
 
 namespace rfbench::server {
@@ -121,7 +122,7 @@ std::expected<json, Refusal> read_kits() {
     return json::array();
   }
   std::ifstream file{kits_path(), std::ios::binary};
-  json held = json::parse(std::string{std::istreambuf_iterator<char>{file}, {}}, nullptr, false);
+  json held = device::parsed_json(std::string{std::istreambuf_iterator<char>{file}, {}});
   if(!held.is_array()) {
     return refused("io_error", "the kits file is damaged: " + kits_path().string());
   }

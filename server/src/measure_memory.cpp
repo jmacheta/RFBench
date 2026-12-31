@@ -6,6 +6,7 @@
 #include <limits>
 
 #include "measure_requests_internal.hpp"
+#include "rfbench/device/json.hpp"
 #include "rfbench/measure/deembed.hpp"
 #include "rfbench/measure/formats.hpp"
 
@@ -68,7 +69,7 @@ Parsed<nlohmann::json> measure_part(std::string const &bytes) {
   for(auto const byte : iota(0U, 4U)) {
     length |= static_cast<std::uint32_t>(static_cast<unsigned char>(bytes[byte])) << (byte * 8U);
   }
-  auto const header = nlohmann::json::parse(bytes.substr(4, length), nullptr, false);
+  auto const header = device::parsed_json(bytes.substr(4, length));
   if(!header.is_object()) {
     return std::unexpected(no_frame);
   }
