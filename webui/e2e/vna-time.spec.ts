@@ -220,7 +220,9 @@ test("the filter of the sim is a bandpass, and another reference impedance moves
   const reference = chip.getByLabel("Ref. impedance");
   await reference.fill("-3");
   await reference.press("Enter");
-  await expect(reference).toHaveValue("50 Ω");
+  await expect(chip.getByRole("alert")).toHaveText("not above 0");
+  await reference.blur();
+  await expect(reference).toHaveValue("50");
   await reference.fill("75");
   await reference.press("Enter");
   await expect(chip).toContainText("Z0 75 Ω");

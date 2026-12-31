@@ -13,7 +13,8 @@
   import type { TileExports } from "./tile_ops";
   import type { ViewPicture } from "./lib/picture";
   import { aspectOf, image_axes, imagePicture } from "./lib/picture_plot";
-  import { colorLevels } from "./lib/spectral2d";
+  import { colorLevels, traceCorrections } from "./lib/spectral2d";
+  import { measureOf } from "./lib/measure.svelte";
   import { palettes } from "./lib/waterfall";
 
   let {
@@ -29,6 +30,9 @@
   } = $props();
 
   const tileId = getContext<string>("tileId");
+  const corrections = $derived(traceCorrections(session.schema as SchemaJson, stream, (id) => measureOf(session).of(id)));
+  const offset = $derived(corrections.offset); // the image holds the device's levels, what is shown stands this above
+  const moved = (range: Range | null, by: number): Range | null => (range === null ? null : { min: range.min + by, max: range.max + by });
   const palette = $derived(typeof settings.palette === "string" && settings.palette in palettes ? settings.palette : "turbo");
   let frame = $state.raw<DecodedFrame | null>(null);
   let canvas = $state<HTMLCanvasElement | null>(null);
@@ -50,7 +54,7 @@
   const manual = $derived(image === null ? null : axisSetting(settings, "colour", image.unit));
 
   function fit(shown: NonNullable<typeof image>): Range | null {
-    return stableLevelAxis({ x: Float64Array.from(shown.xs), xUnit: shown.xUnit, series: [{ id: stream.id, unit: shown.unit, values: Float64Array.from(shown.levels) }] });
+    return moved(stableLevelAxis({ x: Float64Array.from(shown.xs), xUnit: shown.xUnit, series: [{ id: stream.id, unit: shown.unit, values: Float64Array.from(shown.levels) }] }), offset);
   }
 
   // The user's range, else the device's level axis, else the first sweep's, held.
@@ -63,7 +67,7 @@
       return fit(shown);
     }
     const window = `${shown.unit}:${shown.xs[0]}:${shown.xs[shown.xs.length - 1]}:${shown.xs.length}`;
-    return manual ?? levelAxis(session.values, session.schema as SchemaJson) ?? holdRange(`${tileId}:colour`, window, shown.complete, () => fit(shown));
+    return manual ?? moved(levelAxis(session.values, session.schema as SchemaJson), offset) ?? holdRange(`${tileId}:colour`, `${window}:${offset}`, shown.complete, () => fit(shown));
   });
 
   $effect(() => {
@@ -76,7 +80,7 @@
     canvas.width = shown.xs.length;
     canvas.height = shown.times.length;
     const pixels = ctx.createImageData(canvas.width, canvas.height);
-    colorLevels(shown.levels as Float32Array, canvas.width, new Uint32Array(pixels.data.buffer), scale, palettes[palette]);
+    colorLevels(shown.levels as Float32Array, canvas.width, new Uint32Array(pixels.data.buffer), moved(scale, -offset)!, palettes[palette]);
     ctx.putImageData(pixels, 0, 0);
     canvas.dataset.rows = String(shown.times.length);
   });
@@ -93,7 +97,7 @@
     const py = event.clientY - box.top;
     const column = Math.min(shown.xs.length - 1, Math.max(0, Math.floor((px / box.width) * shown.xs.length)));
     const row = Math.min(shown.times.length - 1, Math.max(0, Math.floor((py / box.height) * shown.times.length)));
-    const level = shown.levels[row * shown.xs.length + column];
+    const level = shown.levels[row * shown.xs.length + column] + offset;
     hover = { x: px, y: py, flipX: px * 2 > box.width, flipY: py * 2 > box.height, text: `${readoutText(shown.xs[column], shown.xUnit, pointSpacing(shown.xs))} · ${age(row)} ago · ${levelText(level, shown.unit)}` };
   }
 
@@ -133,7 +137,7 @@
 </script>
 
 <div class="spectrogram" data-stale={stale ? "true" : "false"} style:--left="{plot_axis_size + plot_label_size}px" style:--right="{plot_padding_right}px">
-  <p class="caption">{stream.label || stream.id}</p>
+  <p class="caption">{stream.label || stream.id}{#if corrections.transducers}<span class="note">without transducers</span>{/if}</p>
   <div class="body">
     <div class="times">
       {#if image !== null}
@@ -176,6 +180,11 @@
     margin: 0;
     font-weight: 600;
     color: var(--text);
+  }
+  .note {
+    margin-left: 0.8rem;
+    font-weight: normal;
+    color: var(--text-dim);
   }
   .body {
     flex: 1;

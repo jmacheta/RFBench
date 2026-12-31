@@ -25,6 +25,17 @@ export function traceStreamFor(schema: SchemaJson, image: SchemaStream): SchemaS
   return traces.find((stream) => stream.group === image.group) ?? traces[0];
 }
 
+/** What a trace's levels get and an image's do not: the offset to add, and whether transducers are on. */
+export function traceCorrections(
+  schema: SchemaJson,
+  image: SchemaStream,
+  of: (stream: string) => { level_offset?: number; transducers?: { enabled?: boolean }[] },
+): { offset: number; transducers: boolean } {
+  const trace = traceStreamFor(schema, image);
+  const settings = trace === undefined ? {} : of(trace.id);
+  return { offset: settings.level_offset ?? 0, transducers: (settings.transducers ?? []).some((factor) => factor.enabled !== false) };
+}
+
 /** Never below the scale before it, so the colours do not move from frame to frame. */
 export function hitRange(hits: ArrayLike<number>, held: Range | null): Range {
   let max = 0;

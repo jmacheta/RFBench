@@ -1,7 +1,8 @@
 <script lang="ts">
+  import QuantityField from "./QuantityField.svelte";
   import { dataKind } from "./lib/data_kind";
-  import { errorMessage, formatSI, numberText, parseQuantity } from "./lib/format";
-  import { measureOfFrame, type MeasureHeader } from "./lib/measure";
+  import { errorMessage } from "./lib/format";
+  import { measureOfFrame } from "./lib/measure";
   import { noiseDetector } from "./lib/markers";
   import { measureOf } from "./lib/measure.svelte";
   import { fieldShown, measurementOf, measurementsFor, newSetting, headlineLimit, rowTexts, takenParts, unitOf, valueText, verdictOf, type Field, type FieldValue, type MeasurementMethod, type TableRow } from "./lib/measurement";
@@ -25,18 +26,14 @@
   const edgeUnit = $derived((schema?.parameters ?? []).find((parameter) => parameter.tag === "spectrum.start")?.unit ?? "Hz");
 
   let frame = $state.raw<DecodedFrame | null>(null);
-  let header = $state<MeasureHeader | null>(null);
+  const header = $derived(frame === null ? null : measureOfFrame(frame));
   $effect(() => {
     const current = stream;
     frame = null;
-    header = null;
     if (current === "") {
       return;
     }
-    return session.onFrame(current, (next) => {
-      frame = next;
-      header = measureOfFrame(next);
-    });
+    return session.onFrame(current, (next) => (frame = next));
   });
   // The edge unit until a frame arrives.
   const xUnit = $derived(frame?.header.x.unit ?? edgeUnit);
@@ -128,45 +125,14 @@
   }
 
   const prefixed = (field: Field): boolean => field.unit === "x" || field.unit === "hz" || field.unit === "s";
-  const siUnit = (field: Field): string => (prefixed(field) ? unitOf(field, xUnit, levelUnit) : "");
 
-  function shown(field: Field): { text: string; unit: string } {
+  function numberOf(field: Field): number | undefined {
     const value = values[field.id];
-    const unit = unitOf(field, xUnit, levelUnit);
-    if (typeof value !== "number") {
-      return { text: "", unit: taken(field)?.unit ?? (prefixed(field) ? "" : unit) };
-    }
-    if (!prefixed(field)) {
-      return { text: numberText(value), unit };
-    }
-    const parts = formatSI(value, unit);
-    return { text: parts.mantissa, unit: parts.unit };
+    return typeof value === "number" ? value : undefined;
   }
 
   const taken = (field: Field): { text: string; unit: string } | null => takenParts(field, result?.rows ?? [], xUnit, levelUnit);
   const placeholder = (field: Field): string => taken(field)?.text ?? (field.optional === true && prefixed(field) ? "auto" : "");
-
-  function commit(field: Field, input: HTMLInputElement): void {
-    fieldError = "";
-    if (input.value.trim() === "") {
-      if (field.optional !== true) {
-        fieldError = `${field.label} is not a number`;
-        return;
-      }
-      set(field.id, undefined);
-      return;
-    }
-    const unit = shown(field).unit;
-    const parsed = parseQuantity(input.value, siUnit(field) || unit, unit || siUnit(field));
-    if (!parsed.ok) {
-      fieldError = parsed.reason;
-      return;
-    }
-    set(field.id, parsed.value);
-    // An unchanged value does not redraw the box, which would keep "90M" beside its unit.
-    const parts = siUnit(field) === "" ? null : formatSI(parsed.value, siUnit(field));
-    input.value = parts?.mantissa ?? numberText(parsed.value);
-  }
 
   async function setDetector(): Promise<void> {
     fieldError = "";
@@ -224,17 +190,18 @@
         {:else if field.kind === "boolean"}
           <input type="checkbox" class="switch" id={`${prefix}-${field.id}`} aria-label={`${field.label} of the measurement`} checked={values[field.id] === true} onchange={(event) => set(field.id, event.currentTarget.checked)} />
         {:else}
-          <input
-            class="box"
-            type="text"
-            inputmode="decimal"
-            id={`${prefix}-${field.id}`}
-            aria-label={`${field.label} of the measurement`}
-            value={shown(field).text}
-            placeholder={placeholder(field)}
-            onchange={(event) => commit(field, event.currentTarget)}
-          />
-          <span class="unitcol">{shown(field).unit}</span>
+          {#key `${stream}.${chosen.id}`}
+            <QuantityField
+              id={`${prefix}-${field.id}`}
+              label={`${field.label} of the measurement`}
+              value={numberOf(field)}
+              unit={unitOf(field, xUnit, levelUnit)}
+              emptyUnit={taken(field)?.unit ?? (prefixed(field) ? "" : unitOf(field, xUnit, levelUnit))}
+              placeholder={placeholder(field)}
+              onSet={(value) => set(field.id, value)}
+              onClear={field.optional === true ? () => set(field.id, undefined) : undefined}
+            />
+          {/key}
         {/if}
       {/if}
     {/each}

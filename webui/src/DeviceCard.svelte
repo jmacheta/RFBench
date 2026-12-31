@@ -12,7 +12,7 @@
   import RecordControls from "./RecordControls.svelte";
   import SpectrumControls from "./SpectrumControls.svelte";
   import TracesControls from "./TracesControls.svelte";
-  import { numberText, parseQuantity } from "./lib/format";
+  import QuantityField from "./QuantityField.svelte";
   import { nameParts } from "./lib/name";
   import { chipRow, chips, device_level_offset, type Chip } from "./lib/groups";
   import { applies, dataKind } from "./lib/data_kind";
@@ -73,9 +73,11 @@
   );
   const stream = $derived(streams.some((candidate) => candidate.id === measure.chosen) ? measure.chosen : (streams[0]?.id ?? ""));
   const hasStandards = $derived(measurementsFor(measure.methods, dataKind(session.schema, streams.find((candidate) => candidate.id === stream), "")).some((method) => method.group === "standards"));
+  const focusedListed = $derived(streams.some((candidate) => candidate.id === focusedStream)); // a settings change must not pick again
   $effect(() => {
-    if (streams.some((candidate) => candidate.id === focusedStream)) {
-      untrack(() => measure.pickStream(focusedStream));
+    if (focusedListed) {
+      const id = focusedStream;
+      untrack(() => measure.pickStream(id));
     }
   });
   // Layer 2's level offset: a power level on screen, and no offset of the device's own.
@@ -92,14 +94,8 @@
       record: session.jobs.record === true || session.recording?.active === true,
     }),
   );
-  let offsetError = $state("");
-  async function commitOffset(input: HTMLInputElement): Promise<void> {
-    const text = input.value.trim();
-    const parsed = text === "" ? { ok: true as const, value: 0 } : parseQuantity(text, "dB");
-    const taken = parsed.ok && (await measure.update(stream, { level_offset: parsed.value }));
-    offsetError = !parsed.ok ? parsed.reason : taken ? "" : (measure.error ?? "");
-    input.value = numberText(measure.of(stream).level_offset ?? 0);
-  }
+  // A refusal of a measure setting is said once: under its section, else under the sections.
+  const errorShown = $derived(row.some((chip) => chip.id === measure.errorAt) && session.openKeys.includes(measure.errorAt));
   const hasMode = $derived(session.schema !== null && chips(session.schema).some((chip) => chip.id === "mode"));
   function summaryOf(chip: Chip): string[] {
     const shown = session.shown;
@@ -121,9 +117,10 @@
     });
   }
   let uncalibrated = $state(false);
+  const described = $derived(session.schema !== null); // a new schema must not reset the chip
   $effect(() => {
     uncalibrated = false;
-    return session.schema === null ? undefined : session.onFrame(stream, (frame) => (uncalibrated = frame.header.uncalibrated));
+    return !described ? undefined : session.onFrame(stream, (frame) => (uncalibrated = frame.header.uncalibrated));
   });
   const status = $derived(stateChips(session.schema, session.values, uncalibrated));
   const calibratable = $derived(session.jobs.vna !== undefined);
@@ -167,9 +164,9 @@
 {#snippet levelOffsetRow()}
   <div class="pgrid prow">
     <div class="lab"><label for="{session.deviceId}-level-offset">Level offset</label></div>
-    <input class="box" type="text" inputmode="decimal" id="{session.deviceId}-level-offset" value={numberText(measure.of(stream).level_offset ?? 0)} onchange={(event) => commitOffset(event.currentTarget)} />
-    <span class="unitcol">dB</span>
-    {#if offsetError !== ""}<span class="offset-error">{offsetError}</span>{/if}
+    {#key stream}
+      <QuantityField id="{session.deviceId}-level-offset" label="Level offset" value={measure.of(stream).level_offset ?? 0} unit="dB" onSet={(level_offset) => void measure.update(stream, { level_offset })} onClear={() => void measure.update(stream, { level_offset: 0 })} />
+    {/key}
   </div>
 {/snippet}
 
@@ -312,6 +309,9 @@
           </label>
         {/if}
         {@render section(chip, open)}
+        {#if measure.error !== null && errorShown && measure.errorAt === chip.id}
+          <p class="refusal" role="alert">{measure.error}</p>
+        {/if}
         {#if open}
           <div class="section-body">
             {#if chip.id === "amplitude" && hasLevel}
@@ -351,6 +351,9 @@
           </button>
         </h3>
       {/if}
+      {#if measure.error !== null && !errorShown}
+        <p class="refusal" role="alert">{measure.error}</p>
+      {/if}
     </div>
   {#if session.log.length > 0}
     <details class="device-log">
@@ -366,6 +369,11 @@
 </section>
 
 <style>
+  .refusal {
+    margin: 0;
+    font-size: var(--t-s);
+    color: var(--danger);
+  }
   .card {
     display: flex;
     flex-direction: column;
@@ -558,11 +566,6 @@
     max-height: 10rem;
     overflow: auto;
     overflow-wrap: anywhere;
-  }
-  .offset-error {
-    grid-column: 2 / 4;
-    color: var(--danger);
-    font-size: var(--t-s);
   }
   p[role="alert"] {
     margin: 0;

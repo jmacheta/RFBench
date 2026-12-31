@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { formatQuantity, parseQuantity } from "./lib/format";
+  import QuantityField from "./QuantityField.svelte";
   import type { SpectrumSetting } from "./lib/measure";
   import { measureOf } from "./lib/measure.svelte";
   import type { SchemaStream } from "./lib/panel";
@@ -10,21 +10,8 @@
   const measure = $derived(measureOf(session));
   const fft = $derived(measure.of(stream.id).spectrum ?? {});
   const id = $derived(`${session.deviceId}-${stream.id}-fft`);
-  let refusal = $state("");
-
   function update(patch: Partial<SpectrumSetting>): void {
-    refusal = "";
     void measure.update(stream.id, { spectrum: { ...fft, ...patch } });
-  }
-
-  /** Empty or 0 is automatic. */
-  function commitRbw(text: string): void {
-    const parsed = text.trim() === "" ? { ok: true as const, value: 0 } : parseQuantity(text, "Hz");
-    if (parsed.ok) {
-      update({ rbw: parsed.value });
-    } else {
-      refusal = parsed.reason;
-    }
   }
 </script>
 
@@ -34,18 +21,7 @@
   {/if}
   <div class="pgrid">
     <div class="lab"><label for="{id}-rbw">RBW</label></div>
-    <input
-      class="box"
-      type="text"
-      inputmode="decimal"
-      id="{id}-rbw"
-      aria-label="Spectrum RBW"
-      title="Empty = 4096-point FFT"
-      placeholder="Auto"
-      value={fft.rbw ? formatQuantity(fft.rbw, "Hz") : ""}
-      onchange={(event) => commitRbw(event.currentTarget.value)}
-    />
-    <span class="unitcol"></span>
+    <QuantityField id="{id}-rbw" label="Spectrum RBW" value={fft.rbw || undefined} unit="Hz" emptyUnit="" title="Empty = 4096-point FFT" placeholder="Auto" check={(value) => (value < 0 ? "negative" : "")} onSet={(rbw) => update({ rbw })} onClear={() => update({ rbw: 0 })} />
     <div class="lab"><label for="{id}-window">Window</label></div>
     <select class="box wide" id="{id}-window" aria-label="Spectrum window" value={fft.window ?? "flat_top"} onchange={(event) => update({ window: event.currentTarget.value as SpectrumSetting["window"] })}>
       <option value="rectangle">Rectangle</option>
@@ -59,7 +35,4 @@
       <option value="peak">Peak</option>
     </select>
   </div>
-  {#if refusal !== "" || (measure.error ?? "") !== ""}
-    <p role="alert">{refusal || measure.error}</p>
-  {/if}
 </div>

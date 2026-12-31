@@ -68,6 +68,7 @@ export class MeasureState {
   private readonly sentFor: Record<string, string> = {}; // the channels the settings were last sent for
   private readonly restored = new Set<string>(); // the streams whose kept settings were sent
   error = $state<string | null>(null);
+  errorAt = $state("measure"); // the card section the refusal belongs to
   readonly memory = new Memories(this);
   chosen = $state(""); // the stream the keys work on, shared per session
   hidden = $state<Record<string, number[]>>({}); // the traces the tiles do not draw, per stream
@@ -246,7 +247,7 @@ export class MeasureState {
     const mine = (this.updates[stream] ?? 0) + 1;
     this.updates[stream] = mine;
     this.sentFor[stream] = this.channels(stream).join();
-    const answer = await this.ask<{ markers?: MarkerSetting[] }>("measure.set", { stream, ...next, raised: undefined });
+    const answer = await this.ask<{ markers?: MarkerSetting[] }>("measure.set", { stream, ...next, raised: undefined }, this.sectionOf(patch, held));
     if (answer !== null) {
       this.accepted[stream] = sent;
     } else if (this.updates[stream] === mine) {
@@ -263,6 +264,24 @@ export class MeasureState {
       this.remember(stream);
     }
     return answer !== null;
+  }
+
+  private sectionOf(patch: Partial<HeldSettings>, held: HeldSettings): string {
+    const touches = (...keys: (keyof HeldSettings)[]): boolean => keys.some((key) => key in patch);
+    if (touches("traces", "time_domain", "delay_aperture", "delay_aperture_unit", "iq_view")) {
+      return "traces";
+    }
+    if (touches("markers", "excursion")) {
+      return "markers";
+    }
+    if (touches("spectrum")) {
+      return "bandwidth";
+    }
+    if (touches("level_offset")) {
+      return "amplitude";
+    }
+    const id = patch.measurement?.id ?? held.measurement?.id;
+    return "measurement" in patch && this.methods.find((method) => method.id === id)?.group === "standards" ? "standards" : "measure";
   }
 
   private async importList(method: Method, stream: string, key: "limits" | "ripple" | "transducers" | "fixtures", file: File, params: Record<string, unknown> = {}): Promise<void> {
@@ -290,7 +309,7 @@ export class MeasureState {
   }
 
   async reset(stream: string): Promise<void> {
-    await this.ask("measure.reset", { stream });
+    await this.ask("measure.reset", { stream }, "traces");
   }
 
   lineShown(stream: string, id: string): boolean {
@@ -327,6 +346,7 @@ export class MeasureState {
     }
     this.stopTracking = trackSignal(this.session, stream, () => this.active(stream), (reason) => {
       this.track("");
+      this.errorAt = "markers";
       this.error = errorMessage(reason);
     });
   }
@@ -418,11 +438,12 @@ export class MeasureState {
   }
 
   /** A refusal is shown on the card and answers null. */
-  async ask<T>(method: Method, params: Record<string, unknown>): Promise<T | null> {
+  async ask<T>(method: Method, params: Record<string, unknown>, at = "measure"): Promise<T | null> {
     this.error = null;
     try {
       return (await this.session.client.request<T>(method, { device: this.session.deviceId, ...params })) ?? null;
     } catch (reason) {
+      this.errorAt = at;
       this.error = errorMessage(reason);
       return null;
     }

@@ -120,10 +120,12 @@ export function formatQuantity(value: number, unit: string, digits = fieldDigits
   return numberText(plainQuantity(value, unit, digits));
 }
 
+/** Every other unit is shown as it is: 0.5 °, not 500 m°. */
+export const prefixed_unit = /^(Hz|s|m|V|W|A|B|Ω|H|F|S|FS|S\/s|B\/s|Hz\/s)$/;
+
 function plainQuantity(value: number, unit: string, digits: number): string {
   const suffix = unit === "" ? "" : ` ${unit}`;
-  const plain = unit.toLowerCase().includes("db") || (unit === "" && Number.isInteger(value));
-  if (!Number.isFinite(value) || value === 0 || plain) {
+  if (!Number.isFinite(value) || value === 0 || !prefixed_unit.test(unit)) {
     return significant(value, digits) + suffix;
   }
   // The prefix follows the rounded value, so 999.9999999 Hz shows as 1 kHz.
@@ -136,8 +138,7 @@ function plainQuantity(value: number, unit: string, digits: number): string {
       break;
     }
     const mantissa = significant(value / prefix.factor, digits);
-    const label = prefix.symbol + unit;
-    return label === "" ? mantissa : `${mantissa} ${label}`;
+    return `${mantissa} ${prefix.symbol}${unit}`;
   }
   return significant(value, digits) + suffix;
 }
@@ -247,7 +248,7 @@ export function formatSI(exact: number, unit: string, digits = fieldDigits(exact
     }
     const parts = { mantissa: numberText(significant(mantissa, 15)), unit: name };
     // Five digits or more read worse than the fraction of the next unit: 502.326 MHz, not 502326 kHz.
-    if (mantissa >= 1 && mantissa < 1e4 && (bestGe1 === null || parts.mantissa.length <= bestGe1.mantissa.length)) {
+    if (Math.abs(mantissa) >= 1 && Math.abs(mantissa) < 1e4 && (bestGe1 === null || parts.mantissa.length <= bestGe1.mantissa.length)) {
       bestGe1 = parts; // `<=` sends a tie to the larger unit
     }
     if (best === null || parts.mantissa.length <= best.mantissa.length) {

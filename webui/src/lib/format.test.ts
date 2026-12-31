@@ -1,5 +1,7 @@
+import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { commitNumber, display_digits, fieldParts, formatParts, formatQuantity, formatReadonly, formatSI, formatValue, isQuantityText, levelText, numberText, outcomeText, optionalQuantity, parseQuantity, pointSpacing, readAlike, readoutText, roundTo, stepText, windowText } from "./format";
+import { s_formats } from "./measure";
+import { commitNumber, display_digits, prefixed_unit, fieldParts, formatParts, formatQuantity, formatReadonly, formatSI, formatValue, isQuantityText, levelText, numberText, outcomeText, optionalQuantity, parseQuantity, pointSpacing, readAlike, readoutText, roundTo, stepText, windowText } from "./format";
 
 /** Fails the test when the text is no quantity of the unit. */
 function parsed(text: string, unit: string): number {
@@ -121,7 +123,7 @@ describe("formatQuantity", () => {
     expect(formatQuantity(123456789, "Hz")).toBe("123.456789 MHz");
     expect(formatQuantity(100.0, "Hz")).toBe("100 Hz");
     expect(formatQuantity(0.1 + 0.2, "V")).toBe("300 mV"); // the prefix rule keeps the mantissa in 1..999
-    expect(formatQuantity(1500.5, "")).toBe("1.5005 k");
+    expect(formatQuantity(1500.5, "")).toBe("1500.5");
   });
 
   it("shows at most four significant digits when a read-only display asks for them", () => {
@@ -281,7 +283,7 @@ describe("the edges of parsing and showing", () => {
     expect(formatQuantity(2.5e15, "Hz")).toBe("2500000000000000 Hz");
     expect(formatQuantity(1e-15, "s")).toBe("1e-15 s");
     expect(formatQuantity(1234, "")).toBe("1234");
-    expect(formatQuantity(1234.5, "")).toBe("1.2345 k");
+    expect(formatQuantity(1234.5, "")).toBe("1234.5");
   });
   it("keeps a value no unit of a frequency holds exactly, and one past the largest", () => {
     expect(formatSI(Math.PI, "s")).toEqual({ mantissa: "3.14159", unit: "s" });
@@ -291,6 +293,9 @@ describe("the edges of parsing and showing", () => {
     expect(formatSI(10000, "Hz")).toEqual({ mantissa: "10", unit: "kHz" });
     expect(formatSI(1, "s")).toEqual({ mantissa: "1", unit: "s" });
     expect(formatSI(-5, "Hz")).toEqual({ mantissa: "−5", unit: "Hz" });
+    expect(formatSI(-500e3, "Hz")).toEqual({ mantissa: "−500", unit: "kHz" });
+    expect(formatSI(-200, "Hz")).toEqual({ mantissa: "−200", unit: "Hz" });
+    expect(formatSI(-100e-9, "s")).toEqual({ mantissa: "−100", unit: "ns" });
   });
   it("splits other units into mantissa and prefixed unit", () => {
     expect(formatParts(0.3, "V")).toEqual({ mantissa: "300", unit: "mV" });
@@ -323,5 +328,25 @@ describe("a number typed beside its unit", () => {
     expect(commit("-3 dBm", "dB")).toBe("Offset: unknown unit `dBm`");
     expect(commit("x", "")).toBe("Offset: not a number");
     expect(taken).toEqual([-3, 20, 7]);
+  });
+});
+
+/** Shown as they are: ratios, angles, levels, and the field kinds of a method (x, level, hz, db, percent). */
+const plain_units = ["", "%", "°", "°C", "dB", "dBc", "dBc/Hz", "dBFS", "dB/m", "dBm", "dBm/Hz", "dBµV", "MHz", "ppm", "rad", "x", "level", "hz", "db", "percent"];
+
+describe("a unit that takes no SI prefix", () => {
+  it("is shown as it is, and a bare number stays itself", () => {
+    expect([formatQuantity(0.5, "°"), formatQuantity(-1500, "°"), formatQuantity(0.5, ""), formatQuantity(0.5, "%"), formatQuantity(0.5, "ns"), formatQuantity(1500, "ns")]).toEqual(["0.5 °", "−1500 °", "0.5", "0.5 %", "0.5 ns", "1500 ns"]);
+    for (const { unit } of s_formats.filter((format) => !prefixed_unit.test(format.unit))) {
+      expect(parseQuantity("0.7", unit, fieldParts(0.5, unit).unit), unit).toEqual({ ok: true, value: 0.7 });
+    }
+  });
+
+  it("is every unit of the fixtures and of the S formats that the list of prefixed units does not have", () => {
+    const fixtures = new URL("./fixtures/", import.meta.url);
+    const found = readdirSync(fixtures).flatMap((file) => [...readFileSync(new URL(file, fixtures), "utf8").matchAll(/"(?:[xy]_)?unit": *"([^"]*)"/g)].map((match) => match[1]));
+    const units = [...new Set([...found, ...s_formats.map((format) => format.unit)])];
+    expect(units.length).toBeGreaterThan(10);
+    expect(units.filter((unit) => !prefixed_unit.test(unit) && !plain_units.includes(unit))).toEqual([]);
   });
 });

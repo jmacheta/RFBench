@@ -39,9 +39,6 @@
   <Deembedding {session} {stream} {frame} {kind} />
   <Transducers {session} {stream} {frame} {kind} />
   <RippleTables {session} {stream} {frame} {kind} />
-  {#if measure.error !== null}
-    <p role="alert">{measure.error}</p>
-  {/if}
 </div>
 
 <style>

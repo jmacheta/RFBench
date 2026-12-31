@@ -68,7 +68,7 @@ export class Memories {
       await this.measure.update(stream, left);
     }
     for (const { trace, slot } of memories) {
-      if ((await this.measure.ask("measure.clear", { stream, trace, memory: slot })) === null) {
+      if ((await this.measure.ask("measure.clear", { stream, trace, memory: slot }, "traces")) === null) {
         return;
       }
       this.set(stream, this.of(stream).filter((memory) => memory.trace !== trace || memory.slot !== slot));

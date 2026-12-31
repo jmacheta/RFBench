@@ -1,5 +1,5 @@
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
-import { card, openGroup, OwnServer, showRail } from "./helpers";
+import { card, openGroup, OwnServer, showRail, tileEntry } from "./helpers";
 
 const server = new OwnServer(18400);
 
@@ -175,8 +175,9 @@ for (const [width, height] of [[1920, 1080], [1366, 768]] as const) {
   });
 }
 
-test("the uncalibrated chip of the card does not outlive its schema", async ({ page }) => {
+test("a schema event keeps the uncalibrated chip of the card until a frame says otherwise", async ({ page }) => {
   let drop = false;
+  let pass = false;
   let again = (): void => {};
   await page.routeWebSocket(/\/ws$/, (socket) => {
     const server = socket.connectToServer();
@@ -185,6 +186,8 @@ test("the uncalibrated chip of the card does not outlive its schema", async ({ p
         if (message.includes('"device.schema"')) {
           again = () => socket.send(message);
         }
+        socket.send(message);
+      } else if (pass) {
         socket.send(message);
       } else if (!drop) {
         const length = message.readUInt32LE(0);
@@ -204,5 +207,27 @@ test("the uncalibrated chip of the card does not outlive its schema", async ({ p
   await expect(state).toHaveText("uncalibrated");
   drop = true;
   again();
+  await page.waitForTimeout(300); // nothing shows that the event has been taken
+  await expect(state).toHaveText("uncalibrated");
+  pass = true;
   await expect(state).toHaveText("SOLT");
+});
+
+test("Run on a stopped device keeps what a tile mounted after the last sweep shows", async ({ page }) => {
+  const address = "sim:vna?speed=0.2";
+  await openVna(page, address);
+  await showRail(page);
+  const vna = card(page, address);
+  await expect(page.locator(".tile .uncal")).toHaveCount(4, { timeout: 15_000 });
+  await vna.getByRole("button", { name: /Stop$/ }).click();
+  await expect(vna.getByRole("button", { name: /Run$/ })).toBeEnabled();
+  const url = page.url();
+  await page.goto("/#/");
+  await page.goto(url);
+  await expect(page.locator(".tile .uncal")).toHaveCount(4);
+  await showRail(page);
+  await vna.getByRole("button", { name: /Run$/ }).click();
+  await expect(vna.getByRole("button", { name: /Stop$/ })).toBeEnabled();
+  expect(await page.locator(".tile .uncal").count()).toBe(4); // the next sweep is seconds away
+  await expect(await tileEntry(page, 1, "Export PNG of tile 1")).toBeEnabled({ timeout: 500 });
 });

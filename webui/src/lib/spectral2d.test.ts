@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { SchemaJson } from "./panel";
-import { colorHits, colorLevels, hitRange, isImage, traceStreamFor } from "./spectral2d";
+import { colorHits, colorLevels, hitRange, isImage, traceCorrections, traceStreamFor } from "./spectral2d";
 import { kindSignature, offersOf, startPreset } from "./views";
 import { palettes } from "./waterfall";
 
@@ -89,5 +89,17 @@ describe("the edges of the two-dimensional views", () => {
     const pixels = new Uint32Array(5);
     colorLevels(Float32Array.from([0, 10, 0, 10, 10]), 2, pixels, { min: 0, max: 10 }, colors);
     expect([...pixels]).toEqual([1, 256, 1, 256, 0]);
+  });
+});
+
+describe("what a trace gets and its image does not", () => {
+  const image = { id: "spectrogram", y_unit: "s", group: "rx" };
+  const schema = { parameters: [], streams: [{ id: "other" }, { id: "spectrum", group: "rx" }, image] };
+
+  it("is the level offset and the transducers of the trace stream of its group", () => {
+    const of = (id: string) => (id === "spectrum" ? { level_offset: 20, transducers: [{ enabled: false }, {}] } : {});
+    expect(traceCorrections(schema, image, of)).toEqual({ offset: 20, transducers: true });
+    expect(traceCorrections(schema, image, () => ({ transducers: [{ enabled: false }] }))).toEqual({ offset: 0, transducers: false });
+    expect(traceCorrections({ parameters: [], streams: [image] }, image, of)).toEqual({ offset: 0, transducers: false });
   });
 });
