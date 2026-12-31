@@ -256,8 +256,8 @@ public:
   struct Options {
     bool attenuator = true;
     bool signal = true;
-    bool images = false; // one at 2 GHz while they are not rejected, and a line at 0 Hz
-    bool hot = false;    // overloads from a gain of 30 dB
+    bool images = false;   // one at 2 GHz while they are not rejected, and a line at 0 Hz
+    bool hot = false;      // overloads from a gain of 30 dB
     bool no_stop = false;  // until written, it does not say where the sweep ends
     bool reversed = false; // until written, it says start above stop
   };

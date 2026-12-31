@@ -367,12 +367,8 @@ Result<void> DeviceManager::Impl::EcalSequence::measure_reflections(measure::Cal
       input.frequencies_hz = frequencies_of(**frame, raw.size());
     }
   }
-  for(auto const &port : input.ports) {
-    if(std::ranges::equal(port.raw_open, port.raw_short,
-                          [](Complex const &open, Complex const &shorted) { return std::abs(open - shorted) < standards_seen; })) {
-      return failed(Code::device_error,
-                    std::format("VNA port {} does not see the standards of calibration module port {}", port.vna_port, port.ecal_port));
-    }
+  if(auto const problem = unseen_port(input); problem.has_value()) {
+    return failed(Code::device_error, *problem);
   }
   return {};
 }

@@ -520,8 +520,7 @@ TEST_F(Server, MeasureLoadRefusesAMemoryWithoutPoints) {
   frame.provenance.emplace_back(device::Id{"touchstone"}, device::Value{true});
   auto const loaded = call("measure.load", {{"device", device}, {"stream", "s_parameters"}, {"trace", 1}, {"file", frame_file(frame)}}, client);
   EXPECT_NE(loaded.dump().find("the file's frame has no points"), std::string::npos) << loaded.dump();
-  call("measure.set",
-       {{"device", device}, {"stream", "s_parameters"}, {"traces", nlohmann::json::array({{{"id", 1}, {"math", "/T1M1"}}})}}, client);
+  call("measure.set", {{"device", device}, {"stream", "s_parameters"}, {"traces", nlohmann::json::array({{{"id", 1}, {"math", "/T1M1"}}})}}, client);
   EXPECT_TRUE(wait_frame_header(*manager, client, [](nlohmann::json const &head) { return head.contains("measure"); }).has_value());
 }
 

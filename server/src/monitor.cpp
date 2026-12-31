@@ -36,19 +36,6 @@ constexpr double max_hold_s = 3600;
 // ponytail: a file stops growing here; rotate it if a monitor ever fills it
 constexpr std::uintmax_t max_file_bytes = 64U << 20U;
 
-/** A number of 0 to `high`, `fallback` without it; nullopt otherwise. */
-// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the value without the key, and the largest
-std::optional<double> bounded(nlohmann::json const &params, char const *key, double fallback, double high) {
-  auto const found = params.find(key);
-  if(found == params.end() || found->is_null()) {
-    return fallback;
-  }
-  if(!found->is_number() || found->get<double>() < 0 || found->get<double>() > high) {
-    return std::nullopt;
-  }
-  return found->get<double>();
-}
-
 [[nodiscard]] bool append(std::filesystem::path const &file, std::string const &text) {
   std::ofstream out{file, std::ios::binary | std::ios::app};
   out << text;
@@ -228,15 +215,15 @@ Answer DeviceManager::Impl::monitor_start(ClientId const &client, std::shared_pt
   if(limits.empty() && !threshold) {
     return refused("bad_request", "give a limit line or a threshold");
   }
-  auto const hysteresis = bounded(params, "hysteresis_db", default_hysteresis_db, max_hysteresis_db);
-  auto const hold = bounded(params, "hold_s", default_hold_s, max_hold_s);
+  auto const hysteresis = number_within(params, "hysteresis_db", 0, max_hysteresis_db);
+  auto const hold = number_within(params, "hold_s", 0, max_hold_s);
   if(!hysteresis) {
     return refused("bad_request", "hysteresis_db is not within 0-60");
   }
   if(!hold) {
     return refused("bad_request", "hold_s is not within 0-3600");
   }
-  auto monitor = std::make_shared<DeviceMonitor>(std::move(layer), *hysteresis, *hold);
+  auto monitor = std::make_shared<DeviceMonitor>(std::move(layer), hysteresis->value_or(default_hysteresis_db), hold->value_or(default_hold_s));
   monitor->stream = (*stream)->id;
   monitor->limits = std::move(limits);
   monitor->threshold = threshold;

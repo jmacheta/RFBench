@@ -82,18 +82,22 @@ void DeviceManager::Impl::JobCalls::finish(Result<nlohmann::json> result, std::s
   }
   {
     device::Lock const lock{manager.mutex};
-    for(auto const &entry : entries) {
-      if(entry != nullptr && entry->job == run) {
-        entry->job.reset();
-      }
-    }
-    if(auto const &first = *entries.begin(); first->runner != nullptr && !first->dead) {
-      first->runner->unwatch();
-    }
+    release(entries);
     manager.operations.erase(run->operation);
     if(auto const client = manager.clients.find(run->client); client != manager.clients.end()) {
       client->second->queue->push_text(event("operation.done", std::move(done)));
     }
+  }
+}
+
+void DeviceManager::Impl::JobCalls::release(std::initializer_list<Entry> entries) {
+  for(auto const &entry : entries) {
+    if(entry != nullptr && entry->job == run) {
+      entry->job.reset();
+    }
+  }
+  if(auto const &first = *entries.begin(); first->runner != nullptr && !first->dead) {
+    first->runner->unwatch();
   }
   run->finished = true;
 }

@@ -59,8 +59,10 @@ inline std::array const templates{
         .method = "measure.set",
         .params =
             R"({"measurement":{"id":"sem","fields":{"start":9.9e7,"stop":1.01e8,"segments":[{"start":1e6,"stop":2e6,"from":"carrier","side":"both","level":-30,"unit":"dBc","bandwidth":1e5}]}}})"},
-    Template{.method = "measure.set",
-             .params = R"({"measurement":{"id":"spurious","fields":{"ranges":[{"start":9e7,"stop":1.1e8,"from":"zero","side":"both","level":-60,"unit":"abs"}],"exclude":1e6}}})"},
+    Template{
+        .method = "measure.set",
+        .params =
+            R"({"measurement":{"id":"spurious","fields":{"ranges":[{"start":9e7,"stop":1.1e8,"from":"zero","side":"both","level":-60,"unit":"abs"}],"exclude":1e6}}})"},
     Template{.method = "measure.set", .params = R"({"spectrum":{"rbw":1000,"window":"hann","detector":"peak"}})"},
     Template{.method = "measure.set", .params = R"({"iq_view":{"demod":"fm","span":0.001,"bandwidth":1e5,"low_pass":1e4,"deemphasis":5e-5}})"},
     Template{.method = "measure.set", .params = R"({})"},

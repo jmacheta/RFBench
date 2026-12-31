@@ -108,6 +108,19 @@ inline std::string text_of(nlohmann::json const &params, char const *key) {
   return found != params.end() && found->is_string() ? found->get<std::string>() : std::string{};
 }
 
+// A number of a request within bounds; nullopt without it or with null.
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the smallest and the largest
+inline Parsed<std::optional<double>> number_within(nlohmann::json const &params, char const *key, double low, double high) {
+  auto const found = params.find(key);
+  if(found == params.end() || found->is_null()) {
+    return std::optional<double>{};
+  }
+  if(!found->is_number() || !(found->get<double>() >= low && found->get<double>() <= high)) {
+    return std::unexpected(std::string{key} + " is out of range");
+  }
+  return std::optional{found->get<double>()};
+}
+
 // The bytes of a request's file. Null converts to "no value" of any type, and is no file.
 inline std::expected<device::Bytes, std::string> file_of(nlohmann::json const &file) {
   auto decoded = device::value_from_json(file, device::Type::bytes);

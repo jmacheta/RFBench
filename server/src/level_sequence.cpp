@@ -137,15 +137,12 @@ std::expected<LevelRequest, std::string> parse_level_request(nlohmann::json cons
   out.loss = std::move(*loss);
   std::string problem;
   auto const number = [&](char const *key, double low, double high) -> std::optional<double> {
-    auto const found = params.find(key);
-    if(found == params.end()) {
+    auto const read = number_within(params, key, low, high);
+    if(!read.has_value()) {
+      problem = read.error();
       return std::nullopt;
     }
-    if(!found->is_number() || found->get<double>() < low || found->get<double>() > high) {
-      problem = std::string{key} + " is out of range";
-      return std::nullopt;
-    }
-    return found->get<double>();
+    return *read;
   };
   constexpr double any = 1e12;
   out.start_hz = number("start_hz", 1, any);

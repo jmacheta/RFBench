@@ -47,8 +47,8 @@ protected:
 
   void start() {
     manager.reset();
-    manager = std::make_unique<DeviceManager>(std::vector<std::filesystem::path>{RFBENCH_UT_SERVER_PLUGINS, RFBENCH_UT_EVTEST},
-                                               std::vector<std::string>{});
+    manager =
+        std::make_unique<DeviceManager>(std::vector<std::filesystem::path>{RFBENCH_UT_SERVER_PLUGINS, RFBENCH_UT_EVTEST}, std::vector<std::string>{});
     client = hello();
   }
 
@@ -303,9 +303,7 @@ TEST_F(LevelTest, ALossTableFromZeroHertzKeepsTheInputLimit) {
     EXPECT_NEAR(point["k_db"].get<double>(), k_of(point["hz"].get<double>()), 0.2) << point.dump();
   }
 
-  auto const refused = [&](json const &loss) {
-    return code_of(call("calibration.level.run", request({{"loss_db", nullptr}, {"loss", loss}})));
-  };
+  auto const refused = [&](json const &loss) { return code_of(call("calibration.level.run", request({{"loss_db", nullptr}, {"loss", loss}}))); };
   EXPECT_EQ(refused({{0, 1}, {1e8, 20}, {1e9, 30}}), "bad_request");
   EXPECT_EQ(refused({{-1e6, 1}, {1e9, 30}}), "bad_request");
   EXPECT_EQ(refused({{1e8, 1}, {1e8, 20}, {1e9, 30}}), "bad_request");
@@ -517,11 +515,7 @@ TEST_F(LevelTest, AnImportedCalibrationNeedsAscendingGainFrequenciesAboveZero) {
     }
     json const points = json::array({{{"hz", 1e7}, {"k_db", 0}, {"flags", json::array()}}, {{"hz", 1e9}, {"k_db", 0}, {"flags", json::array()}}});
     json const curve{{"receiver", ""}, {"antenna", ""}, {"reference", json::object()}, {"points", points}, {"gains", gains}};
-    json const file{{"format", "rfbench-level-calibration"},
-                    {"version", 1},
-                    {"name", "x"},
-                    {"time", ""},
-                    {"source", ""},
+    json const file{{"format", "rfbench-level-calibration"}, {"version", 1}, {"name", "x"}, {"time", ""}, {"source", ""},
                     {"curves", json::array({curve})}};
     return code_of(call("calibration.level.import", {{"device", sdr}, {"name", "x"}, {"file", server_test::file_json(file.dump())}}));
   };

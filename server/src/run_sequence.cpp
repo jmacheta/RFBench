@@ -689,31 +689,27 @@ private:
 
   // The device is free again, and the last state goes out.
   void finish_run(Result<void> const &result, std::string const &restore_problem) {
-    device::Lock const lock{sweeps.calls.manager.mutex};
     bool const stopped = !result && result.error().code == Code::cancelled;
-    data->state = result ? RunState::done : stopped ? RunState::stopped : RunState::failed; // NOLINT(readability-avoid-nested-conditional-operator)
-    if(!result && !stopped) {
-      data->problem = result.error().message;
-    }
-    if(!restore_problem.empty()) {
-      data->warnings.push_back("not restored: " + restore_problem);
-    }
-    data->seconds_left = result ? std::optional{0.0} : std::nullopt;
-    if(!result && current) {
-      if(auto &step = data->result.steps[*current]; step.state == StepState::running) {
-        step.state = stopped ? StepState::waiting : StepState::failed;
+    {
+      device::Lock const lock{sweeps.calls.manager.mutex};
+      data->state = result ? RunState::done : stopped ? RunState::stopped : RunState::failed; // NOLINT(readability-avoid-nested-conditional-operator)
+      if(!result && !stopped) {
+        data->problem = result.error().message;
       }
+      if(!restore_problem.empty()) {
+        data->warnings.push_back("not restored: " + restore_problem);
+      }
+      data->seconds_left = result ? std::optional{0.0} : std::nullopt;
+      if(!result && current) {
+        if(auto &step = data->result.steps[*current]; step.state == StepState::running) {
+          step.state = stopped ? StepState::waiting : StepState::failed;
+        }
+      }
+      sweeps.calls.release({sweeps.entry});
+      sweeps.calls.manager.publish_run(*sweeps.entry, true);
     }
     logging::server_log(result || stopped ? device::Level::info : device::Level::warning,
                         "run of " + sweeps.entry->id + ": " + (result ? std::string{"done"} : result.error().message));
-    if(sweeps.entry->job == sweeps.calls.run) {
-      sweeps.entry->job.reset();
-    }
-    if(sweeps.entry->runner != nullptr && !sweeps.entry->dead) {
-      sweeps.entry->runner->unwatch();
-    }
-    sweeps.calls.manager.publish_run(*sweeps.entry, true);
-    sweeps.calls.run->finished = true;
   }
 
   SweepCalls sweeps;

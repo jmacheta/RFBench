@@ -3,6 +3,7 @@
 #include <cmath>
 #include <cstddef>
 #include <format>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <string>
@@ -46,12 +47,13 @@ std::expected<ResponseRequest, std::string> parse_response_request(nlohmann::jso
   out.logarithmic = !out.levels && params.value("log", nlohmann::json(false)) == true;
   std::string problem;
   auto const number = [&](char const *key, std::optional<double> fallback) {
-    auto const found = params.find(key);
-    if((found == params.end() && !fallback.has_value()) || (found != params.end() && !found->is_number())) {
+    constexpr double any = std::numeric_limits<double>::infinity();
+    auto const read = number_within(params, key, -any, any);
+    auto const value = read.has_value() ? read->or_else([&] { return fallback; }) : std::nullopt;
+    if(!value.has_value()) {
       problem = std::string{key} + " is not a number";
-      return 0.0;
     }
-    return found == params.end() ? *fallback : found->get<double>();
+    return value.value_or(0);
   };
   out.start = number("start", std::nullopt);
   out.stop = number("stop", std::nullopt);
