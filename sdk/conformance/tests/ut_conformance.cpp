@@ -250,6 +250,9 @@ private:
           return {.id = id, .outcome = Outcome::rejected, .value = Value{level}, .message = "too high"};
         }
       }
+      if(is("applied to another value")) {
+        taken -= 0.5;
+      }
       level = taken;
       if(!is("the sequence stays")) {
         ++sequence;
@@ -257,7 +260,8 @@ private:
       if(!is("not in changed")) {
         changed.emplace_back(id, Value{is("changed differs") ? taken + 1 : taken});
       }
-      return {.id = id, .outcome = outcome, .value = Value{taken}, .message = ""};
+      Outcome const said = is("coerced to what was asked") && outcome == Outcome::applied ? Outcome::coerced : outcome;
+      return {.id = id, .outcome = said, .value = Value{taken}, .message = ""};
     }
     if(id == "mode" && (std::get<std::string>(asked) == "a" || std::get<std::string>(asked) == "b")) {
       mode = std::get<std::string>(asked);
@@ -395,6 +399,9 @@ TEST(Conformance, EveryCheckFailsOnADeviceThatBreaksItsRule) {
       {Check::write, "out of range is rejected and sends", "sent SET 3, which is not read-only"},
       {Check::write, "a refused write applies", "is not rejected"},
       {Check::write, "a refused write sends", "sent a command for a refused write"},
+      {Check::write, "applied to another value", "is applied, but holds another value than asked"},
+      {Check::write, "coerced to what was asked", "is coerced, but holds what was asked"},
+      {Check::random_writes, "applied to another value", "is applied, but holds another value than asked"},
       {Check::errors, "any action runs", "an unknown action runs"},
       {Check::acquire, "acquire fails", "acquire failed: no sweep"},
       {Check::acquire, "no frame", "no frame within the first-frame limit"},

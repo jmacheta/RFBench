@@ -37,6 +37,11 @@ void check_random_writes(Fixture const &fixture);
 
 /** The value has the parameter's type and lies inside its limits. */
 void check_value(device::Parameter const &parameter, device::Value const &value);
+/**
+ * applied: the device holds what was asked; coerced: something else, or an edge of a window that moved the rest of it
+ * (`changed`: what the write changed).
+ */
+void check_outcome(device::Value const &asked, device::WriteResult const &result, device::Values const &changed);
 /** Everything of a frame but its x unit. */
 void check_frame_layout(device::Frame const &frame, device::Schema const &schema, std::uint64_t latest_sequence);
 
