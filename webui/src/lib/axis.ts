@@ -112,6 +112,17 @@ export function drawClipSigns(u: ClipPlot, color: string): string {
   const { ctx, bbox } = u;
   ctx.save();
   ctx.fillStyle = color;
+  // only the points of the zoomed window; x ascends
+  const xs = (u.data[0] ?? []) as ArrayLike<number>;
+  const window = u.scales.x ?? {};
+  let from = 0;
+  let to = xs.length - 1;
+  while (from <= to && xs[from] < (window.min ?? -Infinity)) {
+    ++from;
+  }
+  while (to >= from && xs[to] > (window.max ?? Infinity)) {
+    --to;
+  }
   for (const scale of ["y", "y2"]) {
     const { min, max } = u.scales[scale] ?? {};
     if (min === undefined || max === undefined) {
@@ -121,7 +132,7 @@ export function drawClipSigns(u: ClipPlot, color: string): string {
     let below = false;
     u.series.forEach((series, index) => {
       if (index > 0 && (series.scale ?? "y") === scale) {
-        const hit = outside(u.data[index] ?? [], { min, max });
+        const hit = outside(u.data[index] ?? [], { min, max }, from, to);
         above ||= hit.above;
         below ||= hit.below;
       }

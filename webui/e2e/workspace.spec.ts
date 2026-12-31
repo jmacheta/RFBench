@@ -225,7 +225,9 @@ test("the default of a kind starts new tabs and Reset returns to it", async ({ p
   await showRail(page);
   await page.getByRole("button", { name: "Layout ▾" }).click();
   await page.getByRole("button", { name: "Save as default for this kind" }).click();
-  await expect(page.getByRole("status").filter({ hasText: "Saved as the default" })).toBeVisible();
+  const saved = page.getByRole("status").filter({ hasText: "Saved as the default layout for this kind of device" });
+  await expect(saved).toBeVisible();
+  await expect(saved).toHaveCount(0, { timeout: 7000 });
   await page.getByRole("button", { name: "New tab" }).click();
   await expect(tiles(page)).toHaveCount(3);
   await preset(page, "1");
@@ -251,7 +253,10 @@ test("a layout file exports and imports, and a wrong file is refused", async ({ 
   await page.getByLabel("Layout file").setInputFiles({ name: "layout.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(edited)) });
   await expect(tiles(page)).toHaveCount(2);
   await page.getByLabel("Layout file").setInputFiles({ name: "bad.json", mimeType: "application/json", buffer: Buffer.from("{}") });
-  await expect(page.getByRole("status").filter({ hasText: "not a layout" })).toBeVisible();
+  const refused = page.getByRole("alert").filter({ hasText: "not a layout" });
+  await expect(refused).toBeVisible();
+  await refused.getByRole("button", { name: "Close" }).click();
+  await expect(refused).toHaveCount(0);
   await expect(tiles(page)).toHaveCount(2);
 });
 

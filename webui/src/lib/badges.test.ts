@@ -38,10 +38,22 @@ describe("BadgeHold", () => {
     hold.note(header(true));
     vi.advanceTimersByTime(800);
     hold.note(header(true)); // the hold extends from the newest overloaded frame
+    hold.note(header(false));
     vi.advanceTimersByTime(900);
     expect(hold.state().overload).toBe(true);
     vi.advanceTimersByTime(101);
     expect(hold.state().overload).toBe(false);
+  });
+
+  it("stays on while the newest frame has the flag, however long it stands: a stopped device", () => {
+    vi.useFakeTimers();
+    const { hold, states } = tracked();
+    hold.note({ ...header(true, { state: "over", level: 25, max: 20 }), complete: false } as FrameHeader);
+    vi.advanceTimersByTime(10 * badge_hold_ms);
+    expect(hold.state()).toMatchObject({ overload: true, partial: true, input: { state: "over" } });
+    hold.note(header(false));
+    vi.advanceTimersByTime(badge_hold_ms);
+    expect(states.at(-1)).toEqual(no_badges);
   });
 
   it("shows the input badge with its level and maximum and holds it 1 s", () => {
@@ -138,6 +150,7 @@ describe("BadgeHold, the other flags", () => {
     const { hold, states } = tracked();
     hold.note({ ...header(false), complete: false } as FrameHeader);
     expect(states.at(-1)).toEqual({ ...no_badges, partial: true });
+    hold.note(header(false));
     vi.advanceTimersByTime(400);
     hold.note({ ...header(false), gap: true } as FrameHeader);
     expect(states.at(-1)).toEqual({ ...no_badges, partial: true, gap: true });

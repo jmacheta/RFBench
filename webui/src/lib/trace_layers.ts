@@ -26,6 +26,9 @@ export function drawArt(u: uPlot, art: MeasurementArt | null | undefined): void 
   const ctx = u.ctx;
   const ratio = pixelRatio();
   ctx.save();
+  ctx.beginPath();
+  ctx.rect(u.bbox.left, u.bbox.top, u.bbox.width, u.bbox.height);
+  ctx.clip();
   const trace = cssColor("--uplot-trace-1", "#0057b8");
   ctx.globalAlpha = 0.12;
   ctx.fillStyle = trace;
@@ -64,10 +67,6 @@ export function drawArt(u: uPlot, art: MeasurementArt | null | undefined): void 
     ctx.stroke();
     ctx.setLineDash([]);
   }
-  ctx.save();
-  ctx.beginPath();
-  ctx.rect(u.bbox.left, u.bbox.top, u.bbox.width, u.bbox.height);
-  ctx.clip();
   for (const segment of art.segments ?? []) {
     const from = u.valToPos(segment.from, "x", true);
     const to = u.valToPos(segment.to, "x", true);
@@ -91,7 +90,6 @@ export function drawArt(u: uPlot, art: MeasurementArt | null | undefined): void 
       ctx.fillText(segment.label, Math.min(to, u.bbox.left + u.bbox.width) - 2 * ratio, end + 13 * ratio);
     }
   }
-  ctx.restore();
   ctx.font = `${11 * ratio}px ${plot_font}`;
   ctx.textAlign = "center";
   ctx.lineJoin = "round";
@@ -183,6 +181,9 @@ export function drawPoints(u: uPlot, points: PlotPoint[]): void {
   ctx.restore();
 }
 
+/** false for a position beside the plot area, and for none. */
+const inside = (u: uPlot, cx: number): boolean => cx >= u.bbox.left && cx <= u.bbox.left + u.bbox.width;
+
 export function drawMarkers(u: uPlot, markers: PlotMarker[], memoryNames: { name: string; x: number; y: number }[]): void {
   const ctx = u.ctx;
   const ratio = pixelRatio();
@@ -198,7 +199,7 @@ export function drawMarkers(u: uPlot, markers: PlotMarker[], memoryNames: { name
     }
     const cx = u.valToPos(marker.x, "x", true);
     const cy = u.valToPos(marker.y, "y", true);
-    if (!Number.isFinite(cx) || !Number.isFinite(cy)) {
+    if (!inside(u, cx) || !Number.isFinite(cy)) {
       continue;
     }
     const size = 5 * ratio;

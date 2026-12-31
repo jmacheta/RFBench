@@ -137,6 +137,10 @@ describe("clip signs on both axes", () => {
     expect(path[0][0]).toBe("save");
     expect(path.at(-1)?.[0]).toBe("restore");
   });
+  it("says nothing about a point beside the zoomed window", () => {
+    const { u } = plot([[0, 1, 2], [20, 5, 5]], [{}, {}], { x: { min: 1, max: 2 }, y: { min: 0, max: 10 } });
+    expect(drawClipSigns(u, "#000")).toBe("");
+  });
   it("marks nothing for an axis without a range and nothing for the x values", () => {
     const { path, u } = plot([[-100, 100], [5, 5]], [{}, {}], { y: { min: 0, max: 10 }, y2: {} });
     expect(drawClipSigns(u, "#000")).toBe("");

@@ -259,7 +259,8 @@
   function onKeyDown(event: KeyboardEvent): void {
     if (frequencies.length >= 2) {
       markerKey(event, frequencies, measure.of(streamId).markers, measure.active(streamId), measureOfFrame(frame)?.markers ?? [], (action) =>
-        applyKeyAction(measure, streamId, action, (x) => void writeToCenter(session, x)),
+        applyKeyAction(measure, streamId, action, (x) => void writeToCenter(session, x, frame?.header.x.unit ?? "")),
+        { channel },
       );
     }
   }

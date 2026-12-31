@@ -1,4 +1,5 @@
 import { numberText, formatQuantity } from "./format";
+import { tagged } from "./rendered";
 import type { Jobs, JsonValue, SchemaJson, SchemaParameter } from "./panel";
 
 interface LevelCurve {
@@ -38,8 +39,6 @@ export interface LevelPoint {
   flags: string[];
 }
 
-const tagged = (schema: SchemaJson | null, tag: string): SchemaParameter | undefined => schema?.parameters?.find((entry) => entry.tag === tag);
-
 const writable = (parameter: SchemaParameter | undefined): parameter is SchemaParameter => parameter !== undefined && parameter.access !== "read";
 
 /** The center a receiver tunes. */
@@ -60,8 +59,8 @@ function channels(state: LevelState | null, stream?: string): LevelChannel[] {
 }
 
 /** dBm − dBFS while the stream's levels are calibrated, else null. */
-export function levelOffset(state: LevelState | null, stream?: string): number | null {
-  const list = channels(state, stream);
+export function levelOffset(state: LevelState | null): number | null {
+  const list = channels(state);
   return list.length > 0 && list.every((channel) => channel.covered) ? (list[0].offset_db ?? null) : null;
 }
 

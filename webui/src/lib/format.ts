@@ -93,13 +93,11 @@ export function parseQuantity(text: string, unit: string, shown = unit): Quantit
   return Number.isFinite(result) ? { ok: true, value: result } : { ok: false, reason: "not a number" };
 }
 
-export function isQuantityText(text: string): boolean {
-  return quantity_number.test(text.trim().replaceAll(",", ".").replaceAll("−", "-"));
-}
+export const isQuantityText = (text: string): boolean => quantity_number.test(plainNumber(text));
 
 /** The second significant digit moves by one (100 to 110, 2.4 to 2.5); what stands after the number stays. */
 export function stepText(text: string, up: boolean, coarse: boolean, fixed = 0): string | null {
-  const plain = text.trim().replaceAll(",", ".").replaceAll("−", "-");
+  const plain = plainNumber(text);
   const match = quantity_number.exec(plain);
   if (match === null) {
     return null;

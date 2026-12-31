@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { altKey } from "./lib/keys";
   import Workspace from "./Workspace.svelte";
   import Devices from "./Devices.svelte";
   import { onMount, tick } from "svelte";
@@ -93,7 +94,7 @@
 
   /** Alt+M would remount the tiles of a lost page and lose their data. */
   function onKeydown(event: KeyboardEvent): void {
-    if (lost && event.altKey && event.key.toLowerCase() === "m") {
+    if (lost && event.altKey && altKey(event) === "m") {
       event.stopImmediatePropagation();
     }
   }

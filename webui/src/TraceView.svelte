@@ -174,11 +174,7 @@
   }
 
   function applyAction(action: NonNullable<KeyAction>): void {
-    applyKeyAction(measure, streamId, action, (x) => {
-      if (frame?.header.x.unit === "Hz") {
-        void writeToCenter(session, x);
-      }
-    });
+    applyKeyAction(measure, streamId, action, (x) => void writeToCenter(session, x, frame?.header.x.unit ?? ""));
   }
 
   function levelsUnder(id: string): Levels | null {

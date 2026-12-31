@@ -77,7 +77,7 @@
   $effect(() => {
     if (focusedListed) {
       const id = focusedStream;
-      untrack(() => measure.pickStream(id));
+      untrack(() => (measure.chosen = id));
     }
   });
   // Layer 2's level offset: a power level on screen, and no offset of the device's own.
@@ -288,7 +288,7 @@
         {@const open = session.openKeys.includes(chip.id)}
         {#if chip.id === "traces" && streams.length > 1}
           <label class="stream">Traces of
-            <select value={stream} aria-label="Stream of the traces, markers and measurements" onchange={(event) => measure.pickStream(event.currentTarget.value)}>
+            <select value={stream} aria-label="Stream of the traces, markers and measurements" onchange={(event) => (measure.chosen = event.currentTarget.value)}>
               {#each streams as candidate (candidate.id)}
                 <option value={candidate.id}>{candidate.label || candidate.id}</option>
               {/each}

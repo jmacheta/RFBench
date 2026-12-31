@@ -355,7 +355,7 @@
 
   function onKeyDown(event: KeyboardEvent): void {
     if (onKey !== undefined) {
-      markerKey(event, unit.xs, markers, activeId, unit.readouts, onKey);
+      markerKey(event, unit.xs, markers, activeId, unit.readouts, onKey, { traceNo: unit.trace, shown: zoom === null ? undefined : [zoom.min, zoom.max] });
     }
   }
 </script>

@@ -449,7 +449,10 @@ function swapDevice(root: LayoutNode, device: string, saved: LayoutNode | undefi
     // With the same other tiles as then, the whole arrangement comes back, holding the other tiles as they are now.
     const then = tilesOf(saved).filter((tile) => tile.device !== device);
     if (then.length === others.length && then.every((tile, at) => tile.device === others[at].device)) {
-      return then.reduce((tree, tile, at) => replaceTile(tree, tile.id, others[at]), saved);
+      // In one pass: a tile put in must not be taken for the next one to replace.
+      const now = new Map(then.map((tile, at) => [tile.id, others[at]]));
+      const current = (tile: Tile): Tile => now.get(tile.id) ?? tile;
+      return mapPlaces(saved, (place) => (place.t === "tile" ? current(place) : { ...place, tiles: place.tiles.map(current) }));
     }
   }
   const mine = (saved === undefined ? null : onlyOf(saved, device)) ?? start();

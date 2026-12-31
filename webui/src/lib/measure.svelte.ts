@@ -59,6 +59,9 @@ function emptySettings(): StreamSettings {
   return { traces: [], excursion: 6, markers: [] };
 }
 
+/** Corrections of the bench, which a preset of the device leaves. */
+const setup_keys = ["transducers", "port_extension", "fixtures", "reference_ohm", "level_offset"] as const;
+
 export class MeasureState {
   readonly session: DeviceSession;
   streams = $state<Record<string, HeldSettings>>({});
@@ -140,17 +143,17 @@ export class MeasureState {
     this.error = null;
   }
 
-  /** Corrections of the setup (transducers, port extension, fixtures, reference impedance) stay. */
   private async preset(): Promise<void> {
     this.track("");
     this.displayLines = {};
     for (const stream of new Set([...Object.keys(this.streams), ...Object.keys(this.memory.all)])) {
       await this.memory.clear(stream, this.memory.of(stream));
-      const { transducers, port_extension, fixtures, reference_ohm } = this.of(stream);
-      for (const held of [this.hidden, this.hiddenLines, this.picked]) {
-        delete held[stream];
+      const held = this.of(stream);
+      const setup = Object.fromEntries(setup_keys.map((key) => [key, held[key]]));
+      for (const kept of [this.hidden, this.hiddenLines, this.picked]) {
+        delete kept[stream];
       }
-      this.streams[stream] = { ...emptySettings(), transducers, port_extension, fixtures, reference_ohm };
+      this.streams[stream] = { ...emptySettings(), ...setup };
       await this.update(stream, {});
     }
   }
@@ -175,10 +178,6 @@ export class MeasureState {
   of(stream: string): HeldSettings {
     const kept = this.streams[stream] ?? emptySettings();
     return { ...kept, traces: effectiveTraces(kept.traces, this.channels(stream)) };
-  }
-
-  pickStream(stream: string): void {
-    this.chosen = stream;
   }
 
   toggleTrace(stream: string, id: number): void {
@@ -375,22 +374,23 @@ export class MeasureState {
     return this.importList("measure.limit.import", stream, "limits", file);
   }
 
-  async exportLimit(stream: string, id: string, format: "json" | "csv"): Promise<void> {
-    const answer = await this.ask<{ file?: { base64: string } }>("measure.limit.export", { stream, id, format });
+  private async exportFile(method: Method, params: Record<string, unknown>, fileName: string): Promise<void> {
+    const answer = await this.ask<{ file?: { base64: string } }>(method, params);
     if (answer?.file !== undefined) {
-      download(answer.file.base64, `${id}.${format}`);
+      download(answer.file.base64, fileName);
     }
+  }
+
+  exportLimit(stream: string, id: string, format: "json" | "csv"): Promise<void> {
+    return this.exportFile("measure.limit.export", { stream, id, format }, `${id}.${format}`);
   }
 
   importTransducers(stream: string, file: File): Promise<void> {
     return this.importList("measure.transducer.import", stream, "transducers", file);
   }
 
-  async exportTransducer(stream: string, name: string, format: "json" | "csv"): Promise<void> {
-    const answer = await this.ask<{ file?: { base64: string } }>("measure.transducer.export", { stream, name, format });
-    if (answer?.file !== undefined) {
-      download(answer.file.base64, `${name}.${format}`);
-    }
+  exportTransducer(stream: string, name: string, format: "json" | "csv"): Promise<void> {
+    return this.exportFile("measure.transducer.export", { stream, name, format }, `${name}.${format}`);
   }
 
   /** A file under a name the port holds replaces that fixture's data. */
@@ -415,11 +415,8 @@ export class MeasureState {
     return this.importList("measure.ripple.import", stream, "ripple", file);
   }
 
-  async exportRipple(stream: string, id: string, format: "json" | "csv"): Promise<void> {
-    const answer = await this.ask<{ file?: { base64: string } }>("measure.ripple.export", { stream, id, format });
-    if (answer?.file !== undefined) {
-      download(answer.file.base64, `${id}.${format}`);
-    }
+  exportRipple(stream: string, id: string, format: "json" | "csv"): Promise<void> {
+    return this.exportFile("measure.ripple.export", { stream, id, format }, `${id}.${format}`);
   }
 
   async normalise(stream: string): Promise<void> {

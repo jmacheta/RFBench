@@ -226,6 +226,16 @@ describe("followMode", () => {
     expect(tilesOf(back.root)[3].id).toBe(tilesOf(reloaded.root)[1].id);
   });
 
+  it("keeps both tiles of another device that changed places in between", () => {
+    const [mine, first, second] = [makeTile("a", "s_parameters", "vna_logmag"), makeTile("b", "rx", "trace"), makeTile("b", "rx", "waterfall")];
+    const start = { root: makeSplit("row", [mine, first, second]) };
+    const narrow = followMode(followMode(start, "a", vna, one)!, "a", spectrum, one)!;
+    const root = narrow.root as Extract<typeof narrow.root, { t: "split" }>;
+    const swapped = { ...narrow, root: { ...root, kids: [root.kids[0], root.kids[2], root.kids[1]] } };
+    const back = followMode(swapped, "a", vna, one)!;
+    expect(tilesOf(back.root).map((tile) => tile.id)).toEqual([mine.id, second.id, first.id]);
+  });
+
   it("replaces a stored tree of another mode that has no record, and records a fitting one", () => {
     const stored = { root: applyPreset("2x2", "a", vna) };
     expect(tilesOf(followMode(stored, "a", spectrum, one)!.root)).toHaveLength(1);
