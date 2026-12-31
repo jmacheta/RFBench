@@ -279,8 +279,8 @@
 
   /** V, W and A take a prefix, by the axis in force or else the values. */
   function yScale(current: PlotUnit): { factor: number; unit: string } {
-    // axisScale looks at the largest only; a gap is skipped there
-    const largest = (values: ArrayLike<number>): number => (Array.prototype.reduce as (this: ArrayLike<number>, pick: (max: number, value: number) => number, from: number) => number).call(values, (max, value) => (Math.abs(value) > max ? Math.abs(value) : max), 0);
+    // axisScale looks at the largest only
+    const largest = (values: Float64Array): number => values.reduce((max, value) => (Math.abs(value) > max ? Math.abs(value) : max), 0);
     const values = current.axis === null ? current.data.series.map((series) => largest(series.values)) : [current.axis.min, current.axis.max];
     return axisScale(values, current.data.series[0]?.unit ?? "");
   }
