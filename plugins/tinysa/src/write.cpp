@@ -441,8 +441,8 @@ Result<WriteReport> TinySaDevice::write_values(Values const &changes, Progress &
     return id != "continuous" && id != "sweep.points" && id != "measurement.channel_width" && id != "calibration.output" &&
            !check_change(current_schema.parameters, id, value).has_value();
   };
-  bool const moded = std::ranges::contains(changes, Id{"mode"}, &std::pair<Id, Value>::first);
-  if(!mode.has_value() && !moded && std::ranges::any_of(changes, setting_of_a_mode)) {
+  bool const names_mode = std::ranges::contains(changes, Id{"mode"}, &std::pair<Id, Value>::first);
+  if(!mode.has_value() && !names_mode && std::ranges::any_of(changes, setting_of_a_mode)) {
     if(auto const low = ensure_low_input(progress); !low.has_value()) {
       return std::unexpected(low.error());
     }
