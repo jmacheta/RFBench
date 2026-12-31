@@ -345,11 +345,13 @@ TEST_F(LevelTest, AClientThatLeavesEndsItsRunWithTheOutputOff) {
   running(request({{"points", 40}, {"max_points", 40}}));
   manager->disconnect(client);
   client = hello();
-  auto const end = std::chrono::steady_clock::now() + std::chrono::seconds(3); // the whole run would take longer
+  auto const end = std::chrono::steady_clock::now() + limit;
   while(code_of(call("device.write", {{"device", generator}, {"changes", json::array()}})) == "busy" && std::chrono::steady_clock::now() < end) {
     std::this_thread::sleep_for(std::chrono::milliseconds(20));
   }
-  ASSERT_LT(std::chrono::steady_clock::now(), end) << "the run went on without its client";
+  ASSERT_LT(std::chrono::steady_clock::now(), end) << "the run did not end";
+  // a run that went on to its end would have kept its calibration
+  EXPECT_NE(code_of(call("calibration.level.export", {{"device", sdr}, {"name", "bench"}})), "") << "the run went on without its client";
   expect_as_before();
 }
 

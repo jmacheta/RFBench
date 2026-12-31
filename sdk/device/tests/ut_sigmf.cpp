@@ -4,6 +4,8 @@
 #include <cstdint>
 #include <fstream>
 #include <string>
+#include <system_error>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -106,6 +108,28 @@ TEST(Sigmf, ADataFileOfTheWrongLengthForItsChannelsIsRefusedUnlessTheRecordingWa
   auto const cut = read_recording(dir.path, "cut");
   ASSERT_TRUE(cut.has_value());
   EXPECT_EQ(cut->samples, 10U);
+}
+
+TEST(Sigmf, TheMetadataReadsWholeWhileItIsReplaced) {
+  RecordingDir const dir;
+  std::string const small = R"({"global":{"core:datatype":"cf32_le","core:sample_rate":1000}})";
+  dir.write("r", small, "");
+  auto const meta = recording_path(dir.path, "r", sigmf_meta_extension);
+  std::jthread const writer{[&](std::stop_token const &stop) {
+    for(int turn = 0; !stop.stop_requested(); ++turn) {
+      auto const next = std::filesystem::path{meta} += ".next";
+      std::ofstream{next, std::ios::binary} << std::string(turn % 2 == 0 ? 0 : 100000, ' ') << small;
+      std::error_code busy; // Windows refuses the rename while the reader holds the file
+      std::filesystem::rename(next, meta, busy);
+    }
+  }};
+  for(int turn = 0; turn < 500; ++turn) {
+    auto const found = read_recording(dir.path, "r");
+    ASSERT_TRUE(found.has_value() || !found.error().message.contains("SigMF JSON")) << found.error().message;
+    if(found.has_value()) {
+      ASSERT_TRUE(found->bytes == small.size() || found->bytes == small.size() + 100000) << found->bytes;
+    }
+  }
 }
 
 } // namespace

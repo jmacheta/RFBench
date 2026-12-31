@@ -334,7 +334,10 @@ TEST_F(Server, ADeviceClosesOnlyAfterItsLastUser) {
 
   EXPECT_EQ(close(opener, 90, {{"force", 1}})["error"]["code"], "bad_request");
   EXPECT_EQ(close(opener, 91)["result"], (nlohmann::json{{"closed", false}, {"users", 2}}));
-  EXPECT_FALSE(wait_event(*manager, watcher, "device.closed", std::chrono::milliseconds(300)).has_value());
+  manager->request(watcher, request(96, "devices.list")); // what the close told is queued ahead of this answer
+  for(auto const &message : texts_until(*manager, watcher, 96)) {
+    EXPECT_NE(message.value("event", std::string{}), "device.closed") << message.dump();
+  }
   EXPECT_EQ(close(second, 92)["result"], (nlohmann::json{{"closed", false}, {"users", 1}}));
   // a client that uses it no more and closes again changes nothing
   EXPECT_EQ(close(second, 93)["result"], (nlohmann::json{{"closed", false}, {"users", 1}}));
@@ -380,12 +383,6 @@ TEST_F(Server, AClientClosingADeviceAnotherUsesTellsTheOtherWhy) {
   auto const answer = wait_answer(*manager, user, 91);
   ASSERT_TRUE(answer.has_value());
   EXPECT_EQ((*answer)["error"]["code"], "no_such_device") << answer->dump();
-}
-
-TEST_F(Server, KeepsItsFilesOutOfTheUsersDataDirectory) {
-  char const *const home = std::getenv("XDG_DATA_HOME"); // NOLINT(concurrency-mt-unsafe): nothing sets it now
-  ASSERT_NE(home, nullptr);
-  EXPECT_TRUE(std::filesystem::equivalent(std::filesystem::path{home}.parent_path(), std::filesystem::temp_directory_path())) << home;
 }
 
 TEST_F(SimAnalyzer, NoFrameFollowsTheAnswerToUnwatchOrDeviceClosed) {

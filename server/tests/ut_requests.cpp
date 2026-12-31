@@ -181,15 +181,10 @@ TEST_F(Server, ARunReportsProgressAndDoneToItsClientOnly) {
   EXPECT_EQ((*done)["params"]["operation"], operation);
   ASSERT_TRUE((*done)["params"].contains("result")) << (*done).dump();
   EXPECT_EQ((*done)["params"]["result"]["result"], "pass");
-  // The other watcher hears values and frames, but nothing of the run.
-  auto const drained = std::chrono::steady_clock::now() + std::chrono::milliseconds(500);
-  while(std::chrono::steady_clock::now() < drained) {
-    auto message = next_message(*manager, quiet, std::chrono::milliseconds(50));
-    if(message && message->frame == nullptr) {
-      std::string const name = message->text.value("event", std::string{});
-      EXPECT_NE(name, "operation.progress");
-      EXPECT_NE(name, "operation.done");
-    }
+  // The other watcher hears values and frames, but nothing of the run: all of it is queued ahead of this answer.
+  manager->request(quiet, request(7, "devices.list"));
+  for(auto const &message : texts_until(*manager, quiet, 7)) {
+    EXPECT_FALSE(message.value("event", std::string{}).starts_with("operation.")) << message.dump();
   }
 }
 

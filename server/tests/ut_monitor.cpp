@@ -91,12 +91,22 @@ TEST_F(Monitoring, ItWatchesWithoutAClientAndANewWatcherGetsTheState) {
   ASSERT_FALSE(status(has_signal).is_null());
   auto const first = status([](Json const &monitor) { return monitor["sweeps"] > 0; })["sweeps"].get<int>();
   ASSERT_TRUE(call("device.unwatch", Json::object(), client).contains("result"));
-  std::this_thread::sleep_for(std::chrono::seconds(1));
-  ClientId const who = hello();
-  watch(who, device);
-  auto const later = status([](Json const &) { return true; }, who);
-  ASSERT_FALSE(later.is_null());
-  EXPECT_GT(later["sweeps"].get<int>(), first);
+  // a new watcher gets the state; each looks once until more sweeps were judged
+  ClientId who;
+  int later = first;
+  auto const end = std::chrono::steady_clock::now() + patience;
+  while(later <= first && std::chrono::steady_clock::now() < end) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    who = hello();
+    watch(who, device);
+    auto const state = status([](Json const &) { return true; }, who);
+    ASSERT_FALSE(state.is_null());
+    later = state["sweeps"].get<int>();
+    if(later <= first) {
+      call("device.unwatch", Json::object(), who);
+    }
+  }
+  EXPECT_GT(later, first);
   // a stopped one sends nothing by itself
   ASSERT_TRUE(call("monitor.stop", Json::object(), who).contains("result"));
   ClientId const after = hello();

@@ -177,6 +177,7 @@ TEST_F(Server, ARunningSweepShowsOverTheSweepBeforeIt) {
   EXPECT_TRUE(std::isnan(first.back()));
   auto const whole = levels(true, false);
   auto const next = levels(false, true);
+  ASSERT_FALSE(whole.empty());
   ASSERT_FALSE(next.empty());
   EXPECT_EQ(next.back(), whole.back());
   EXPECT_NE(next.front(), whole.front());

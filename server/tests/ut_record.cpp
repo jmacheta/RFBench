@@ -26,6 +26,7 @@
 #include "rfbench/device/json.hpp"
 #include "rfbench/device/sigmf.hpp"
 #include "rfbench/server/device_manager.hpp"
+#include "rfbench/test_support/data_directory.hpp"
 #include "write_file.hpp"
 
 namespace {
@@ -42,25 +43,6 @@ using namespace std::chrono_literals;
 
 constexpr auto limit = 30s;
 constexpr std::size_t block_samples = 4096;
-
-class Directory {
-public:
-  Directory()
-      : path(std::filesystem::temp_directory_path() /
-             ("rfbench-ut-record-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()))) {
-    std::filesystem::create_directories(path);
-  }
-  ~Directory() {
-    std::error_code ignored;
-    std::filesystem::remove_all(path, ignored);
-  }
-  Directory(Directory const &) = delete;
-  Directory &operator=(Directory const &) = delete;
-  Directory(Directory &&) = delete;
-  Directory &operator=(Directory &&) = delete;
-
-  std::filesystem::path path;
-};
 
 Samples samples_of(std::filesystem::path const &file) {
   std::ifstream stream{file, std::ios::binary};
@@ -104,7 +86,7 @@ struct Recording {
   std::mutex mutex;
   std::vector<RecordStatus> reports;
   std::unique_ptr<Recorder> recorder;
-  Directory directory;
+  rfbench::test_support::DataDirectory directory;
 
   device::Result<bool> start(RecorderOptions options, double seconds, std::uint64_t bytes = 0, std::vector<std::string> const &labels = {}) {
     options.period = 5ms;
@@ -202,31 +184,6 @@ TEST(Recorder, WritesTheSamplesUpToTheTimeLimit) {
   EXPECT_EQ(last->reason, "the limit was reached");
   EXPECT_EQ(samples_of(run.data()).size(), 2500U);
   EXPECT_FALSE(json_of(run.meta())["captures"][0].contains("rfbench:sample_rate"));
-}
-
-TEST(Recorder, TheMetadataReadsWholeWhileItIsReplaced) {
-  Recording run;
-  ASSERT_TRUE(run.start({}, 10).has_value());
-  auto const meta = run.meta();
-  run.recorder.reset();
-  std::ifstream file{meta, std::ios::binary};
-  std::string const small{std::istreambuf_iterator<char>{file}, {}};
-  file.close();
-  std::jthread const writer{[&](std::stop_token const &stop) {
-    for(int turn = 0; !stop.stop_requested(); ++turn) {
-      auto const next = std::filesystem::path{meta} += ".next";
-      std::ofstream{next, std::ios::binary} << std::string(turn % 2 == 0 ? 0 : 100000, ' ') << small;
-      std::error_code busy; // Windows refuses the rename while the reader holds the file
-      std::filesystem::rename(next, meta, busy);
-    }
-  }};
-  for(int turn = 0; turn < 500; ++turn) {
-    auto const found = device::read_recording(run.directory.path, "r");
-    ASSERT_TRUE(found.has_value() || !found.error().message.contains("SigMF JSON")) << found.error().message;
-    if(found.has_value()) {
-      ASSERT_TRUE(found->bytes == small.size() || found->bytes == small.size() + 100000) << found->bytes;
-    }
-  }
 }
 
 TEST(Recorder, TheMetadataIsAlreadyValidWhileItRuns) {
