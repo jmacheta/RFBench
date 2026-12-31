@@ -138,15 +138,29 @@ TEST_F(Rsa, TheReferenceIsStoredWithTheDeviceStopped) {
   EXPECT_LT(position(fake().calls(), "DEVICE_Stop"), position(fake().calls(), "CONFIG_SetFreqRefUserSetting"));
 }
 
-TEST_F(Rsa, TheFlagsOnlyASpectrumReportsDoNotStayInIqMode) {
+TEST_F(Rsa, AModeOffersOnlyTheFlagsItReports) {
   open();
-  fake().trace_info.acqDataStatus = rfbench::plugins::rsa::vendor::AcqDataStatus_REF_OSC_UNLOCK;
-  ASSERT_TRUE(acquire_until(1).has_value());
-  EXPECT_TRUE(std::get<bool>(*find(values({"status.ref_osc_unlock"}), "status.ref_osc_unlock")));
+  auto const offered = [this](std::string_view id) { return parameter_of(dev().schema(), id) != nullptr; };
+  EXPECT_TRUE(offered("status.event_1pps"));
   written({{Id{"mode"}, Value{std::string{"iq"}}}});
-  auto const now = values({"status.ref_osc_unlock", "status.low_supply"});
-  EXPECT_FALSE(std::get<bool>(*find(now, "status.ref_osc_unlock")));
-  EXPECT_FALSE(std::get<bool>(*find(now, "status.low_supply")));
+  EXPECT_TRUE(offered("status.adc_overrange"));
+  for(char const *id : {"status.ref_osc_unlock", "status.low_supply", "status.event_overrange", "status.event_trigger", "status.event_1pps"}) {
+    EXPECT_FALSE(offered(id)) << id;
+  }
+  written({{Id{"mode"}, Value{std::string{"dpx"}}}});
+  EXPECT_TRUE(offered("status.ref_osc_unlock"));
+  EXPECT_FALSE(offered("status.event_overrange"));
+}
+
+TEST_F(Rsa, ASingleSweepArmedWhileContinuousIsUsedUpByTheNextFrame) {
+  open();
+  ASSERT_TRUE(dev().run("single_sweep", {}, probe).has_value());
+  ASSERT_TRUE(acquire_until(2).has_value());
+  written({{Id{"continuous"}, Value{false}}});
+  fake().clear_calls();
+  probe.script({});
+  EXPECT_TRUE(dev().acquire(probe).has_value());
+  EXPECT_EQ(fake().count_of("SPECTRUM_AcquireTrace"), 0);
 }
 
 TEST_F(Rsa, ARecordLengthTheLibraryRefusesChangesNothingAndRejectsEveryEntryOfTheConfiguration) {

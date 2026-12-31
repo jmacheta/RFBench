@@ -295,9 +295,7 @@ Result<Frame> RsaDevice::take_trace(Pending acquisition) {
   frame.provenance = acquisition.provenance;
   flag_frame(frame, status);
   frame.complete = true;
-  if(!continuous) {
-    armed = false;
-  }
+  armed = false;
   return frame;
 }
 

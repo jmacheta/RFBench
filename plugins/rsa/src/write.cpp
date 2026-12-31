@@ -399,10 +399,6 @@ Result<bool> RsaDevice::apply_mode(Values const &changes, WriteState &state) {
     }
     mode = wanted;
     mode_changed = true;
-    if(mode == Mode::iq) { // only a spectrum reports these
-      read_back.ref_osc_unlock = false;
-      read_back.low_supply = false;
-    }
     built_schema = build_schema();
     if(mode == Mode::analyzer) {
       if(auto const fitted = fit_window(); !fitted.has_value()) {
