@@ -288,10 +288,12 @@ bool in_force(Held const &held, std::span<Setting const> table, Setting const &s
 
 int when_depth(std::span<Setting const> table, std::string_view id) {
   int depth = 0;
-  auto setting = std::ranges::find(table, id, &Setting::id);
-  while(setting != table.end() && setting->when.has_value()) {
-    ++depth;
-    setting = std::ranges::find(table, setting->when->id, &Setting::id);
+  for(auto setting = std::ranges::find(table, id, &Setting::id); setting != table.end(); ++depth) {
+    auto const &when = setting->when;
+    if(!when.has_value()) {
+      break;
+    }
+    setting = std::ranges::find(table, when->id, &Setting::id);
   }
   return depth;
 }

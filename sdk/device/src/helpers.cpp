@@ -382,6 +382,7 @@ bool took(Value const &wanted, Value const &now) {
                                                : same_value(wanted, now);
 }
 
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the write and what the device holds after it
 void settle_results(Values const &changes, Values const &now, std::span<WriteResult> results) {
   for(std::size_t index = 0; index < results.size(); ++index) {
     WriteResult &result = results[index];

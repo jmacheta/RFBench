@@ -118,10 +118,10 @@ TEST(ScpiInstrument, ASettingIsInForceWhenItsWholeChainIs) {
 
 TEST(ScpiInstrument, AnOutputGoesOffFirstAndOnLast) {
   std::vector<Parameter> const parameters{param("level", "Level", Type::real)};
-  Values const on{{"generator.output", Value{true}}, {"level", Value{1.0}}, {"mode", Value{std::string{"x"}}}};
-  EXPECT_EQ(write_order(parameters, on), (std::vector<std::size_t>{2, 1, 0}));
-  Values const off{{"level", Value{1.0}}, {"generator.output", Value{false}}};
-  EXPECT_EQ(write_order(parameters, off), (std::vector<std::size_t>{1, 0}));
+  Values const outputs_on{{"generator.output", Value{true}}, {"level", Value{1.0}}, {"mode", Value{std::string{"x"}}}};
+  EXPECT_EQ(write_order(parameters, outputs_on), (std::vector<std::size_t>{2, 1, 0}));
+  Values const outputs_off{{"level", Value{1.0}}, {"generator.output", Value{false}}};
+  EXPECT_EQ(write_order(parameters, outputs_off), (std::vector<std::size_t>{1, 0}));
 }
 
 } // namespace

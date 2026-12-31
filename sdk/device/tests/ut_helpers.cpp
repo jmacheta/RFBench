@@ -29,6 +29,7 @@ std::vector<Parameter> parameters() {
 
 TEST(Helpers, AWrittenCenterNeverLeavesAnEmptyWindow) {
   // a written center, on a held window of this span
+  // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the columns of the cases below
   auto const around = [](double center, double span, double low, double high) {
     std::array const entries{std::pair{Id{"sweep.center"}, center}};
     auto const plan = plan_window(entries, 0, span, WindowLimits{.low_hz = low, .high_hz = high});

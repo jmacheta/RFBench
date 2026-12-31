@@ -79,9 +79,7 @@ public:
     add(Entry{.kind = "closed", .text = reason.has_value() ? std::string{device::enum_name(reason->code)} : std::string{"requested"}});
   }
 
-  void log(Level level, std::string message) {
-    add(Entry{.kind = "log", .number = static_cast<std::uint64_t>(level), .text = std::move(message)});
-  }
+  void log(Level level, std::string message) { add(Entry{.kind = "log", .number = static_cast<std::uint64_t>(level), .text = std::move(message)}); }
 
   void add(Entry entry) {
     std::scoped_lock const lock{mutex};
