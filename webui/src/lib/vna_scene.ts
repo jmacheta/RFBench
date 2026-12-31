@@ -1,7 +1,7 @@
 import { axisValues, axisScale, magnitudeDb, roundedRange, scaleFrequency, type Failing, type LimitPiece } from "./plot";
 import { levelRange, niceRange, type Range } from "./axis";
 import { formatQuantity } from "./format";
-import { failingOf, limitPieces, sampleLimitLine } from "./limits";
+import { failingOf, limitPieces, lineShift, sampleLimitLine } from "./limits";
 import { measureOfFrame, speed_of_light, type MeasureHeader, type StreamSettings, type Readout, type TimeDomainReadout } from "./measure";
 import type { DecodedFrame } from "./protocol";
 import { plotX } from "./readout";
@@ -207,19 +207,23 @@ function limitArtOf(input: VnaInput, xValues: Float64Array, xUnit: string): Limi
   const header = measureOfFrame(current);
   const out: LimitArt[] = [];
   for (const line of settings.limits ?? []) {
-    if (line.relative === true || (line.format ?? "logmag") !== wanted || !input.lineShown(line.id)) {
+    if ((line.format ?? "logmag") !== wanted || !input.lineShown(line.id)) {
       continue;
     }
     if (!shown.includes(ruleChannel(input, line.channel, line.trace_no))) {
       continue;
     }
-    const values = sampleLimitLine(line, xValues, xUnit, 0, 0);
     const entry = header?.limits?.lines.find((candidate) => candidate.id === line.id);
+    const shift = lineShift(line, entry);
+    if (shift === null) {
+      continue;
+    }
+    const values = sampleLimitLine(line, xValues, xUnit, ...shift);
     out.push({
       id: line.id,
       failing: failingOf(entry, xUnit),
       values: format === "delay" ? values.map((value) => value * 1e9) : values,
-      pieces: limitPieces(line, entry, xUnit),
+      pieces: limitPieces(line, entry, xUnit, shift[0]),
     });
   }
   return out;

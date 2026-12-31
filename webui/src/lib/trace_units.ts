@@ -1,6 +1,6 @@
 import type { Range } from "./axis";
 import { axisSetting } from "./axis";
-import { failingOf, limitPieces, sampleLimitLine } from "./limits";
+import { failingOf, limitPieces, lineShift, sampleLimitLine } from "./limits";
 import { measureOfFrame, type LimitSetting, type MarkerSetting, type Readout, type StreamSettings } from "./measure";
 import { artOf, measurementOf, type MeasurementArt } from "./measurement";
 import type { JsonValue, TableValue } from "./panel";
@@ -104,11 +104,11 @@ export function traceUnits(input: TraceInput): { units: PlotUnit[]; memories: Dr
         return [];
       }
       const entry = header?.limits?.lines.find((candidate) => candidate.id === line.id);
-      // where a relative line stands is the server's: no shift, no reference, no line
-      const [shiftX, shiftY] = line.relative === true ? (entry?.shift ?? []) : [0, 0];
-      if (typeof shiftX !== "number" || typeof shiftY !== "number") {
+      const shift = lineShift(line, entry);
+      if (shift === null) {
         return [];
       }
+      const [shiftX, shiftY] = shift;
       const failing = failingOf(entry, data.xUnit);
       return [{ id: `line:${line.id}`, unit: data.series[0]?.unit ?? "", values: Float64Array.from(sampleLimitLine(line, data.x, data.xUnit, shiftX, shiftY)), dash: [6, 4], pieces: limitPieces(line, entry, data.xUnit, shiftX), failing }];
     });

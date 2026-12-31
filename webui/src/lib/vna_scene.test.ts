@@ -37,4 +37,10 @@ describe("what an S-parameter plot shows of a frame", () => {
     expect(vnaScene(input).limitArt.map((line) => line.id)).toEqual(["top"]);
     expect(vnaScene({ ...input, lineShown: () => false }).limitArt).toEqual([]);
   });
+  it("draws a relative limit line at the server's shift, and not without one", () => {
+    const settings = { ...input.settings, limits: [{ id: "rel", relative: true, reference: "M1", points: [{ x: -1e9, y: -3 }, { x: 1e9, y: -3 }] }] } as unknown as StreamSettings;
+    const shifted = { ...frame, header: { ...frame.header, measure: { limits: { lines: [{ id: "rel", shift: [2e9, -20] }] } } } } as unknown as DecodedFrame;
+    expect(vnaScene({ ...input, settings, frame: shifted }).limitArt.map((line) => line.values)).toEqual([[-23, -23, -23]]);
+    expect(vnaScene({ ...input, settings }).limitArt).toEqual([]);
+  });
 });

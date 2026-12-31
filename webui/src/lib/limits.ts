@@ -106,6 +106,12 @@ export function limitPieces(line: LimitSetting, entry: LimitEntry | undefined, u
   return line.points.slice(1).map((point, at) => ({ from: plotX(line.points[at].x, unit) + shift, to: plotX(point.x, unit) + shift, state: entry?.segments?.[at]?.state ?? null }));
 }
 
+/** Where a relative line stands is the server's: no shift, no reference, no line. */
+export function lineShift(line: LimitSetting, entry: LimitEntry | undefined): [number, number] | null {
+  const [x, y] = line.relative === true ? (entry?.shift ?? []) : [0, 0];
+  return typeof x === "number" && typeof y === "number" ? [x, y] : null;
+}
+
 /** NaN where the line does not reach; shiftX is in the frame's x unit. */
 export function sampleLimitLine(line: LimitSetting, xs: ArrayLike<number>, unit: string, shiftX = 0, shiftY = 0): number[] {
   const points = line.points.map((point) => ({ x: plotX(point.x, unit), y: point.y }));
