@@ -237,10 +237,10 @@ std::vector<std::shared_ptr<device::Frame const>> IqSpectrum::add(device::Frame 
   }
   if(step == IqRun::Step::rebuild) {
     run.build();
-  } else if(step == IqRun::Step::restart) {
+  } else if(step != IqRun::Step::next) {
     run.clear();
   }
-  run.lost = run.lost || block.gap;
+  run.lost = run.lost || block.gap || step == IqRun::Step::lost;
 
   std::size_t const count = run.input.count;
   auto const per_update = static_cast<std::size_t>(run.input.rate / updates_per_second);

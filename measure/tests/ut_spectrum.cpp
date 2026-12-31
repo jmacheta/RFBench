@@ -193,10 +193,10 @@ TEST(IqSpectrumStream, NoFftMixesSamplesAcrossAChange) {
   };
   std::array<Change, 6> const changes = {{
       {.name = "gap", .apply = [](Source &, device::Frame &frame) { frame.gap = true; }, .gap = true},
-      {.name = "sequence jump", .apply = [](Source &, device::Frame &frame) { ++frame.sequence; }, .gap = false},
+      {.name = "sequence jump", .apply = [](Source &, device::Frame &frame) { ++frame.sequence; }, .gap = true},
       {.name = "settings", .apply = [](Source &, device::Frame &frame) { ++frame.settings_sequence; }, .gap = false},
       {.name = "center", .apply = [](Source &, device::Frame &frame) { frame.provenance[0].second = center + 1e6; }, .gap = false},
-      {.name = "stream time", .apply = [](Source &, device::Frame &frame) { std::get<device::Grid>(frame.x.points).start += 1.0; }, .gap = false},
+      {.name = "stream time", .apply = [](Source &, device::Frame &frame) { std::get<device::Grid>(frame.x.points).start += 1.0; }, .gap = true},
       {.name = "rate", .apply = [](Source &, device::Frame &frame) { frame.provenance[1].second = 2 * rate; }, .gap = false},
   }};
   for(auto const &change : changes) {
