@@ -16,77 +16,21 @@
 #include <optional>
 #include <print>
 #include <string>
-#include <system_error>
 #include <utility>
 #include <vector>
 
 #include <nlohmann/json.hpp>
 
+#include "manager_test.hpp"
+
 #include "rfbench/device/json.hpp"
 #include "rfbench/measure/measure.hpp"
-#include "rfbench/server/device_manager.hpp"
-#include "rfbench/test_support/data_directory.hpp"
 #include "rfbench/test_support/hw_tiers.hpp"
-#include "rfbench/test_support/posix.hpp"
 
 namespace {
 
-using rfbench::server::ClientId;
-using rfbench::server::DeviceManager;
 using namespace rfbench::test_support;
-namespace device = rfbench::device;
-
-// The manager answers far inside it; a LibreVNA sweep takes seconds.
-constexpr auto limit = std::chrono::seconds(30);
-
-struct Message {
-  nlohmann::json text;
-  std::shared_ptr<std::string const> frame;
-};
-
-std::optional<Message> next_message(DeviceManager &manager, ClientId const &client, std::chrono::milliseconds timeout = limit) {
-  auto const queue = manager.queue(client);
-  if(queue == nullptr) {
-    return std::nullopt;
-  }
-  auto const outgoing = queue->pop(timeout);
-  if(!outgoing) {
-    return std::nullopt;
-  }
-  Message message;
-  if(std::holds_alternative<nlohmann::json>(*outgoing)) {
-    message.text = std::get<nlohmann::json>(*outgoing);
-  } else {
-    message.frame = std::get<rfbench::server::EncodedFrame>(*outgoing);
-  }
-  return message;
-}
-
-std::optional<nlohmann::json> wait_answer(DeviceManager &manager, ClientId const &client, int id, std::chrono::milliseconds timeout = limit) {
-  auto const end = std::chrono::steady_clock::now() + timeout;
-  for(;;) {
-    auto const left = end - std::chrono::steady_clock::now();
-    if(left <= std::chrono::milliseconds::zero()) {
-      return std::nullopt;
-    }
-    auto message = next_message(manager, client, std::chrono::duration_cast<std::chrono::milliseconds>(left));
-    if(!message || message->frame != nullptr) {
-      continue;
-    }
-    if(message->text.contains("id") && message->text["id"] == id) {
-      nlohmann::json answer = message->text;
-      return std::optional<nlohmann::json>{std::move(answer)};
-    }
-  }
-}
-
-nlohmann::json frame_header(std::string const &bytes) {
-  std::uint32_t length = 0;
-  for(std::size_t const byte : {0U, 1U, 2U, 3U}) {
-    length |= static_cast<std::uint32_t>(static_cast<unsigned char>(bytes.at(byte))) << (8U * byte);
-  }
-  return nlohmann::json::parse(bytes.substr(4, length));
-}
+using namespace server_test;
 
 std::optional<device::Frame> wait_decoded_frame(DeviceManager &manager, ClientId const &client,
                                                 std::function<bool(nlohmann::json const &)> const &accept) {
@@ -96,7 +40,7 @@ std::optional<device::Frame> wait_decoded_frame(DeviceManager &manager, ClientId
     if(!message.has_value() || message->frame == nullptr) {
       continue;
     }
-    if(!accept(frame_header(*message->frame))) {
+    if(!accept(frame_header(message->frame))) {
       continue;
     }
     auto decoded = device::decode_frame(*message->frame);
@@ -108,7 +52,7 @@ std::optional<device::Frame> wait_decoded_frame(DeviceManager &manager, ClientId
   return std::nullopt;
 }
 
-class HwMeasure : public ::testing::Test {
+class HwMeasure : public ManagerTest {
 protected:
   void SetUp() override {
     if(!hardware_requested()) {
@@ -117,15 +61,10 @@ protected:
     if(!rf_setup("librevna_thru")) {
       GTEST_SKIP() << "RFBENCH_RF_SETUP=librevna_thru is not set: port 1 through 3 dB to port 2 is not cabled";
     }
-    manager = std::make_unique<DeviceManager>(std::vector<std::filesystem::path>{RFBENCH_HW_MEASURE_PLUGINS}, std::vector<std::string>{});
-    client = manager->connect();
-    manager->request(client, request(1, "hello", {{"protocol", 2}}));
-    ASSERT_TRUE(wait_answer(*manager, client, 1).has_value());
-    manager->request(client, request(2, "devices.discover"));
-    auto const found = wait_answer(*manager, client, 2);
-    ASSERT_TRUE(found.has_value());
-    ASSERT_TRUE(found->contains("result")) << found->dump();
-    for(auto const &entry : (*found)["result"]["devices"]) {
+    manager = std::make_unique<DeviceManager>(std::vector<std::filesystem::path>{RFBENCH_UT_SERVER_PLUGINS}, std::vector<std::string>{});
+    client = hello();
+    auto const found = ok("devices.discover");
+    for(auto const &entry : found.value("devices", nlohmann::json::array())) {
       auto const address = entry.value("address", std::string{});
       if(address.starts_with("librevna:")) {
         device = address;
@@ -135,64 +74,35 @@ protected:
     if(device.empty()) {
       GTEST_SKIP() << "no LibreVNA (USB 1209:4121) on the bus";
     }
-    manager->request(client, request(3, "device.open", {{"address", device}}));
-    auto const opened = wait_answer(*manager, client, 3);
-    ASSERT_TRUE(opened.has_value());
-    ASSERT_TRUE(opened->contains("result")) << opened->dump();
-    device = (*opened)["result"].value("device", std::string{});
-    ASSERT_FALSE(device.empty()) << opened->dump();
+    device = open_device(client, device);
+    ASSERT_FALSE(device.empty());
   }
 
   void TearDown() override {
     if(!device.empty()) {
       // A mode switch sends SetIdle: the device stops every acquisition and switches every output off.
-      manager->request(client,
-                       request(91, "device.write",
-                               {{"device", device}, {"changes", nlohmann::json::array({nlohmann::json::array({"generator.output", false})})}}));
-      wait_answer(*manager, client, 91);
-      manager->request(client, request(92, "device.write",
-                                       {{"device", device}, {"changes", nlohmann::json::array({nlohmann::json::array({"mode", "analyzer"})})}}));
-      wait_answer(*manager, client, 92);
+      call("device.write", {{"device", device}, {"changes", nlohmann::json::array({nlohmann::json::array({"generator.output", false})})}});
+      call("device.write", {{"device", device}, {"changes", nlohmann::json::array({nlohmann::json::array({"mode", "analyzer"})})}});
     }
-    manager.reset();
+    ManagerTest::TearDown();
   }
 
-  [[nodiscard]] static nlohmann::json request(int id, std::string const &method, nlohmann::json params = nlohmann::json::object()) {
-    return nlohmann::json{{"id", id}, {"method", method}, {"params", std::move(params)}};
-  }
-
-  rfbench::test_support::DataDirectory data; // not the user's saved calibrations; before the manager
-  std::unique_ptr<DeviceManager> manager;
-  ClientId client;
   std::string device; // the device id once opened, the address before
 };
 
 TEST_F(HwMeasure, ALibreVnaThruDividedByItsStoredMemoryReadsZero) {
-  manager->request(
-      client,
-      request(5, "device.write",
-              {{"device", device},
-               {"changes", nlohmann::json::array({nlohmann::json::array({"mode", "network_analyzer"}), nlohmann::json::array({"sweep.start", 400e6}),
-                                                  nlohmann::json::array({"sweep.stop", 500e6}), nlohmann::json::array({"sweep.points", 101}),
-                                                  nlohmann::json::array({"if_bandwidth", 10e3}), nlohmann::json::array({"trace[1].average_count", 1}),
-                                                  nlohmann::json::array({"generator.level", -30.0})})}}));
-  auto const written = wait_answer(*manager, client, 5);
-  ASSERT_TRUE(written.has_value());
-  ASSERT_TRUE(written->contains("result")) << written->dump();
-  for(auto const &result : (*written)["result"]["results"]) {
-    EXPECT_NE(result.value("outcome", std::string{}), "rejected")
-        << result.value("id", std::string{}) << ": " << result.value("message", std::string{});
-  }
-  manager->request(client, request(6, "device.watch", {{"device", device}}));
-  ASSERT_TRUE(wait_answer(*manager, client, 6).has_value());
+  write(device, {{"mode", "network_analyzer"},
+                 {"sweep.start", 400e6},
+                 {"sweep.stop", 500e6},
+                 {"sweep.points", 101},
+                 {"if_bandwidth", 10e3},
+                 {"trace[1].average_count", 1},
+                 {"generator.level", -30.0}});
+  watch(client, device);
   nlohmann::json const traces = nlohmann::json::array({nlohmann::json{{"id", 1}, {"source", "s21"}, {"math", "/T1M1"}}});
-  manager->request(client, request(7, "measure.set", {{"device", device}, {"stream", "s_parameters"}, {"traces", traces}}));
-  ASSERT_TRUE(wait_answer(*manager, client, 7).has_value());
+  ok("measure.set", {{"device", device}, {"stream", "s_parameters"}, {"traces", traces}});
   ASSERT_TRUE(wait_decoded_frame(*manager, client, [](nlohmann::json const &head) { return head.contains("measure"); }).has_value());
-  manager->request(client, request(8, "measure.store", {{"device", device}, {"stream", "s_parameters"}, {"trace", 1}}));
-  auto const stored = wait_answer(*manager, client, 8);
-  ASSERT_TRUE(stored.has_value());
-  ASSERT_TRUE(stored->contains("result")) << stored->dump();
+  ok("measure.store", {{"device", device}, {"stream", "s_parameters"}, {"trace", 1}});
   auto const result = wait_decoded_frame(*manager, client, [](nlohmann::json const &head) {
     return head.contains("measure") && !head["measure"]["traces"].empty() && !head["measure"]["traces"][0].contains("math_reason");
   });
@@ -219,7 +129,7 @@ TEST_F(HwMeasure, ALibreVnaThruDividedByItsStoredMemoryReadsZero) {
 }
 
 // The LibreVNA's ports 1 and 2 on the LibreCAL's ports 1 and 2. The reference is the module's factory coefficients.
-class HwCalibration : public ::testing::Test {
+class HwCalibration : public ManagerTest {
 protected:
   void SetUp() override {
     if(!hardware_requested()) {
@@ -228,10 +138,9 @@ protected:
     if(!rf_setup("librevna_librecal")) {
       GTEST_SKIP() << "RFBENCH_RF_SETUP=librevna_librecal is not set: the LibreVNA is not cabled to the LibreCAL";
     }
-    manager = std::make_unique<DeviceManager>(std::vector<std::filesystem::path>{RFBENCH_HW_MEASURE_PLUGINS}, std::vector<std::string>{});
-    client = manager->connect();
-    call("hello", {{"protocol", 2}});
-    for(auto const &entry : call("devices.discover").value("devices", nlohmann::json::array())) {
+    manager = std::make_unique<DeviceManager>(std::vector<std::filesystem::path>{RFBENCH_UT_SERVER_PLUGINS}, std::vector<std::string>{});
+    client = hello();
+    for(auto const &entry : ok("devices.discover").value("devices", nlohmann::json::array())) {
       auto const address = entry.value("address", std::string{});
       if(address.starts_with("librevna:")) {
         vna = address;
@@ -245,10 +154,10 @@ protected:
       GTEST_SKIP() << "the LibreVNA and the LibreCAL are not both on the bus";
     }
     for(auto *device : {&vna, &ecal}) {
-      *device = call("device.open", {{"address", *device}}).value("device", std::string{});
+      *device = open_device(client, *device);
       ASSERT_FALSE(device->empty());
     }
-    call("device.watch", {{"device", vna}});
+    watch(client, vna);
   }
 
   void TearDown() override {
@@ -256,26 +165,7 @@ protected:
       switch_ports({"none", "none", "none", "none"});
       write(vna, {{"mode", "analyzer"}}); // SetIdle: every output off
     }
-    manager.reset();
-  }
-
-  nlohmann::json call(std::string const &method, nlohmann::json params = nlohmann::json::object()) {
-    int const id = ++next_id;
-    manager->request(client, {{"id", id}, {"method", method}, {"params", std::move(params)}});
-    auto const answer = wait_answer(*manager, client, id);
-    EXPECT_TRUE(answer.has_value() && answer->contains("result")) << method << " " << (answer ? answer->dump() : "no answer");
-    return answer ? answer->value("result", nlohmann::json::object()) : nlohmann::json::object();
-  }
-
-  void write(std::string const &device, std::vector<std::pair<std::string, nlohmann::json>> const &changes) {
-    nlohmann::json list = nlohmann::json::array();
-    for(auto const &[id, value] : changes) {
-      list.push_back(nlohmann::json::array({id, value}));
-    }
-    auto const result = call("device.write", {{"device", device}, {"changes", std::move(list)}});
-    for(auto const &one : result.value("results", nlohmann::json::array())) {
-      EXPECT_NE(one.value("outcome", std::string{}), "rejected") << one.dump();
-    }
+    ManagerTest::TearDown();
   }
 
   void switch_ports(std::array<std::string, 4> const &standards) {
@@ -290,7 +180,7 @@ protected:
 
   std::optional<device::Frame> sweep() {
     auto const begin = std::chrono::system_clock::now();
-    manager->request(client, {{"id", ++next_id}, {"method", "device.run"}, {"params", {{"device", vna}, {"action", "single_sweep"}}}});
+    manager->request(client, request(++next_id, "device.run", {{"device", vna}, {"action", "single_sweep"}}));
     auto const end = std::chrono::steady_clock::now() + limit;
     while(std::chrono::steady_clock::now() < end) {
       auto frame = wait_decoded_frame(*manager, client, [](nlohmann::json const &) { return true; });
@@ -304,7 +194,7 @@ protected:
 
   nlohmann::json operate(std::string const &method) {
     auto const begin = std::chrono::steady_clock::now();
-    call(method, {{"device", vna}, {"ecal", ecal}, {"stimulus_dbm", -20}});
+    ok(method, {{"device", vna}, {"ecal", ecal}, {"stimulus_dbm", -20}});
     while(std::chrono::steady_clock::now() - begin < std::chrono::minutes(4)) {
       auto const message = next_message(*manager, client);
       if(message && message->text.is_object() && message->text.value("event", std::string{}) == "operation.done") {
@@ -316,7 +206,7 @@ protected:
   }
 
   nlohmann::json coefficients(std::string const &name) {
-    return call("device.read", {{"device", ecal}, {"ids", {"coefficients." + name}}, {"refresh", true}})["values"]["coefficients." + name]["rows"];
+    return ok("device.read", {{"device", ecal}, {"ids", {"coefficients." + name}}, {"refresh", true}})["values"]["coefficients." + name]["rows"];
   }
 
   // `slot` 0 is the first after the frequency; interpolated linearly.
@@ -361,7 +251,7 @@ protected:
 
   // Against the same fit over the factory coefficients.
   void expect_auto_extension(std::string const &what, device::Frame frame, int port, nlohmann::json const &table) {
-    auto const answer = call("measure.extension.auto", {{"device", vna}, {"stream", frame.stream}, {"port", port}});
+    auto const answer = ok("measure.extension.auto", {{"device", vna}, {"stream", frame.stream}, {"port", port}});
     ASSERT_TRUE(answer.contains("delay")) << what << " port " << port << ": " << answer.dump();
     auto const channel = std::ranges::find(frame.channels, std::format("s{0}{0}", port), &device::Channel::id);
     ASSERT_NE(channel, frame.channels.end());
@@ -380,12 +270,8 @@ protected:
     EXPECT_NEAR(loss, factory->extension.loss, 0.1) << what << " port " << port;
   }
 
-  rfbench::test_support::DataDirectory data; // not the user's saved calibrations; before the manager
-  std::unique_ptr<DeviceManager> manager;
-  ClientId client;
   std::string vna;
   std::string ecal;
-  int next_id = 0;
 };
 
 TEST_F(HwCalibration, TheCorrectedStandardsAgreeWithTheFactoryCoefficients) {
@@ -408,7 +294,7 @@ TEST_F(HwCalibration, TheCorrectedStandardsAgreeWithTheFactoryCoefficients) {
   ASSERT_TRUE(done.contains("result")) << done.dump();
   EXPECT_EQ(done["result"]["calibration"], "SOLT 1,2 · 1 MHz–6 GHz");
   if(char const *fixture = std::getenv("RFBENCH_CAL_FIXTURE"); fixture != nullptr) { // NOLINT(concurrency-mt-unsafe): one thread reads it
-    auto const file = call("calibration.save", {{"device", vna}})["file"];
+    auto const file = ok("calibration.save", {{"device", vna}})["file"];
     auto const bytes = std::get<device::Bytes>(*device::value_from_json(file, device::Type::bytes));
     // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): the file holds the bytes as they are
     std::ofstream{fixture, std::ios::binary}.write(reinterpret_cast<char const *>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
@@ -446,7 +332,7 @@ TEST_F(HwCalibration, TheCorrectedStandardsAgreeWithTheFactoryCoefficients) {
 }
 
 // The FSH's own noise marker against the server's; RFBENCH_FSH_HOST names the unit.
-class HwMeasureFsh : public ::testing::Test {
+class HwMeasureFsh : public ManagerTest {
 protected:
   void SetUp() override {
     if(!hardware_requested()) {
@@ -459,42 +345,18 @@ protected:
     if(!rf_setup("fsh_input_10db")) {
       GTEST_SKIP() << "RFBENCH_RF_SETUP=fsh_input_10db is not set: port 2 through the 10 dB attenuator to port 1 is not cabled";
     }
-    manager = std::make_unique<DeviceManager>(std::vector<std::filesystem::path>{RFBENCH_HW_MEASURE_PLUGINS},
+    manager = std::make_unique<DeviceManager>(std::vector<std::filesystem::path>{RFBENCH_UT_SERVER_PLUGINS},
                                               std::vector<std::string>{"fsh:" + std::string{host}});
-    client = manager->connect();
-    manager->request(client, request(1, "hello", {{"protocol", 2}}));
-    ASSERT_TRUE(wait_answer(*manager, client, 1).has_value());
-    manager->request(client, request(2, "device.open", {{"address", "fsh:" + std::string{host}}}));
-    auto const opened = wait_answer(*manager, client, 2);
-    ASSERT_TRUE(opened.has_value());
-    ASSERT_TRUE(opened->contains("result")) << opened->dump();
-    device = (*opened)["result"].value("device", std::string{});
-    ASSERT_FALSE(device.empty()) << opened->dump();
+    client = hello();
+    device = open_device(client, "fsh:" + std::string{host});
+    ASSERT_FALSE(device.empty());
   }
 
   void TearDown() override {
     if(!device.empty()) {
-      manager->request(client, request(90, "device.close", {{"device", device}}));
-      wait_answer(*manager, client, 90); // the plugin's close ends the sweep state; the actions restored the markers
+      call("device.close", {{"device", device}}); // the plugin's close ends the sweep state; the actions restored the markers
     }
-    manager.reset();
-  }
-
-  [[nodiscard]] static nlohmann::json request(int id, std::string const &method, nlohmann::json params = nlohmann::json::object()) {
-    return nlohmann::json{{"id", id}, {"method", method}, {"params", std::move(params)}};
-  }
-
-  // [[id, value]] pairs; every entry must be applied.
-  void write_ok(nlohmann::json changes, std::string const &what) {
-    int const id = next_request++;
-    manager->request(client, request(id, "device.write", {{"device", device}, {"changes", std::move(changes)}}));
-    auto const answer = wait_answer(*manager, client, id);
-    ASSERT_TRUE(answer.has_value()) << what;
-    ASSERT_TRUE(answer->contains("result")) << what << ": " << (answer.has_value() ? answer->dump() : std::string{});
-    for(auto const &result : (*answer)["result"]["results"]) {
-      EXPECT_NE(result.value("outcome", std::string{}), "rejected")
-          << what << ": " << result.value("id", std::string{}) << ": " << result.value("message", std::string{});
-    }
+    ManagerTest::TearDown();
   }
 
   // nullopt on an error or no result value.
@@ -540,14 +402,8 @@ protected:
   // The `noise_marker` action's result against the newest frame's layer-2 density at 433.92 MHz.
   std::optional<double> take_pair() {
     drain();
-    int const id = next_request++;
-    manager->request(client, request(id, "device.run", {{"device", device}, {"action", "noise_marker"}, {"arguments", {{"frequency", 433.92e6}}}}));
-    auto const started = wait_answer(*manager, client, id);
-    if(!started.has_value() || !started->contains("result")) {
-      ADD_FAILURE() << "device.run was not answered";
-      return std::nullopt;
-    }
-    auto const result = wait_operation((*started)["result"].value("operation", std::string{}));
+    auto const started = ok("device.run", {{"device", device}, {"action", "noise_marker"}, {"arguments", {{"frequency", 433.92e6}}}});
+    auto const result = wait_operation(started.value("operation", std::string{}));
     if(!result.has_value()) {
       return std::nullopt;
     }
@@ -562,7 +418,7 @@ protected:
       if(!message.has_value() || message->frame == nullptr) {
         continue;
       }
-      auto const head = frame_header(*message->frame);
+      auto const head = frame_header(message->frame);
       auto const &markers = head.value("measure", nlohmann::json::object()).value("markers", nlohmann::json::array());
       for(auto const &marker : markers) {
         if(marker.value("id", std::string{}) == "nm" && marker.value("found", false) && marker.contains("noise") && marker["noise"].is_number()) {
@@ -578,38 +434,33 @@ protected:
     return *layer - *fsh;
   }
 
-  rfbench::test_support::DataDirectory data; // not the user's saved calibrations; before the manager
-  std::unique_ptr<DeviceManager> manager;
-  ClientId client;
   std::string device;
-  int next_request = 10;
 };
 
 TEST_F(HwMeasureFsh, AFshNoiseMarkerAgreesWithTheLayerTwoNoiseMarker) {
-  write_ok(nlohmann::json::array({nlohmann::json::array({"sweep.center", 433.92e6}), nlohmann::json::array({"sweep.span", 2e6}),
-                                  nlohmann::json::array({"rbw.auto", false}), nlohmann::json::array({"rbw", 30e3}),
-                                  nlohmann::json::array({"vbw.auto", true}), nlohmann::json::array({"trace[1].mode", "clear_write"}),
-                                  nlohmann::json::array({"trace[1].average_count", 1}), nlohmann::json::array({"unit.power", "DBM"}),
-                                  nlohmann::json::array({"ref_level", -30.0}), nlohmann::json::array({"attenuation.auto", false}),
-                                  nlohmann::json::array({"attenuation", 10.0}), nlohmann::json::array({"preamp", false}),
-                                  nlohmann::json::array({"sweep_time.auto", true})}),
-           "the standard write");
-  int const watch_id = next_request++;
-  manager->request(client, request(watch_id, "device.watch", {{"device", device}}));
-  ASSERT_TRUE(wait_answer(*manager, client, watch_id).has_value());
-  int const markers_id = next_request++;
-  manager->request(
-      client,
-      request(markers_id, "measure.set",
-              {{"device", device},
-               {"stream", "spectrum"},
-               {"traces", nlohmann::json::array({{{"id", 1}, {"mode", "clear_write"}}})},
-               {"markers", nlohmann::json::array({nlohmann::json({{"id", "nm"}, {"kind", "noise"}, {"channel", "trace[1]"}, {"x", 433.92e6}})})}}));
-  ASSERT_TRUE(wait_answer(*manager, client, markers_id).has_value());
+  write(device, {{"sweep.center", 433.92e6},
+                 {"sweep.span", 2e6},
+                 {"rbw.auto", false},
+                 {"rbw", 30e3},
+                 {"vbw.auto", true},
+                 {"trace[1].mode", "clear_write"},
+                 {"trace[1].average_count", 1},
+                 {"unit.power", "DBM"},
+                 {"ref_level", -30.0},
+                 {"attenuation.auto", false},
+                 {"attenuation", 10.0},
+                 {"preamp", false},
+                 {"sweep_time.auto", true}});
+  watch(client, device);
+  ok("measure.set",
+     {{"device", device},
+      {"stream", "spectrum"},
+      {"traces", nlohmann::json::array({{{"id", 1}, {"mode", "clear_write"}}})},
+      {"markers", nlohmann::json::array({nlohmann::json({{"id", "nm"}, {"kind", "noise"}, {"channel", "trace[1]"}, {"x", 433.92e6}})})}});
 
   // The tolerances come from the spread measured on the bench.
   for(auto const &[detector, tolerance] : {std::pair<std::string, double>{"sample", 3.0}, {"rms", 1.5}}) {
-    write_ok(nlohmann::json::array({nlohmann::json::array({"detector", detector})}), "the detector " + detector);
+    write(device, {{"detector", detector}});
     std::vector<double> diffs;
     for(int pair = 0; pair < 16; ++pair) {
       auto const diff = take_pair();
@@ -633,7 +484,7 @@ TEST_F(HwMeasureFsh, AFshNoiseMarkerAgreesWithTheLayerTwoNoiseMarker) {
 }
 
 // The tinySA through an attenuator into the LimeSDR's RX1, antenna LNAW. Checked at a frequency and a gain that were not measured.
-class HwLevel : public ::testing::Test {
+class HwLevel : public ManagerTest {
 protected:
   void SetUp() override {
     if(!hardware_requested()) {
@@ -644,14 +495,11 @@ protected:
       GTEST_SKIP() << "RFBENCH_RF_SETUP does not name tinysa_lime_<dB>db (the tinySA through <dB> dB into the LimeSDR's RX1, LNAW)";
     }
     loss_db = *attenuation;
-    data = std::filesystem::temp_directory_path() / ("rfbench_hw_level_" + std::to_string(getpid()));
-    setenv("XDG_DATA_HOME", data.string().c_str(), 1); // NOLINT(concurrency-mt-unsafe): no other thread runs yet
-    manager = std::make_unique<DeviceManager>(std::vector<std::filesystem::path>{RFBENCH_HW_MEASURE_PLUGINS}, std::vector<std::string>{});
-    client = manager->connect();
-    call("hello", {{"protocol", 2}});
+    manager = std::make_unique<DeviceManager>(std::vector<std::filesystem::path>{RFBENCH_UT_SERVER_PLUGINS}, std::vector<std::string>{});
+    client = hello();
     std::string sdr_address;
     std::string generator_address;
-    for(auto const &entry : call("devices.discover").value("devices", nlohmann::json::array())) {
+    for(auto const &entry : ok("devices.discover").value("devices", nlohmann::json::array())) {
       auto const address = entry.value("address", std::string{});
       if(address.starts_with("soapy:driver=lime")) {
         sdr_address = address;
@@ -662,8 +510,8 @@ protected:
     if(sdr_address.empty() || generator_address.empty()) {
       GTEST_SKIP() << "the LimeSDR and the tinySA are not both on the bus";
     }
-    sdr = call("device.open", {{"address", sdr_address}}).value("device", std::string{});
-    generator = call("device.open", {{"address", generator_address}}).value("device", std::string{});
+    sdr = open_device(client, sdr_address);
+    generator = open_device(client, generator_address);
     ASSERT_FALSE(sdr.empty());
     ASSERT_FALSE(generator.empty());
   }
@@ -674,28 +522,7 @@ protected:
       write(generator, {{"generator.output", false}});
       write(generator, {{"mode", "analyzer"}});
     }
-    manager.reset();
-    std::error_code ignored;
-    std::filesystem::remove_all(data, ignored);
-  }
-
-  nlohmann::json call(std::string const &method, nlohmann::json params = nlohmann::json::object()) {
-    int const id = ++next_id;
-    manager->request(client, {{"id", id}, {"method", method}, {"params", std::move(params)}});
-    auto const answer = wait_answer(*manager, client, id);
-    EXPECT_TRUE(answer.has_value() && answer->contains("result")) << method << " " << (answer ? answer->dump() : "no answer");
-    return answer ? answer->value("result", nlohmann::json::object()) : nlohmann::json::object();
-  }
-
-  void write(std::string const &device, std::vector<std::pair<std::string, nlohmann::json>> const &changes) {
-    nlohmann::json list = nlohmann::json::array();
-    for(auto const &[id, value] : changes) {
-      list.push_back(nlohmann::json::array({id, value}));
-    }
-    auto const result = call("device.write", {{"device", device}, {"changes", std::move(list)}});
-    for(auto const &one : result.value("results", nlohmann::json::array())) {
-      EXPECT_NE(one.value("outcome", std::string{}), "rejected") << one.dump();
-    }
+    ManagerTest::TearDown();
   }
 
   // Empty when it did not come.
@@ -727,13 +554,9 @@ protected:
     return {*std::ranges::max_element(values), frame->channels.front().unit};
   }
 
-  std::unique_ptr<DeviceManager> manager;
-  ClientId client;
-  std::filesystem::path data;
   std::string sdr;
   std::string generator;
   double loss_db = 0;
-  int next_id = 0;
 };
 
 TEST_F(HwLevel, ACalibratedLimeSdrShowsTheGeneratorsLevel) {
@@ -744,17 +567,17 @@ TEST_F(HwLevel, ACalibratedLimeSdrShowsTheGeneratorsLevel) {
   constexpr double tolerance_db = 2; // the generator, the attenuator and the gain steps between two measured frequencies
   write(sdr, {{"antenna", "lnaw"}});
   write(sdr, {{"gain", reference_gain_db}});
-  auto const operation = call("calibration.level.run", {{"device", sdr},
-                                                        {"name", "bench"},
-                                                        {"generator", generator},
-                                                        {"loss_db", loss_db},
-                                                        {"start_hz", 50e6},
-                                                        {"stop_hz", 500e6},
-                                                        {"points", 4},
-                                                        {"max_points", 7},
-                                                        {"gain_points", 2},
-                                                        {"max_gain_points", 2},
-                                                        {"settle_ms", 200}})
+  auto const operation = ok("calibration.level.run", {{"device", sdr},
+                                                      {"name", "bench"},
+                                                      {"generator", generator},
+                                                      {"loss_db", loss_db},
+                                                      {"start_hz", 50e6},
+                                                      {"stop_hz", 500e6},
+                                                      {"points", 4},
+                                                      {"max_points", 7},
+                                                      {"gain_points", 2},
+                                                      {"max_gain_points", 2},
+                                                      {"settle_ms", 200}})
                              .value("operation", std::string{});
   auto const end = done(operation);
   ASSERT_TRUE(end.contains("result")) << end.dump();
@@ -763,8 +586,8 @@ TEST_F(HwLevel, ACalibratedLimeSdrShowsTheGeneratorsLevel) {
   write(generator, {{"mode", "generator"}});
   write(generator, {{"generator.level", check_level_dbm}, {"generator.frequency", check_hz}});
   write(generator, {{"generator.output", true}});
-  call("device.watch", {{"device", sdr}, {"streams", {{"iq.spectrum", "latest"}}}});
-  call("measure.set", {{"device", sdr}, {"stream", "iq.spectrum"}, {"spectrum", {{"window", "flat_top"}}}});
+  ok("device.watch", {{"device", sdr}, {"streams", {{"iq.spectrum", "latest"}}}});
+  ok("measure.set", {{"device", sdr}, {"stream", "iq.spectrum"}, {"spectrum", {{"window", "flat_top"}}}});
   write(sdr, {{"sweep.span", 4e6}});
   write(sdr, {{"sweep.center", check_hz - 1e6}});
   for(double const gain : {reference_gain_db, other_gain_db}) {
