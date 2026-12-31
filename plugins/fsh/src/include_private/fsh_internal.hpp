@@ -424,6 +424,7 @@ private:
   [[nodiscard]] bool shapes_id(std::string_view id) const;
   device::Result<void> drop_pending_measurement(WriteState const &state);
   device::Result<bool> apply_mode_write(device::Progress &progress, std::string_view target);
+  device::Result<void> confirm_factors(device::Values const &changes, WriteState &state);
   device::Result<void> send_commands(device::Values const &changes, std::vector<WriteCommand> const &commands, WriteState &state);
   device::Result<void> read_back_transducers(device::Values const &changes, WriteState const &state);
   void apply_continuous(device::Values const &changes, WriteState const &state);

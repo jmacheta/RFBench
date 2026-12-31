@@ -1276,6 +1276,13 @@ TEST(Fsh, AnFshOpensWithNothingSelectedSendsNoStateQueries) {
   EXPECT_EQ(session.log().size(), mark) << "the rejected write sent or read something";
 }
 
+// Without the catalog read before a selection.
+std::vector<std::string> from_the_selection(std::vector<std::string> writes) {
+  auto const selection = std::ranges::find_if(writes, [](std::string const &line) { return line.contains(":SEL '"); });
+  writes.erase(writes.begin(), selection);
+  return writes;
+}
+
 // In the hardware test's order.
 TEST(Fsh, AFshSelectsATransducerFactorAndSwitchesItOn) {
   Session session{"AFshSelectsAndSwitchesATransducerFactor"};
@@ -1301,7 +1308,7 @@ TEST(Fsh, AFshSelectsATransducerFactorAndSwitchesItOn) {
   EXPECT_FALSE(sel_report.schema_changed);
   std::vector<std::string> const select_expected{"CORR:TRAN1:SEL 'HE200A-500-3000.pritrd'\n", "CORR:TRAN1:STAT?;:CORR:TRAN1:UNIT?\n",
                                                  settings_query_text};
-  EXPECT_EQ(session.log().writes_from(select_mark), select_expected);
+  EXPECT_EQ(from_the_selection(session.log().writes_from(select_mark)), select_expected);
 
   // The reverse of the plugin's command order: SEL before ON before UNIT:POW DUVM.
   auto const combo_mark = session.log().size();
@@ -1317,7 +1324,7 @@ TEST(Fsh, AFshSelectsATransducerFactorAndSwitchesItOn) {
   ASSERT_NE(find(combo.changed, "ref_level"), nullptr) << "the factor shifted the reference level";
   EXPECT_DOUBLE_EQ(std::get<double>(*find(combo.changed, "ref_level")), 107.5);
   EXPECT_EQ(std::get<std::string>(*find(combo.changed, "unit.power")), "DUVM");
-  auto const combo_sent = session.log().writes_from(combo_mark);
+  auto const combo_sent = from_the_selection(session.log().writes_from(combo_mark));
   ASSERT_GE(combo_sent.size(), 5U);
   EXPECT_EQ(combo_sent[0], "CORR:TRAN1:SEL 'HE200A-500-3000.pritrd'\n");
   EXPECT_EQ(combo_sent[1], "CORR:TRAN1 ON\n");

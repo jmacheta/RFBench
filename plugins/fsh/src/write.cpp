@@ -169,6 +169,35 @@ Result<Values> FshDevice::preset(Progress &progress) {
   return Values{};
 }
 
+// The FSH creates a factor for a name it does not have, so the catalog is read again before a selection.
+Result<void> FshDevice::confirm_factors(Values const &changes, WriteState &state) {
+  std::array<std::string, transducer_count> const select_ids{"correction.transducer[1].select", "correction.transducer[2].select"};
+  if(std::ranges::none_of(select_ids, [&](auto const &id) { return state.valid.contains(id); })) {
+    return {};
+  }
+  if(auto const ok = read_transducers(); !ok.has_value()) {
+    return ok;
+  }
+  auto const reject = [&](std::string const &id, char const *why) {
+    auto const index = state.valid.at(id);
+    state.results[index] = WriteResult{.id = changes[index].first, .outcome = Outcome::rejected, .value = Value{}, .message = why};
+    state.valid.erase(id);
+  };
+  for(std::size_t const slot : iota(std::size_t{0}, transducer_count)) {
+    auto const &select = select_ids[slot];
+    if(!state.valid.contains(select) ||
+       std::ranges::contains(factor_choices(slot), std::get<std::string>(changes[state.valid.at(select)].second), &Choice::id)) {
+      continue;
+    }
+    reject(select, "the instrument no longer has this factor");
+    auto const state_id = "correction.transducer[" + std::to_string(slot + 1) + "].state";
+    if(state.valid.contains(state_id) && transducers[slot].select.empty()) {
+      reject(state_id, "no factor is selected; select one first");
+    }
+  }
+  return {};
+}
+
 // A command the instrument refuses rejects its entries.
 Result<void> FshDevice::send_commands(Values const &changes, std::vector<WriteCommand> const &commands, WriteState &state) {
   for(WriteCommand const &command : commands) {
@@ -297,6 +326,9 @@ Result<WriteReport> FshDevice::write(Values const &changes, Progress &progress) 
                                          .message = changes[index].first + ": the window must end above its start"};
       state.valid.erase(changes[index].first);
     }
+  }
+  if(auto const ok = confirm_factors(changes, state); !ok.has_value()) {
+    return std::unexpected(ok.error());
   }
   auto const commands = plan_commands(changes, state, window, target);
   if(auto const sent = send_commands(changes, commands, state); !sent.has_value()) {

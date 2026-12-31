@@ -254,4 +254,19 @@ TEST(FshState, TheFramesAfterAShapingWriteCarryTheNewFlags) {
   EXPECT_TRUE(after.frames().at(0).overload);
 }
 
+TEST(FshState, AFactorDeletedAtTheInstrumentIsNotSelected) {
+  auto state = fake_state();
+  keep_settings(*state);
+  state->held["SAN"]["MMEM:CAT"] = "1,1,CABLE,pritrd,1,2023,07,25,13,14,48";
+  Session session{std::make_unique<FakeFsh>(state)};
+  ASSERT_TRUE(session.ok()) << session.message();
+  state->held["SAN"]["MMEM:CAT"] = "0,0";
+  auto const report = session.write({{Id{"correction.transducer[1].select"}, Value{std::string{"CABLE.pritrd"}}}});
+  ASSERT_EQ(report.results.size(), 1U);
+  EXPECT_EQ(report.results[0].outcome, Outcome::rejected);
+  EXPECT_EQ(report.results[0].message, "the instrument no longer has this factor");
+  EXPECT_EQ(session.log().count_writes("CORR:TRAN1:SEL 'CABLE.pritrd'\n", ""), 0);
+  EXPECT_TRUE(report.schema_changed);
+}
+
 } // namespace
