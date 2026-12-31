@@ -6,7 +6,7 @@ add_library(
   src/derive.cpp
   src/drivers.cpp
   src/fft.cpp
-  src/generator.cpp src/waveform.cpp
+  src/generator.cpp
   src/iio_access.cpp
   src/points.cpp
   src/read_write.cpp
@@ -14,6 +14,7 @@ add_library(
   src/soapy_device.cpp
   src/soapy_sdr.cpp
   src/stream.cpp
+  src/waveform.cpp
   src/write_receiver.cpp
   src/write_window.cpp
 )

@@ -55,25 +55,25 @@ endif ()
 if (RFBENCH_TESTS)
   add_executable(
     rfbench_ut_measure
+    tests/ut_burst.cpp
     tests/ut_calibration.cpp
     tests/ut_deembed.cpp
     tests/ut_iq_demod.cpp
     tests/ut_iq_view.cpp
     tests/ut_level.cpp
     tests/ut_levels.cpp
-    tests/ut_burst.cpp
     tests/ut_limits.cpp
     tests/ut_markers.cpp
+    tests/ut_measurements.cpp
+    tests/ut_monitor.cpp
     tests/ut_phase_noise.cpp
+    tests/ut_run.cpp
+    tests/ut_spectrum.cpp
     tests/ut_spectrum_measurements.cpp
     tests/ut_time_domain.cpp
     tests/ut_traces.cpp
     tests/ut_transducers.cpp
     tests/ut_vna.cpp
-    tests/ut_measurements.cpp
-    tests/ut_monitor.cpp
-    tests/ut_run.cpp
-    tests/ut_spectrum.cpp
   )
   target_link_libraries(rfbench_ut_measure PRIVATE rfbench_measure rfbench_test_support GTest::gtest_main)
   gtest_discover_tests(rfbench_ut_measure)

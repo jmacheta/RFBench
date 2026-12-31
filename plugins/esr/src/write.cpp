@@ -25,11 +25,6 @@ int write_rank(Parameter const *parameter, Id const &id) {
   return 2;
 }
 
-bool nearly(double left, double right) {
-  constexpr double relative = 1e-6; // a reply can have seven digits
-  return std::abs(left - right) <= relative * std::max(std::abs(left), std::abs(right));
-}
-
 std::optional<std::size_t> column_of(Table const &table, std::string_view name) {
   auto const place = static_cast<std::size_t>(std::ranges::find(table.columns, name) - table.columns.begin());
   return place < table.columns.size() ? std::optional{place} : std::nullopt;
