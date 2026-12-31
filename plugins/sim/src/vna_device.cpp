@@ -145,12 +145,15 @@ public:
   Result<WriteReport> write(Values const &changes, [[maybe_unused]] Progress &progress) override {
     Values const before = snapshot();
     WriteReport report;
-    for(auto const &[id, value] : changes) {
-      report.results.push_back(apply(id, value));
+    report.results.resize(changes.size());
+    for(auto const index : write_order(schema().parameters, changes)) {
+      report.results[index] = apply(changes[index].first, changes[index].second);
     }
     settle_window(report.results, settings.start_hz, settings.stop_hz);
+    Values const now = snapshot();
+    settle_results(changes, now, report.results);
     bool shapes_changed = false;
-    report.changed = changed_since(before, snapshot());
+    report.changed = changed_since(before, now);
     for(auto const &[id, value] : report.changed) {
       shapes_changed = shapes_changed || id != "continuous";
       report.schema_changed = report.schema_changed || id == "s_parameters.select"; // the stream's channels follow it

@@ -1722,4 +1722,25 @@ TEST(SimIq, ThePauseBetweenTwoAcquiresIsLostFromTheStream) {
   EXPECT_GE(std::get<Grid>(late.x.points).start - std::get<Grid>(first.x.points).stop, 0.25);
 }
 
+TEST(SimResults, AnEntryThatALaterOneChangedSaysWhatTheDeviceHolds) {
+  ManualClock const clock;
+  SilentProgress progress;
+  auto const coerced_first = [&](std::unique_ptr<Device> const &device, Values const &changes) {
+    auto const report = device->write(changes, progress);
+    ASSERT_TRUE(report.has_value());
+    auto const held = device->read({}, progress);
+    ASSERT_TRUE(held.has_value());
+    EXPECT_EQ(report->results[0].outcome, Outcome::coerced) << changes[0].first << " " << report->results[0].message;
+    Value const *const now = find_value(*held, changes[0].first);
+    ASSERT_NE(now, nullptr) << changes[0].first;
+    EXPECT_TRUE(same_value(report->results[0].value, *now)) << changes[0].first;
+  };
+  auto receiving = make_sim_analyzer(clock, {.cable = true});
+  ASSERT_TRUE(receiving->write({{Id{"mode"}, std::string{"iq"}}}, progress).has_value());
+  coerced_first(receiving, {{Id{"gain.lna"}, 30.0}, {Id{"gain"}, 10.0}});
+  coerced_first(make_sim_analyzer(clock, {}), {{Id{"rbw.auto"}, true}, {Id{"rbw"}, 1000.0}});
+  coerced_first(make_sim_vna(clock, {}), {{Id{"sweep.power_start"}, -5.0}, {Id{"sweep.power_stop"}, -20.0}});
+  coerced_first(make_sim_ecal({}), {{Id{"port[1].standard"}, std::string{"through2"}}, {Id{"port[2].standard"}, std::string{"open"}}});
+}
+
 } // namespace

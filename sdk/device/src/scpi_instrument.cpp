@@ -286,14 +286,6 @@ bool in_force(Held const &held, std::span<Setting const> table, Setting const &s
   return true;
 }
 
-bool took(Value const &wanted, Value const &now) {
-  constexpr double relative = 1e-6;
-  auto const left = as_number(wanted);
-  auto const right = as_number(now);
-  return left.has_value() && right.has_value() ? std::abs(*left - *right) <= relative * std::max(std::abs(*left), std::abs(*right))
-                                               : same_value(wanted, now);
-}
-
 int when_depth(std::span<Setting const> table, std::string_view id) {
   int depth = 0;
   auto setting = std::ranges::find(table, id, &Setting::id);

@@ -311,6 +311,24 @@ void set_defaults(std::span<Parameter> parameters, Values const &defaults);
  */
 [[nodiscard]] Values preset_values(Schema const &schema);
 
+/**
+ * @param wanted what was written
+ * @param now what the device holds
+ *
+ * @return whether it took the value; a reply can have seven digits
+ */
+[[nodiscard]] bool took(Value const &wanted, Value const &now);
+
+/**
+ * Makes the results of a write say what the device holds after all of it: a later entry may have changed an earlier one.
+ * A result that was applied is coerced when the value is another one than it had, or than was asked.
+ *
+ * @param changes of the write
+ * @param now the values held after it
+ * @param results one for each change, in the same order; the rejected ones are left alone
+ */
+void settle_results(Values const &changes, Values const &now, std::span<WriteResult> results);
+
 // Where an entry of a write stands, the lower the earlier; a plugin puts its own between them.
 constexpr int output_off_rank = 0;
 constexpr int mode_rank = 1;

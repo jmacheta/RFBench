@@ -152,6 +152,13 @@ public:
       report.results.push_back(std::move(result));
     }
     set_ecal_switches(switches);
+    Values now;
+    for(auto const &[id, value] : changes) {
+      if(std::ranges::contains(known.parameters, id, &Parameter::id)) {
+        now.emplace_back(id, value_of(id));
+      }
+    }
+    settle_results(changes, now, report.results);
     for(auto const index : iota(std::size_t{0}, ecal_port_count)) {
       Id const id = "port[" + std::to_string(index + 1) + "].standard";
       if(switches.at(index) != before.at(index)) {

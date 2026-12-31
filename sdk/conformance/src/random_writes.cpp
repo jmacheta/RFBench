@@ -143,6 +143,11 @@ public:
       take({{changes.front().first, report->results.front().value}});
     }
     compare();
+    for(auto const &result : report->results) { // as the device holds it after the whole write
+      if(auto const now = held.find(result.id); result.outcome != Outcome::rejected && now != held.end()) {
+        EXPECT_TRUE(value_equal(now->second, result.value)) << result.id << ": the result is not what the device holds after the write";
+      }
+    }
   }
 
   void acquire() {

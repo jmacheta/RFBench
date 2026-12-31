@@ -206,16 +206,6 @@ Values FileDevice::follow_segment() {
 
 Result<Values> FileDevice::read(std::span<Id const> ids, [[maybe_unused]] Progress &progress) { return pick(all_values(), ids); }
 
-void FileDevice::correct_position(std::vector<WriteResult> &results) const {
-  Value const held{time_of(position)};
-  for(auto &result : results) {
-    if(result.id == "position" && result.outcome != Outcome::rejected && !same_value(result.value, held)) {
-      result.outcome = Outcome::coerced;
-      result.value = held;
-    }
-  }
-}
-
 Result<WriteReport> FileDevice::write(Values const &changes, [[maybe_unused]] Progress &progress) {
   Schema const now = schema();
   Values const before = all_values();
@@ -251,8 +241,8 @@ Result<WriteReport> FileDevice::write(Values const &changes, [[maybe_unused]] Pr
     }
     report.results.push_back(std::move(result));
   }
-  correct_position(report.results); // Run at the end moves it
   static_cast<void>(follow_segment());
+  settle_results(changes, all_values(), report.results); // Run at the end moves the position
   for(auto &entry : changed_since(before, all_values())) {
     report.changed.push_back(std::move(entry));
   }

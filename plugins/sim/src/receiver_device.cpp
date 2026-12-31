@@ -172,10 +172,12 @@ public:
   Result<WriteReport> write(Values const &changes, [[maybe_unused]] Progress &progress) override {
     Values const before = snapshot();
     WriteReport report;
-    for(auto const &[id, value] : changes) {
-      report.results.push_back(apply(id, value));
+    report.results.resize(changes.size());
+    for(auto const index : write_order(schema().parameters, changes)) {
+      report.results[index] = apply(changes[index].first, changes[index].second);
     }
     Values const now = snapshot();
+    settle_results(changes, now, report.results);
     auto const parameters = schema().parameters;
     bool shapes_changed = now.size() != before.size();
     report.schema_changed = shapes_changed;

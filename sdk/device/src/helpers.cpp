@@ -373,6 +373,29 @@ Values preset_values(Schema const &schema) {
   return outputs;
 }
 
+bool took(Value const &wanted, Value const &now) {
+  constexpr double relative = 1e-6;
+  auto const left = as_number(wanted);
+  auto const right = as_number(now);
+  return left.has_value() && right.has_value() ? std::abs(*left - *right) <= relative * std::max(std::abs(*left), std::abs(*right))
+                                               : same_value(wanted, now);
+}
+
+void settle_results(Values const &changes, Values const &now, std::span<WriteResult> results) {
+  for(std::size_t index = 0; index < results.size(); ++index) {
+    WriteResult &result = results[index];
+    Value const *const held = find_value(now, result.id);
+    if(result.outcome == Outcome::rejected || held == nullptr || std::holds_alternative<std::monostate>(*held)) {
+      continue;
+    }
+    Value const &wanted = std::holds_alternative<std::monostate>(result.value) ? changes[index].second : result.value;
+    if(!took(wanted, *held)) {
+      result.outcome = Outcome::coerced;
+    }
+    result.value = *held;
+  }
+}
+
 int write_rank(Parameter const *parameter, Id const &id, Value const &value) {
   if(id == "generator.output" || id == "calibration.output") { // the calibration output is an output too
     bool const *const flag = std::get_if<bool>(&value);

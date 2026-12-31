@@ -126,14 +126,6 @@ using Held = std::map<std::string, Value, std::less<>>;
  */
 [[nodiscard]] bool in_force(Held const &held, std::span<Setting const> table, Setting const &setting);
 
-/**
- * @param wanted what was written
- * @param now what the instrument holds
- *
- * @return whether it took the value; a reply can have seven digits
- */
-[[nodiscard]] bool took(Value const &wanted, Value const &now);
-
 /** How many settings of the table stand between this one and being available. */
 [[nodiscard]] int when_depth(std::span<Setting const> table, std::string_view id);
 

@@ -352,7 +352,7 @@ private:
 
   // The write's window entries, sent as one window.
   device::Result<void> apply_window(device::Values const &changes, WriteState &state);
-  void report_read_back_values(WriteState &state);
+  void report_read_back_values(device::Values const &changes, WriteState &state);
   void collect_changes(device::Values const &before, device::WriteReport &report);
 
   void set_busy(device::Progress &progress, SteadyTime until);

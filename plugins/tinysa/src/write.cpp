@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdint>
 #include <optional>
+#include <ranges>
 #include <span>
 #include <string>
 #include <utility>
@@ -382,12 +383,17 @@ Result<WriteResult> TinySaDevice::apply_entry(Id const &id, Value const &value, 
 }
 
 // What the device rounds differently is coerced.
-void TinySaDevice::report_read_back_values(WriteState &state) {
-  for(WriteResult &result : state.results) {
-    if(result.outcome != Outcome::rejected || find_parameter(current_schema.parameters, result.id) != nullptr) {
-      result.value = value_of(result.id);
+void TinySaDevice::report_read_back_values(Values const &changes, WriteState &state) {
+  Values now;
+  for(WriteResult const &result : state.results) {
+    now.emplace_back(result.id, find_parameter(current_schema.parameters, result.id) == nullptr ? Value{} : value_of(result.id));
+  }
+  for(auto const &[result, held] : std::views::zip(state.results, now)) {
+    if(result.outcome == Outcome::rejected) {
+      result.value = held.second;
     }
   }
+  settle_results(changes, now, state.results);
   for(auto const &[index, sent] : state.round_check) {
     if(auto const back = as_number(state.results[index].value); back.has_value() && *back != sent) {
       state.results[index].outcome = Outcome::coerced;
@@ -508,7 +514,7 @@ Result<WriteReport> TinySaDevice::write_values(Values const &changes, Progress &
   if(auto const error = read_back_entries(state, progress); !error.has_value()) {
     return std::unexpected(error.error());
   }
-  report_read_back_values(state);
+  report_read_back_values(changes, state);
   WriteReport report;
   collect_changes(before, report);
   report.schema_changed = current_schema != schema_before;

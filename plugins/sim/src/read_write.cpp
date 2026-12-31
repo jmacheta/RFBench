@@ -119,6 +119,7 @@ Result<WriteReport> SimDevice::write(Values const &changes, Progress &progress) 
   for(auto const &[id, old_value] : before) {
     now.emplace_back(id, value_of(id));
   }
+  settle_results(changes, now, report.results);
   report.changed = changed_since(before, std::move(now));
   report.schema_changed = std::ranges::any_of(report.changed, [](auto const &entry) { return changes_schema(entry.first); });
   bool const shapes_changed = std::ranges::any_of(report.changed, [&](auto const &entry) {
