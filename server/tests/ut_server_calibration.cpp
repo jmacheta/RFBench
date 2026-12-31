@@ -399,6 +399,7 @@ TEST_F(CalibrationTest, ACopyThatCannotBeKeptOrReadAndASharedModuleAreReported) 
   ASSERT_TRUE(done.contains("result")) << done.dump();
   EXPECT_EQ(code_of(call("calibration.load", {{"device", vna}, {"file", 5}})), "bad_request");
   EXPECT_EQ(code_of(call("calibration.load", {{"device", vna}, {"file", nullptr}})), "bad_request");
+  EXPECT_EQ(call("calibration.load", {{"device", vna}, {"force", 1}})["error"]["message"], "force is not a boolean");
   EXPECT_EQ(code_of(call("calibration.run", request({{"device", "nothing"}}))), "no_such_device");
 
   ok("calibration.save", {{"device", vna}});
@@ -513,13 +514,23 @@ TEST_F(CalibrationTest, AClientThatLeavesEndsItsCalibration) {
 
 TEST_F(CalibrationTest, ShuttingDownRestoresTheModule) {
   bench("speed=1&ecal=12");
+  auto const before = fresh_frame();
+  ASSERT_TRUE(before.has_value());
   ASSERT_TRUE(call("calibration.run", request()).contains("result"));
   ASSERT_TRUE(wait(
       [](json const &event) {
-        return event.value("event", std::string{}) == "operation.progress" && event["params"].value("note", std::string{}) == "measuring open";
+        return event.value("event", std::string{}) == "operation.progress" && event["params"].value("note", std::string{}) == "measuring short";
       },
       client));
-  manager.reset(); // joins the calibration's thread while the runners still take its writes; it must not hang
+  manager.reset(); // joins the calibration's thread while the runners still take its writes
+  // Without the module, which a new one would reset: the switches are the plugin's.
+  manager = std::make_unique<DeviceManager>(std::vector<std::filesystem::path>{RFBENCH_UT_SERVER_PLUGINS}, std::vector<std::string>{});
+  client = hello();
+  vna = open("sim:vna?speed=20&ecal=12");
+  ok("device.watch", {{"device", vna}});
+  auto const after = fresh_frame();
+  ASSERT_TRUE(after.has_value());
+  EXPECT_NEAR(distance(*after, "s11"), distance(*before, "s11"), 1e-6);
 }
 
 TEST_F(CalibrationTest, ALostVnaEndsTheRunAndFreesTheModule) {

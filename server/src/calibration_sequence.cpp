@@ -45,8 +45,7 @@ public:
     auto const answered = std::chrono::steady_clock::now();
     double const points = number_in(*settings, vna.points.id).value_or(0);
     double const bandwidth = std::max(number_in(*settings, vna.bandwidth.id).value_or(1), 1.0);
-    auto const limit =
-        call_timeout + std::chrono::duration_cast<std::chrono::seconds>(std::chrono::duration<double>(8 * points * average / bandwidth));
+    auto const limit = call_timeout + patience_of(8 * points * average / bandwidth);
     auto const deadline = std::chrono::steady_clock::now() + limit;
     for(;;) {
       {

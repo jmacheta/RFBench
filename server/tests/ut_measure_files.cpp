@@ -491,19 +491,20 @@ TEST_F(Server, MeasureLoadRefusesAMalformedOrMismatchedFile) {
   ASSERT_FALSE(device.empty());
   watch(client, device);
   ASSERT_TRUE(wait_frame_header(*manager, client, [](nlohmann::json const &) { return true; }).has_value());
-  std::vector<nlohmann::json> const refused = {
-      nlohmann::json{{"base64", "not base64!"}},
-      nlohmann::json(nullptr),
-      frame_file(load_test_frame("rx", "trace[1]", "dBm")),
-      frame_file(load_test_frame("spectrum", "trace[1]", "dBµV")),
-      frame_file(load_test_frame("spectrum", "trace[1]", "dBm", true)),
+  std::vector<std::pair<nlohmann::json, std::string>> const refused = {
+      {nlohmann::json{{"base64", "not base64!"}}, "a base64 string has a length that is a multiple of 4"},
+      {nlohmann::json(nullptr), "there is no file"},
+      {frame_file(load_test_frame("rx", "trace[1]", "dBm")), "the file's stream is not spectrum"},
+      {frame_file(load_test_frame("spectrum", "trace[1]", "dBµV")), "the file's channels do not match the stream's"},
+      {frame_file(load_test_frame("spectrum", "trace[1]", "dBm", true)), "the file's frame is 2-D"},
   };
   int id = 86;
-  for(auto const &file : refused) {
+  for(auto const &[file, why] : refused) {
     manager->request(client, request(++id, "measure.load", {{"device", device}, {"stream", "spectrum"}, {"file", file}}));
     auto const answer = wait_answer(*manager, client, id);
     ASSERT_TRUE(answer.has_value());
     EXPECT_EQ((*answer)["error"]["code"], "bad_request") << file.dump();
+    EXPECT_EQ((*answer)["error"]["message"], why) << file.dump();
   }
 }
 

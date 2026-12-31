@@ -179,6 +179,10 @@ Answer DeviceManager::Impl::calibration_clear(ClientId const & /*client*/, std::
 Answer DeviceManager::Impl::calibration_load(ClientId const & /*client*/, std::shared_ptr<DeviceEntry> const &held, Vna const & /*vna*/,
                                              nlohmann::json const &params) {
   DeviceEntry &entry = *held;
+  nlohmann::json const force = params.value("force", nlohmann::json(false));
+  if(!force.is_boolean()) {
+    return refused("bad_request", "force is not a boolean");
+  }
   char const *const too_large = "the calibration file is too large";
   std::string text;
   if(auto const file = params.find("file"); file != params.end()) {
@@ -213,8 +217,7 @@ Answer DeviceManager::Impl::calibration_load(ClientId const & /*client*/, std::s
      level == json.end() || !level->is_number() || serial == json.end() || !serial->is_string()) {
     return refused("bad_request", "the file is not a calibration");
   }
-  bool const force = params.value("force", nlohmann::json()) == true;
-  if(*serial != entry.serial && !force) {
+  if(*serial != entry.serial && !force.get<bool>()) {
     return refused("other_device", "the calibration belongs to the VNA " + serial->get<std::string>());
   }
   auto const input = read_input(json);

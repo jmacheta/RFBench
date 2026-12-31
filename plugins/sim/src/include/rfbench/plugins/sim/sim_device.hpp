@@ -35,6 +35,8 @@ struct SimOptions {
   // sim:analyzer only: the iq mode receives what a sim:analyzer in generator mode sends, through 20 dB of cable, and
   // has an antenna choice and gains.
   bool cable = false;
+  // sim:analyzer only: closing it leaves its generator's signal on the cable, as an instrument would.
+  bool keep_output = false;
   // sim:ecal only: the standards also have `zero<port>`, a through of no length, and `line<port>`, one of 100 ps.
   bool line = false;
   bool two_receivers = false; // sim:analyzer only: the IQ stream carries two channels, the second 6 dB weaker

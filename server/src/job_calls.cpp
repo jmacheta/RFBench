@@ -22,9 +22,8 @@ std::optional<Error> DeviceManager::Impl::JobCalls::stopped() const {
 
 std::chrono::steady_clock::duration DeviceManager::Impl::JobCalls::running_sweep(DeviceEntry const &entry) {
   auto const *const sweep_time = device::find_tagged(entry.cache.schema.parameters, "spectrum.sweep_time");
-  auto const *const value = sweep_time == nullptr ? nullptr : device::find_value(entry.cache.values, sweep_time->id);
-  double const seconds = value == nullptr ? 0 : device::as_number(*value).value_or(0);
-  return std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(2 * seconds));
+  double const seconds = sweep_time == nullptr ? 0 : number_in(entry.cache.values, sweep_time->id).value_or(0);
+  return patience_of(2 * seconds);
 }
 
 Result<Values> DeviceManager::Impl::JobCalls::read(Entry const &entry, std::vector<device::Id> ids, When when) {

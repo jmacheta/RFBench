@@ -128,8 +128,11 @@ QueuedAnswer DeviceManager::Impl::do_read(MethodCall const &call, std::shared_pt
   if(!ids.has_value()) {
     return queue_reply(call.caller, std::unexpected(ids.error()));
   }
-  bool const refresh = call.params.contains("refresh") && call.params["refresh"].is_boolean() && call.params["refresh"].get<bool>();
-  if(!refresh) {
+  nlohmann::json const refresh = call.params.value("refresh", nlohmann::json(false));
+  if(!refresh.is_boolean()) {
+    return queue_reply(call.caller, refused("bad_request", "refresh is not a boolean"));
+  }
+  if(!refresh.get<bool>()) {
     device::Values cached;
     for(auto const &[vid, value] : entry->cache.values) {
       if(ids->empty() || std::ranges::find(*ids, vid) != ids->end()) {

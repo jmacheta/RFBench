@@ -63,9 +63,9 @@ protected:
   }
 
   // The generator is left in its analyzer mode: the calibration switches it.
-  void bench(std::string const &sdr_options = "cable=1") {
+  void bench(std::string const &sdr_options = "cable=1", std::string const &generator_options = "") {
     sdr = open("sim:analyzer?" + sdr_options);
-    generator = open("sim:analyzer?speed=20");
+    generator = open("sim:analyzer?speed=20" + generator_options);
     write(sdr, json::array({json::array({"mode", "iq"})}));
     write(sdr, json::array({json::array({"iq.center", 3e8})}));
   }
@@ -345,11 +345,13 @@ TEST_F(LevelTest, AClientThatLeavesEndsItsRunWithTheOutputOff) {
   running(request({{"points", 40}, {"max_points", 40}}));
   manager->disconnect(client);
   client = hello();
-  auto const end = std::chrono::steady_clock::now() + std::chrono::seconds(3); // the whole run would take longer
+  auto const end = std::chrono::steady_clock::now() + limit;
   while(code_of(call("device.write", {{"device", generator}, {"changes", json::array()}})) == "busy" && std::chrono::steady_clock::now() < end) {
     std::this_thread::sleep_for(std::chrono::milliseconds(20));
   }
-  ASSERT_LT(std::chrono::steady_clock::now(), end) << "the run went on without its client";
+  ASSERT_LT(std::chrono::steady_clock::now(), end) << "the run did not end";
+  // a run that went on to its end would have kept its calibration
+  EXPECT_NE(code_of(call("calibration.level.export", {{"device", sdr}, {"name", "bench"}})), "") << "the run went on without its client";
   expect_as_before();
 }
 
@@ -502,12 +504,14 @@ TEST_F(LevelTest, ALostReceiverEndsTheRunWithTheOutputOff) {
 }
 
 TEST_F(LevelTest, ShuttingDownRestoresTheGenerator) {
-  bench();
-  running(request({{"points", 40}, {"max_points", 40}}));
+  bench("cable=1", "&keep_output=1"); // without the run's restore the tone stays on
+  // every tone lies in the band the new receiver listens to
+  running(request({{"points", 40}, {"max_points", 40}, {"start_hz", 3.002e8}, {"stop_hz", 3.004e8}}));
   manager.reset(); // joins the run, which restores through the still running devices
   start();
   sdr = open("sim:analyzer?cable=1");
   write(sdr, json::array({json::array({"mode", "iq"})}));
+  write(sdr, json::array({json::array({"iq.center", 3e8})}));
   ok("device.watch", {{"device", sdr}, {"streams", {{"rx.spectrum", "latest"}}}});
   EXPECT_LT(peak().first, -60);
 }

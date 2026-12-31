@@ -1068,6 +1068,7 @@ TEST_F(Remote, AWatchThatFailsAfterASchemaChangeIsSentAgain) {
     if(count == 1) {
       auto changed = Script::schema("trace");
       changed["device_label"] = "changed";
+      std::this_thread::sleep_for(50ms); // the watch is over by then
       Script::event(conn, "device.schema", {{"schema", changed}});
     }
     return true;

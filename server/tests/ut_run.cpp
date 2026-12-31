@@ -803,10 +803,10 @@ TEST_F(MeasurementRun, TheEstimateIsNearTheTimeARunTakesAfterOneSweep) {
   ASSERT_FALSE(estimate["limits"].empty()) << estimate.dump();
   EXPECT_TRUE(estimate["limits"][0]["state"].is_null());
   EXPECT_EQ(estimate["suggested"], "profile");
+  EXPECT_GE(estimate["seconds"].get<double>(), 4 * 0.44) << estimate.dump(); // four sweeps of the sim's time
   auto const begun = std::chrono::steady_clock::now();
   ASSERT_EQ(run(timed(4))["state"], "done");
   double const took = std::chrono::duration<double>(std::chrono::steady_clock::now() - begun).count();
-  EXPECT_GT(estimate["seconds"].get<double>(), took / 2) << estimate.dump(); // a busy machine slows the timed sweep or the run
   EXPECT_LT(estimate["seconds"].get<double>(), took * 2) << estimate.dump();
 }
 

@@ -65,6 +65,7 @@ public:
   }
 
   Result<double> read_number(Entry const &entry, std::string const &id);
+  Result<double> read_rate(); // above 0
   Result<void> prepare_generator();
   Result<void> prepare_receiver(std::optional<double> gain = std::nullopt);
   Result<void> tune(double freq_hz);

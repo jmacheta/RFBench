@@ -63,6 +63,14 @@ Result<double> DeviceManager::Impl::ToneCalls::read_number(Entry const &entry, s
   return *number;
 }
 
+Result<double> DeviceManager::Impl::ToneCalls::read_rate() {
+  auto const now = read_number(sdr, receiver.rate);
+  if(now && *now <= 0) {
+    return failed(Code::device_error, sdr->id + " does not say its " + receiver.rate);
+  }
+  return now;
+}
+
 Result<void> DeviceManager::Impl::ToneCalls::sleep(std::chrono::milliseconds duration) {
   RFBENCH_ASSERT(duration >= std::chrono::milliseconds::zero());
   device::Lock lock{calls.run->mutex};
@@ -198,7 +206,7 @@ Result<void> DeviceManager::Impl::ToneCalls::tune(double freq_hz) {
     return taken(calls.write(sdr, {{receiver.tune, Value{std::max(freq_hz, sweep_span_hz / 2)}}}, Accept::coerced));
   }
   if(!rate.has_value()) {
-    auto const now = read_number(sdr, receiver.rate);
+    auto const now = read_rate();
     if(!now) {
       return std::unexpected(now.error());
     }
@@ -223,7 +231,7 @@ Result<void> DeviceManager::Impl::ToneCalls::tune(double freq_hz) {
   if(!written) {
     return written;
   }
-  auto const now = read_number(sdr, receiver.rate);
+  auto const now = read_rate();
   if(!now) {
     return std::unexpected(now.error());
   }

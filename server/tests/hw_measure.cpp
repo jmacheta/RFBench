@@ -25,6 +25,7 @@
 #include "rfbench/device/json.hpp"
 #include "rfbench/measure/measure.hpp"
 #include "rfbench/server/device_manager.hpp"
+#include "rfbench/test_support/data_directory.hpp"
 #include "rfbench/test_support/hw_tiers.hpp"
 #include "rfbench/test_support/posix.hpp"
 
@@ -160,6 +161,7 @@ protected:
     return nlohmann::json{{"id", id}, {"method", method}, {"params", std::move(params)}};
   }
 
+  rfbench::test_support::DataDirectory data; // not the user's saved calibrations; before the manager
   std::unique_ptr<DeviceManager> manager;
   ClientId client;
   std::string device; // the device id once opened, the address before
@@ -378,6 +380,7 @@ protected:
     EXPECT_NEAR(loss, factory->extension.loss, 0.1) << what << " port " << port;
   }
 
+  rfbench::test_support::DataDirectory data; // not the user's saved calibrations; before the manager
   std::unique_ptr<DeviceManager> manager;
   ClientId client;
   std::string vna;
@@ -575,6 +578,7 @@ protected:
     return *layer - *fsh;
   }
 
+  rfbench::test_support::DataDirectory data; // not the user's saved calibrations; before the manager
   std::unique_ptr<DeviceManager> manager;
   ClientId client;
   std::string device;

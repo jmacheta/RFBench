@@ -94,7 +94,9 @@ TEST_F(Profiles, EveryShippedTestParsesAndStartsOnTheSim) {
     auto const answer = start(profile, inputs, from, upto);
     ASSERT_TRUE(answer.contains("result")) << answer.dump();
     call("run.stop", Json::object(), client);
-    ASSERT_FALSE(ended().is_null());
+    auto const run = ended();
+    ASSERT_FALSE(run.is_null());
+    EXPECT_NE(run["state"], "failed") << run.dump();
     call("run.clear", Json::object(), client);
   }
 }
