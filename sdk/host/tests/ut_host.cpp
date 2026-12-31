@@ -400,6 +400,16 @@ TEST(Host, AnExceptionOfTheJsonLibraryOutOfThePluginIsADeviceError) {
   EXPECT_TRUE((*device)->read({}, listener).has_value()) << "the host goes on";
 }
 
+TEST(Host, AHostThatEndsBetweenAWriteAndItsSchemaIsDisconnected) {
+  Listener listener;
+  auto driver = hostile();
+  auto device = driver.open("hostile:x?abort=schema", listener, listener);
+  ASSERT_TRUE(device.has_value()) << device.error().message;
+  auto const report = (*device)->write({{"level", 5.0}}, listener);
+  ASSERT_FALSE(report.has_value());
+  EXPECT_EQ(report.error().code, device::Code::disconnected) << report.error().message;
+}
+
 TEST(Host, TwoHostsRunAtOnceAndDiscoveryListsAsInProcess) {
   Server server;
   auto const found = server.call("devices.discover", json::object());

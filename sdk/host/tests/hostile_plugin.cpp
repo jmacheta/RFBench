@@ -1,8 +1,8 @@
 // The test-only module of the process host: a device that hangs, aborts or lingers where its address says so.
-// hostile:x?hang=open|write|acquire|close, ?abort=acquire, ?linger=<file> (the session of a closed device ends 4 s later,
-// then the file is written), ?fail=open (after that session began), ?wait=cancel|pause, ?mark=1 (the open writes "opened"
-// into the data directory), ?big=run (the result is beyond the message limit), ?throw=json (run lets a json exception out); the configured address
-// hostile:discover hangs the discovery.
+// hostile:x?hang=open|write|acquire|close, ?abort=acquire|schema (the one after a write), ?linger=<file> (the session of a closed device ends 4 s
+// later, then the file is written), ?fail=open (after that session began), ?wait=cancel|pause, ?mark=1 (the open writes "opened" into the data
+// directory), ?big=run (the result is beyond the message limit), ?throw=json (run lets a json exception out); the configured address hostile:discover
+// hangs the discovery.
 
 #include <atomic>
 #include <chrono>
@@ -51,6 +51,9 @@ public:
 
   // NOLINTBEGIN(clang-diagnostic-missing-designated-field-initializers): the other fields are their defaults
   Schema schema() override {
+    if(option("abort") == "schema" && extended) {
+      std::abort();
+    }
     Schema schema;
     schema.device_label = "Hostile";
     schema.parameters = {{.id = "level", .label = "Level", .type = Type::real}, {.id = "points", .label = "Points", .type = Type::real_array}};
