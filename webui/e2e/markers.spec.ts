@@ -532,3 +532,16 @@ test("another stream without a frame shows nothing of the stream before", async 
   await expect(page.getByLabel("Stream of the traces, markers and measurements")).toHaveValue("rx.time");
   await expect(sect(page, "M1").locator(".at")).toHaveCount(0);
 });
+
+test("a marker offers only what the markers before it allow", async ({ page }) => {
+  await openMarkers(page);
+  for (const id of ["M1", "M2", "M3"]) {
+    await markers(page).getByRole("button", { name: "Add marker" }).click();
+    await expect(sect(page, id)).toBeVisible();
+  }
+  await sect(page, "M1").locator(".shexpand").click();
+  await expect(page.getByLabel("Kind of M1").locator("option", { hasText: /Next peak|Peak left|Peak right|dB down/ })).toHaveCount(0);
+  await sect(page, "M2").locator(".shexpand").click();
+  await page.getByLabel("Kind of M2").selectOption("next_peak");
+  await expect(page.getByLabel("Search base of M2").locator("option")).toHaveText(["M1"]);
+});

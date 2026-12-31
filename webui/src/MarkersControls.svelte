@@ -166,7 +166,8 @@
       {/if}
     </div>
   {/if}
-  {#each settings.markers as marker (marker.id)}
+  {#each settings.markers as marker, index (marker.id)}
+    {@const earlier = settings.markers.slice(0, index)}
     {@const open = openSects[marker.id] === true}
     <div class="sect" data-marker={marker.id}>
       <div class="shead">
@@ -210,7 +211,7 @@
               value={marker.kind}
               onchange={(event) => setKind(marker, event.currentTarget.value as MarkerKind)}
             >
-              {#each offered as entry (entry)}
+              {#each offered.filter((entry) => !isRelative(entry) || earlier.length > 0) as entry (entry)}
                 <option value={entry}>{markerKindLabel(entry)}</option>
               {/each}
             </select>
@@ -248,8 +249,7 @@
                 value={marker.of ?? ""}
                 onchange={(event) => patchMarker(marker.id, { of: event.currentTarget.value === "" ? undefined : event.currentTarget.value })}
               >
-                <option value="">none</option>
-                {#each settings.markers.filter((candidate) => candidate.id !== marker.id) as other (other.id)}
+                {#each earlier as other (other.id)}
                   <option value={other.id}>{other.id}</option>
                 {/each}
               </select>
@@ -263,8 +263,8 @@
               onchange={(event) => void measure.update(stream, { markers: setReference(settings.markers, marker.id, event.currentTarget.value) })}
             >
               <option value="">none</option>
-              {#each settings.markers.slice(0, settings.markers.findIndex((candidate) => candidate.id === marker.id)) as earlier (earlier.id)}
-                <option value={earlier.id}>Δ {earlier.id}</option>
+              {#each earlier as other (other.id)}
+                <option value={other.id}>Δ {other.id}</option>
               {/each}
             </select>
             {#if tracks(marker.kind)}
@@ -290,11 +290,9 @@
             <button aria-label={`Set ${marker.id} to peak`} onclick={() => patchMarker(marker.id, { kind: "peak", track: true })}>Set to peak</button>
             <button
               aria-label={`Set ${marker.id} to next peak`}
-              disabled={settings.markers.findIndex((candidate) => candidate.id === marker.id) === 0}
+              disabled={earlier.length === 0}
               onclick={() => {
-                const index = settings.markers.findIndex((candidate) => candidate.id === marker.id);
-                const of = settings.markers[index - 1]?.id;
-                patchMarker(marker.id, { kind: "next_peak", track: true, ...(of === undefined ? {} : { of }) });
+                patchMarker(marker.id, { kind: "next_peak", track: true, of: earlier.at(-1)!.id });
               }}
             >
               Set to next peak
