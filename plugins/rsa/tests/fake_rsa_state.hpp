@@ -99,6 +99,7 @@ public:
   int dpx_ready_after = 0;         // DPX_WaitForDataReady calls that return "not ready" before each frame
   int dpx_bitmap_width_off = 0;    // added to the width of the frame buffer, to script a buffer that does not fit
   std::uint32_t dpx_status = 0;    // DPX_FrameBuffer.acqDataStatus
+  bool dpx_null_trace = false;     // the second trace of the frame buffer is missing
   int stream_block = 4096;         // IQSTREAM_GetIQDataBufferSize: the samples of a block
   std::uint32_t stream_status = 0; // IQSTRMIQINFO.acqStatus of every block
 
@@ -225,6 +226,7 @@ public:
     dpx_ready_after = 0;
     dpx_bitmap_width_off = 0;
     dpx_status = 0;
+    dpx_null_trace = false;
     dpx = {};
     preset();
     set_default();

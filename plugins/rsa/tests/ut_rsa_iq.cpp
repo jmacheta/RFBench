@@ -27,7 +27,7 @@ TEST_F(Rsa, ARsaSpanZeroIsZeroSpanItsWindowIsTheCenterAndItConfiguresTheIqBlock)
   EXPECT_GE(position(calls, "IQBLK_SetIQBandwidth(100000)"), 0) << "the bandwidth is the RBW";
   EXPECT_GE(position(calls, "IQBLK_SetIQRecordLength(21875"), 0) << "0.1 s at 218.75 kS/s";
   EXPECT_FALSE(contains(calls, "SPECTRUM_AcquireTrace"));
-  EXPECT_FALSE(report.schema_changed);
+  EXPECT_TRUE(report.schema_changed);
 
   // Edges that meet are zero span too, and a span between 0 and minSpan is coerced up.
   report = written({{Id{"sweep.span"}, Value{40e6}}});
@@ -127,9 +127,8 @@ TEST_F(Rsa, ARsaZeroSpanSweepTimeSetsTheRecordAndIsCoercedIntoItsRange) {
   written({{Id{"sweep.span"}, Value{40e6}}});
   fake().clear_calls();
   report = written({{Id{"sweep_time"}, Value{0.3}}});
-  EXPECT_EQ(report.results.at(0).outcome, Outcome::applied);
+  EXPECT_EQ(report.results.at(0).outcome, Outcome::rejected) << "outside zero span there is no sweep time";
   EXPECT_TRUE(mutating(fake().calls()).empty());
-  EXPECT_DOUBLE_EQ(real(values({"sweep_time"}), "sweep_time"), 0.3);
 }
 
 TEST_F(Rsa, ARsaZeroSpanFlagsFollowTheIqBlockStatusAndTheSpectrumComesBackWithASpan) {

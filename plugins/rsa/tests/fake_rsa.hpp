@@ -941,6 +941,9 @@ struct Calls {
       }
       d.trace_pointers[trace] = d.trace_data[trace].data();
     }
+    if(fake().dpx_null_trace) {
+      d.trace_pointers[1] = nullptr;
+    }
     out->numSpectrumTraces = 3;
     out->spectrumTraceLength = static_cast<std::int32_t>(points);
     out->spectrumTraces = d.trace_pointers.data();

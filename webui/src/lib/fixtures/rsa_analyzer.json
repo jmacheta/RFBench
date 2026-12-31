@@ -204,30 +204,6 @@
       "auto_of": "",
       "choices": [],
       "columns": [],
-      "default_value": 0.1,
-      "description": "the length of one zero-span sweep; the level over it is the frame.",
-      "group": "",
-      "id": "sweep_time",
-      "label": "Sweep time",
-      "log_scale": false,
-      "ranges": [
-        {
-          "max": 2.2,
-          "min": 0.001,
-          "step": 0.0
-        }
-      ],
-      "shapes_data": true,
-      "tag": "spectrum.sweep_time",
-      "type": "real",
-      "unit": "s"
-    },
-    {
-      "access": "read_write",
-      "allowed": [],
-      "auto_of": "",
-      "choices": [],
-      "columns": [],
       "description": "points per trace; the library accepts odd counts only.",
       "group": "",
       "id": "sweep.points",

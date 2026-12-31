@@ -150,6 +150,7 @@ struct ReadBack {
   // The bandwidth range is read at open, the others are what the last zero-span write set.
   double iq_min_bandwidth_hz = 0;
   double iq_max_bandwidth_hz = 0;
+  double iq_bandwidth_hz = 0;
   double iq_rate_hz = 0;
   int iq_length = 0;
   // The bandwidth range is read at open.
@@ -264,7 +265,8 @@ private:
   void add_reference_parameters(std::vector<device::Parameter> &list) const;
   [[nodiscard]] device::Values snapshot() const;
   [[nodiscard]] device::Values provenance_now() const;
-  [[nodiscard]] device::Schema build_schema() const;
+  /** `every_sweep_setting` keeps those of the other span mode: a write that changes the span is checked against it. */
+  [[nodiscard]] device::Schema build_schema(bool every_sweep_setting = false) const;
   [[nodiscard]] device::Schema build_iq_schema(device::Schema schema) const;
 
   // dpx.cpp
@@ -356,6 +358,7 @@ private:
   bool stream_restarted = false;              // the next block follows a start of the stream
   bool zero_span = false;                     // the span is 0: the acquisitions are IQ blocks
   double sweep_time_s = default_sweep_time_s; // the window of a zero-span sweep; the library has no sweep time
+  double rbw_asked_hz = 0;                    // sent again with each settings write: the one read back would creep
   bool armed = false;
   Engine engine;
   bool busy_set = false; // the busy state currently reported to the Progress

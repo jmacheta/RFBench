@@ -122,5 +122,65 @@ TEST_F(Rsa, TheReferenceLevelIsInDbmWhereTheUnitIsNotOffered) {
   EXPECT_EQ(parameter_of(dev().schema(), "ref_level")->unit, "V");
 }
 
+TEST_F(Rsa, AZeroSpanOffersOnlyWhatItsIqBlockTakes) {
+  open();
+  auto const offered = [this](std::string_view id) { return parameter_of(dev().schema(), id) != nullptr; };
+  EXPECT_FALSE(offered("sweep_time"));
+  EXPECT_TRUE(offered("window"));
+  auto report = written({{Id{"sweep.span"}, Value{0.0}}, {Id{"sweep_time"}, Value{0.2}}});
+  EXPECT_TRUE(report.schema_changed);
+  EXPECT_EQ(result_for(report, "sweep_time").outcome, Outcome::applied) << result_for(report, "sweep_time").message;
+  EXPECT_TRUE(offered("sweep_time"));
+  EXPECT_FALSE(offered("window"));
+  EXPECT_FALSE(offered("vbw"));
+  EXPECT_FALSE(offered("vbw.enabled"));
+  report = written({{Id{"rbw"}, Value{10.0}}});
+  EXPECT_EQ(result_for(report, "rbw").outcome, Outcome::coerced);
+  EXPECT_EQ(real(values({"rbw"}), "rbw"), 100.0);
+  report = written({{Id{"sweep.span"}, Value{40e6}}, {Id{"rbw"}, Value{100e3}}, {Id{"window"}, Value{std::string{"hann"}}}});
+  EXPECT_TRUE(report.schema_changed);
+  EXPECT_EQ(result_for(report, "window").outcome, Outcome::applied) << result_for(report, "window").message;
+  EXPECT_FALSE(offered("sweep_time"));
+}
+
+TEST_F(Rsa, AZeroSpanNearZeroHzIsNotRefusedForTheSpanItDoesNotUse) {
+  open();
+  written({{Id{"rbw"}, Value{1e6}}});
+  auto const report = written({{Id{"sweep.center"}, Value{100e3}}, {Id{"sweep.span"}, Value{0.0}}});
+  for(auto const &result : report.results) {
+    EXPECT_EQ(result.outcome, Outcome::applied) << result.id << ": " << result.message;
+  }
+}
+
+TEST_F(Rsa, TheRbwAskedForIsSentAgainNotTheRoundedOne) {
+  open();
+  fake().coerce(10e6, 9602707);
+  written({{Id{"rbw"}, Value{10e6}}});
+  written({{Id{"sweep.points"}, Value{std::int64_t{1001}}}});
+  EXPECT_EQ(fake().settings.rbw, 10e6);
+  fake().coerce(100e3, 99000);
+  written(mode_write("dpx"));
+  EXPECT_EQ(real(values({"rbw"}), "rbw"), 99000);
+  ASSERT_TRUE(acquire_until(1).has_value());
+  EXPECT_EQ(fake().dpx.rbw, 100e3);
+}
+
+TEST_F(Rsa, APresetForgetsWhetherTheSpectrumMeasurementIsOn) {
+  open();
+  ASSERT_TRUE(acquire_until(1).has_value());
+  ASSERT_TRUE(dev().run("preset", {}, probe).has_value());
+  ASSERT_TRUE(acquire_until(2).has_value());
+  EXPECT_EQ(fake().count_of("SPECTRUM_SetEnable(1)"), 2);
+}
+
+TEST_F(Rsa, ADpxBufferWithoutOneOfItsTracesIsADeviceError) {
+  open();
+  written(mode_write("dpx"));
+  fake().dpx_null_trace = true;
+  auto const failed = acquire_until(1);
+  ASSERT_FALSE(failed.has_value());
+  EXPECT_EQ(failed.error().code, Code::device_error);
+}
+
 } // namespace
 } // namespace rsa_test

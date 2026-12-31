@@ -174,7 +174,7 @@ Schema RsaDevice::build_iq_schema(Schema schema) const {
   return schema;
 }
 
-Schema RsaDevice::build_schema() const {
+Schema RsaDevice::build_schema(bool every_sweep_setting) const {
   Schema schema;
   schema.device_label =
       "Tektronix " + std::string{text_of(info.nomenclature)} + " " + serial + " (firmware " + std::string{text_of(info.fwVersion)} + ")";
@@ -218,7 +218,8 @@ Schema RsaDevice::build_schema() const {
   list.push_back(std::move(points));
   auto rbw = make("rbw", "RBW", "the resolution bandwidth of the window set below; the library rounds it.", Type::real, Access::read_write, "Hz",
                   true, "spectrum.rbw");
-  rbw.ranges = {Range{.min = limits.minRBW, .max = limits.maxRBW, .step = 0}};
+  rbw.ranges = {zero_span ? Range{.min = read_back.iq_min_bandwidth_hz, .max = read_back.iq_max_bandwidth_hz, .step = 0}
+                          : Range{.min = limits.minRBW, .max = limits.maxRBW, .step = 0}};
   rbw.log_scale = true;
   list.push_back(std::move(rbw));
   auto window = make("window", "Window", "the FFT window; the RBW is that of this window.", Type::choice, Access::read_write, "", true, "");
@@ -321,6 +322,12 @@ Schema RsaDevice::build_schema() const {
   list.push_back(make("status.alignment_needed", "Alignment needed", "the library asks for an alignment (always true after the preset).",
                       Type::boolean, Access::read, "", false, ""));
   add_reference_parameters(list);
+  if(!every_sweep_setting) { // a zero span is one IQ block: no window or VBW, but a sweep time
+    std::erase_if(list, [this](Parameter const &parameter) {
+      Id const &id = parameter.id;
+      return zero_span ? id == "window" || id == "vbw" || id == "vbw.enabled" : id == "sweep_time";
+    });
+  }
   // The web UI places the untagged parameters in its chips by these groups; the rest is setup.
   for(Parameter &parameter : list) {
     if(parameter.tag.empty() && parameter.group.empty()) {

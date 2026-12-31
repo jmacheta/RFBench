@@ -136,15 +136,18 @@ void share_step(WriteState &state, Step::Op kind, std::size_t entry, double numb
 }
 
 void RsaDevice::validate_entries(Values const &changes, WriteState &state) {
-  for(std::size_t const index : write_order(built_schema.parameters, changes)) {
+  // A write that changes the span may carry what the other span mode offers.
+  bool const span_written = mode == Mode::analyzer && std::ranges::any_of(changes, is_window_id, &Values::value_type::first);
+  Schema const offered = span_written ? build_schema(true) : built_schema;
+  for(std::size_t const index : write_order(offered.parameters, changes)) {
     auto const &[id, value] = changes[index];
     if(id == "mode") {
       continue; // settled before the validation (apply_mode)
     }
-    std::string problem = check_change(built_schema.parameters, id, value).value_or("");
+    std::string problem = check_change(offered.parameters, id, value).value_or("");
     bool const dpx_entry = mode == Mode::dpx && dpx_value_of(id).has_value();
     // A sweep entry of this mode takes part in the window check, and one that fails rejects them all.
-    if(mode == Mode::analyzer && is_window_id(id) && find_parameter(built_schema.parameters, id) != nullptr) {
+    if(mode == Mode::analyzer && is_window_id(id) && find_parameter(offered.parameters, id) != nullptr) {
       state.sweep_entries.push_back(index);
       if(problem.empty() && id == "sweep.span" && as_number(value).value_or(0) < 0) {
         problem = "the window must end above its start";
@@ -264,7 +267,9 @@ std::string RsaDevice::check_settings_entry(Id const &id, Value const &value, st
     std::int64_t const clamped = std::clamp<std::int64_t>(std::get<std::int64_t>(value), limits.minTraceLength, limits.maxTraceLength);
     state.settings.traceLength = static_cast<int>(clamped + (1 - (clamped % 2)));
   } else if(id == "rbw") {
-    state.settings.rbw = std::clamp(as_number(value).value_or(0), limits.minRBW, limits.maxRBW);
+    double const low = zero_span ? read_back.iq_min_bandwidth_hz : limits.minRBW;
+    double const high = zero_span ? read_back.iq_max_bandwidth_hz : limits.maxRBW;
+    state.settings.rbw = std::clamp(as_number(value).value_or(0), low, high);
   } else if(id == "vbw") {
     state.settings.vbw = std::clamp(as_number(value).value_or(0), limits.minVBW, limits.maxVBW);
   } else if(id == "vbw.enabled") {

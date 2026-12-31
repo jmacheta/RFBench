@@ -199,7 +199,7 @@ std::optional<Value> RsaDevice::dpx_value_of(Id const &id) const {
     return Value{dpx.span_hz};
   }
   if(id == "rbw") {
-    return Value{dpx.rbw_hz};
+    return Value{dpx.actual_rbw_hz};
   }
   if(id == "sweep.points") {
     return Value{static_cast<std::int64_t>(dpx.width)};
@@ -311,7 +311,7 @@ int RsaDevice::configure_dpx(DpxSettings settings, char const *&function) {
   if(int const status = api.DPX_GetSettings(&actual); status != v::noError) {
     return status;
   }
-  settings.rbw_hz = actual.actualRBW;
+  settings.actual_rbw_hz = actual.actualRBW;
   dpx = settings;
   dpx_min_rbw_hz = min_rbw;
   dpx_max_rbw_hz = max_rbw;
@@ -348,7 +348,8 @@ Result<DpxImage> RsaDevice::copy_dpx_buffer(bool images) {
   bool const bad = std::cmp_not_equal(buffer.numSpectrumTraces, dpx_trace_count) || buffer.spectrumTraces == nullptr ||
                    buffer.spectrumBitmap == nullptr || std::cmp_not_equal(buffer.spectrumTraceLength, points) ||
                    std::cmp_not_equal(buffer.spectrumBitmapWidth, width) || buffer.spectrumBitmapHeight < 2 ||
-                   buffer.spectrumBitmapSize != buffer.spectrumBitmapWidth * buffer.spectrumBitmapHeight;
+                   buffer.spectrumBitmapSize != buffer.spectrumBitmapWidth * buffer.spectrumBitmapHeight ||
+                   std::ranges::contains(std::span{buffer.spectrumTraces, static_cast<std::size_t>(dpx_trace_count)}, nullptr);
   DpxImage image;
   if(!bad) {
     for(int trace = 0; trace < dpx_trace_count; ++trace) { // the library gives W, the frames dBm

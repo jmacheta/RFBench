@@ -40,7 +40,8 @@ constexpr std::array<Named, 3> sogram_trace_types = {{{.id = "average", .label =
 // Held here and sent before every run of the DPX: the library reports back the actual RBW only.
 struct DpxSettings {
   double span_hz = 10e6;
-  double rbw_hz = 100e3;    // after a configuration: the library's actual RBW
+  double rbw_hz = 100e3;    // the RBW asked, in the range of the span
+  double actual_rbw_hz = 100e3;
   std::int32_t width = 801; // the bitmap's columns
   std::int32_t points_per_pixel = 1;
   double top_dbm = 0;

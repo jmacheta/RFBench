@@ -613,12 +613,14 @@ Result<Values> RsaDevice::preset() {
   if(auto const done = check("SPECTRUM_SetDefault", api.SPECTRUM_SetDefault()); !done.has_value()) {
     return std::unexpected{done.error()};
   }
+  engine.spectrum.reset(); // the preset or the default may have switched the spectrum measurement
   zero_span = false;
   held_frame.reset();
   ++settings_sequence;
   if(auto const refreshed = refresh(all_groups & ~power_group); !refreshed.has_value()) {
     return std::unexpected{refreshed.error()};
   }
+  rbw_asked_hz = read_back.settings.actualRBW;
   built_schema = build_schema();
   return Values{};
 }

@@ -45,11 +45,13 @@ bool same_as_requested(Id const &id, Value const &requested, Value const &actual
              (linear_level && id == "ref_level" ? 0.0 : absolute_tolerance);
 }
 
-/** A zero span keeps the spectrum setting valid at the narrowest span the RBW allows. */
-int send_settings(Api const &api, WriteState const &state, double min_span, bool sweep_given) {
+/** A zero span keeps the spectrum setting valid at the narrowest span the RBW and the center allow. */
+int send_settings(Api const &api, WriteState const &state, v::Spectrum_Limits const &limits, bool sweep_given) {
   v::Spectrum_Settings settings = state.settings;
+  settings.rbw = std::clamp(settings.rbw, limits.minRBW, limits.maxRBW); // a zero span may hold a wider IQ bandwidth
   if(state.zero_span) {
-    settings.span = std::max(min_span, settings.rbw);
+    settings.span = std::max(limits.minSpan, std::min(settings.rbw, 2 * state.center_hz));
+    settings.rbw = std::min(settings.rbw, settings.span);
   } else if(sweep_given) {
     settings.span = state.span_hz;
   }
@@ -104,6 +106,7 @@ int RsaDevice::configure_iq(WriteState const &state, char const *&function) {
   if(int const status = api.IQBLK_SetIQRecordLength(length); status != v::noError) {
     return status;
   }
+  read_back.iq_bandwidth_hz = bandwidth;
   read_back.iq_rate_hz = rate;
   read_back.iq_length = length;
   return v::noError;
@@ -121,7 +124,13 @@ int RsaDevice::send_step(Step const &step, WriteState &state, char const *&funct
   }
   case Step::Op::settings:
     function = "SPECTRUM_SetSettings";
-    return send_settings(api, state, limits.minSpan, !state.sweep_entries.empty() && state.sweep_problem.empty());
+    {
+    int const status = send_settings(api, state, limits, !state.sweep_entries.empty() && state.sweep_problem.empty());
+    if(status == v::noError) {
+      rbw_asked_hz = state.zero_span ? state.settings.rbw : std::clamp(state.settings.rbw, limits.minRBW, limits.maxRBW);
+    }
+    return status;
+  }
   case Step::Op::setter:
     function = step.setter->function;
     return step.setter->send(api, step.number);
@@ -199,7 +208,7 @@ Result<void> RsaDevice::send_steps(Values const &changes, WriteState &state) {
     if(step.op == Step::Op::iq_config && !zero_span) { // the dummy span of zero span is taken back
       state.zero_span = false;
       state.span_hz = state.initial_span_hz;
-      if(int const sent = send_settings(api, state, limits.minSpan, true); ends_write(classify(sent))) {
+      if(int const sent = send_settings(api, state, limits, true); ends_write(classify(sent))) {
         return std::unexpected{status_error(api, "SPECTRUM_SetSettings", sent)};
       }
     }
@@ -348,10 +357,11 @@ Result<void> RsaDevice::fit_window() {
     return {};
   }
   settings.span = widest;
-  settings.rbw = std::min(settings.actualRBW, widest);
+  settings.rbw = std::min(rbw_asked_hz, widest);
   if(auto const sent = check("SPECTRUM_SetSettings", api.SPECTRUM_SetSettings(settings), "mode"); !sent.has_value()) {
     return sent;
   }
+  rbw_asked_hz = settings.rbw;
   return refresh(settings_group);
 }
 
@@ -411,6 +421,7 @@ Result<WriteReport> RsaDevice::write(Values const &changes, [[maybe_unused]] Pro
   auto const traces_before = enabled_traces();
   auto const unit_before = read_back.settings.verticalUnit;
   std::optional<double> const level_before = generator_level_copy;
+  bool const zero_span_before = zero_span;
   WriteState state;
   state.rejected.assign(changes.size(), std::nullopt);
   auto const mode_switched = apply_mode(changes, state);
@@ -425,7 +436,7 @@ Result<WriteReport> RsaDevice::write(Values const &changes, [[maybe_unused]] Pro
   state.center_hz = read_back.center_hz;
   state.span_hz = settings.actualStopFreq - settings.actualStartFreq;
   state.settings = settings;
-  state.settings.rbw = settings.actualRBW;
+  state.settings.rbw = rbw_asked_hz;
   state.trace_enabled = read_back.trace_enabled;
   state.trace_detector = read_back.trace_detector;
   state.auto_attenuation = read_back.auto_attenuation;
@@ -497,7 +508,8 @@ Result<WriteReport> RsaDevice::write(Values const &changes, [[maybe_unused]] Pro
     }
   }
   // The stream's channels and the unit strings follow the enabled traces and the unit.
-  bool const schema_changed = mode_changed || enabled_traces() != traces_before || read_back.settings.verticalUnit != unit_before ||
+  bool const schema_changed = mode_changed || zero_span != zero_span_before || enabled_traces() != traces_before ||
+                              read_back.settings.verticalUnit != unit_before ||
                               (mode == Mode::dpx && dpx_shape() != dpx_shape_before);
   if(schema_changed) {
     built_schema = build_schema();
