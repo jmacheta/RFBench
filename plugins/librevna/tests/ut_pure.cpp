@@ -78,8 +78,7 @@ TEST(LibreVna, APacketRoundTripsThroughEncodeAndDecode) {
   for(Packet const &packet :
       {made_packet(PacketType::Ack, {}), made_packet(PacketType::SetIdle, {}), made_packet(PacketType::RequestDeviceInfo, {}),
        made_packet(PacketType::RequestDeviceStatus, {}),
-       made_packet(PacketType::Generator, build_generator(GeneratorSettings{
-                                              .frequency = 433920000, .cdbm_level = -3000, .active_port = 2})),
+       made_packet(PacketType::Generator, build_generator(GeneratorSettings{.frequency = 433920000, .cdbm_level = -3000, .active_port = 2})),
        made_packet(PacketType::SweepSettings, build_sweep_settings(SweepSettings{.f_start = 400000000,
                                                                                  .f_stop = 500000000,
                                                                                  .points = 101,

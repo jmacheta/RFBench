@@ -326,8 +326,8 @@ std::vector<std::uint8_t> build_sweep_settings(SweepSettings const &settings) {
   put<std::uint32_t>(out, settings.if_bandwidth);
   put<std::int16_t>(out, settings.cdbm_excitation_start);
   // FW Protocol.hpp:161; the sync master and mode stay 0: the plugin sends no compound-device commands.
-  put<std::uint8_t>(out, static_cast<std::uint8_t>((settings.suppress_peaks ? 0x04U : 0U) |
-                                                   (settings.fixed_power ? 0x08U : 0U) | (settings.log_sweep ? 0x10U : 0U)));
+  put<std::uint8_t>(out, static_cast<std::uint8_t>((settings.suppress_peaks ? 0x04U : 0U) | (settings.fixed_power ? 0x08U : 0U) |
+                                                   (settings.log_sweep ? 0x10U : 0U)));
   put<std::uint16_t>(out, settings.stages_word);
   put<std::int16_t>(out, settings.cdbm_excitation_stop);
   put<std::uint16_t>(out, settings.dwell_time_us);

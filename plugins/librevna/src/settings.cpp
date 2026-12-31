@@ -494,8 +494,8 @@ Packet LibreVnaDevice::sweep_packet(std::size_t segment) const {
   settings.signal_id = held.signal_id;
   // As the GUI derives it (GUI librevnadriver.cpp:568). The firmware's DFT counts its points from the spacing in whole Hz and sends
   // no result with one of 0 (FW SpectrumAnalyzer.cpp, SA::Setup); 2 Hz a point keeps it above with an RBW of 13 Hz or more.
-  settings.use_dft = held.dft_mode && !held.output && held.rbw_hz <= dft_rbw_limit_hz &&
-                     held.stop_hz - held.start_hz >= 2 * static_cast<double>(held.points);
+  settings.use_dft =
+      held.dft_mode && !held.output && held.rbw_hz <= dft_rbw_limit_hz && held.stop_hz - held.start_hz >= 2 * static_cast<double>(held.points);
   settings.apply_receiver_correction = held.arc;
   settings.apply_source_correction = held.asc;
   settings.tracking_generator = held.output;

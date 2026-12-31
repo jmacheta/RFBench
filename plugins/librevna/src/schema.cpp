@@ -119,8 +119,7 @@ Schema LibreVnaDevice::build_schema(Mode target) const {
     add_in("amplitude", read_only(param("max_input_level", "Max input level", Type::real, "dBm", "device.max_input_level"),
                                   "The maximum safe input level of every port, the user manual's limit; the ports have no input protection."));
     // A power sweep holds one frequency, so the window is out of force in it.
-    auto const window_condition =
-        target == Mode::vna ? std::optional{AppliesWhen{.id = "sweep.type", .values = {"frequency"}}} : std::nullopt;
+    auto const window_condition = target == Mode::vna ? std::optional{AppliesWhen{.id = "sweep.type", .values = {"frequency"}}} : std::nullopt;
     for(auto const &[id, label, tag] : {std::tuple{"sweep.start", "Start", "spectrum.start"}, std::tuple{"sweep.stop", "Stop", "spectrum.stop"},
                                         std::tuple{"sweep.center", "Center", "spectrum.center"}}) {
       Parameter parameter = described(param(id, label, Type::real, "Hz", tag, true), "Part of the sweep window, in Hz.");

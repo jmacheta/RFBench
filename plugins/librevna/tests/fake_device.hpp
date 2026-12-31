@@ -97,15 +97,15 @@ public:
   float sa_level = 1.0F;                    // linear, where 1.0 = 0 dBm
   std::optional<float> second_pass_level;   // of the second and later passes
   std::optional<std::complex<double>> second_pass_p1;
-  std::int64_t step_us = 1000;              // between points in zero span
+  std::int64_t step_us = 1000; // between points in zero span
 
   std::optional<std::uint16_t> skip_point_at; // never sent; a middle point
   bool silent = false;
   std::optional<std::int64_t> overload_at; // after this many points, one status with the overload and one without
-  int status_every_reads = 0; // a status the device sends by itself, between the reads that bring nothing
-  bool own_status_waits = true;    // one stands in the buffer ahead of a RequestDeviceStatus
-  bool answer_is_unfilled = false; // the answer to a request: only the MCU temperature is filled in
-  std::int64_t budget = -1; // generate at most this many points, then go silent
+  int status_every_reads = 0;              // a status the device sends by itself, between the reads that bring nothing
+  bool own_status_waits = true;            // one stands in the buffer ahead of a RequestDeviceStatus
+  bool answer_is_unfilled = false;         // the answer to a request: only the MCU temperature is filled in
+  std::int64_t budget = -1;                // generate at most this many points, then go silent
   std::chrono::milliseconds point_delay{0};
   std::optional<std::int64_t> announce_after;      // after this many points, a status packet of the current script
   std::optional<std::int64_t> status_after_points; // a RequestDeviceStatus answers after this many points

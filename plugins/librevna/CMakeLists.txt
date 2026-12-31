@@ -20,6 +20,7 @@ endif ()
 add_library(
   rfbench_librevna STATIC
   src/acquire.cpp
+  src/commander.cpp
   src/compute.cpp
   src/driver.cpp
   src/librevna_device.cpp

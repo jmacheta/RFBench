@@ -26,8 +26,8 @@
 #include "rfbench/device/plugin.hpp"
 #include "rfbench/plugins/librecal/librecal_device.hpp"
 #include "rfbench/test_support/lossy_stream.hpp"
-#include "rfbench/transport/serial_port.hpp"
 #include "rfbench/test_support/quiet_host.hpp"
+#include "rfbench/transport/serial_port.hpp"
 
 namespace {
 
@@ -82,8 +82,7 @@ std::filesystem::path recorded(char const *name) { return std::filesystem::path{
 using Exchange = std::pair<std::string, std::string>; // without the line ends
 
 // The open of a module with all ports at none, then `more`. An empty command is a reply that arrives without one.
-std::filesystem::path scripted(std::vector<Exchange> const &more, std::string const &firmware = "0.3.0",
-                               std::string const &sets = "FACTORY,MINE") {
+std::filesystem::path scripted(std::vector<Exchange> const &more, std::string const &firmware = "0.3.0", std::string const &sets = "FACTORY,MINE") {
   std::vector<Exchange> exchanges{{"*IDN?", "LibreCAL,LibreCAL,TEST," + firmware},
                                   {":PORTS?", "4"},
                                   {":COEFF:LIST?", sets},

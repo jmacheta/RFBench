@@ -17,6 +17,7 @@
 #include <variant>
 #include <vector>
 
+#include "commander.hpp"
 #include "compute.hpp"
 #include "librevna_protocol.hpp"
 #include "rfbench/device/device.hpp"
@@ -217,31 +218,8 @@ public:
   device::Result<void> acquire(device::Sink &sink) override;
 
 private:
-  // Makes the running call's Progress the one the waits ask.
-  class Current {
-  public:
-    Current(LibreVnaDevice &device, device::Progress *progress) : device{device}, previous{device.current} { device.current = progress; }
-    ~Current() { device.current = previous; }
-    Current(Current const &) = delete;
-    Current &operator=(Current const &) = delete;
-    Current(Current &&) = delete;
-    Current &operator=(Current &&) = delete;
-
-  private:
-    LibreVnaDevice &device;
-    device::Progress *previous;
-  };
-
-  // Every send passes the never-send guard.
-  [[nodiscard]] device::Result<void> command(Packet const &packet);
-  [[nodiscard]] device::Result<Packet> request(PacketType type, PacketType data_type);
-  // Nothing when the deadline passes; every other packet is handled on the way.
-  [[nodiscard]] device::Result<std::optional<Packet>> wait_for(SteadyTime deadline, std::initializer_list<PacketType> wanted);
   void handle_packet(Packet const &packet);
-  [[nodiscard]] bool stop_requested() const;
-  // Does not ask the caller's stop: the device goes idle although the call that asked to stop is ending.
   [[nodiscard]] device::Result<void> set_idle(); // once confirmed: no cycle, not sweeping
-  [[nodiscard]] device::Result<void> send_idle();
   static void accumulate_datapoint(VnaDatapoint const &point, Cycle &cycle);
   static void accumulate_result(SpectrumAnalyzerPoint const &point, Cycle &cycle);
 
@@ -261,9 +239,6 @@ private:
   // A status the device sent by itself. The answer to a request holds only the CPU temperature (FW App.cpp:168).
   void apply_status(DeviceStatus const &status);
   [[nodiscard]] std::uint16_t stages_word() const;
-
-  // The first point packet names the count; an empty table answers nothing and the deadline ends the collection.
-  [[nodiscard]] device::Result<std::vector<CalPoint>> read_cal_points(PacketType request_type, PacketType point_type);
 
   [[nodiscard]] device::Result<void> fetch_table(std::optional<device::Table> &slot, PacketType request_type, PacketType point_type);
 
@@ -311,10 +286,9 @@ private:
   [[nodiscard]] device::Axis frame_axis(Cycle const &cycle, bool partial) const;
   [[nodiscard]] device::Frame build_frame(Cycle const &cycle, WallTime finished, bool partial = false);
 
-  std::unique_ptr<PacketLink> link;
+  Commander commander;
   device::Host &host;
   LibreVnaOptions options;
-  device::Progress *current = nullptr;
 
   DeviceInfo info;
   std::string firmware;

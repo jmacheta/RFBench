@@ -78,7 +78,7 @@ std::optional<std::string> LibreVnaDevice::reject_reason(Id const &id, Value con
 }
 
 Result<Values> LibreVnaDevice::read(std::span<Id const> ids, Progress &progress) {
-  Current const guard{*this, &progress};
+  Commander::Call const call{commander, &progress};
   std::vector<Id> wanted{ids.begin(), ids.end()};
   bool const everything = wanted.empty();
   if(everything) {
@@ -97,7 +97,7 @@ Result<Values> LibreVnaDevice::read(std::span<Id const> ids, Progress &progress)
       everything || std::ranges::any_of(wanted, [](Id const &id) { return id.starts_with("status.") || id.starts_with("temperature."); });
   if(asks_status) {
     // A pending sweep stays pending: datapoints that arrive during the read join it.
-    auto const answer = request(PacketType::RequestDeviceStatus, PacketType::DeviceStatus);
+    auto const answer = commander.request(PacketType::RequestDeviceStatus, PacketType::DeviceStatus);
     if(!answer.has_value()) {
       return std::unexpected{answer.error()};
     }
@@ -120,7 +120,7 @@ Result<Values> LibreVnaDevice::read(std::span<Id const> ids, Progress &progress)
     }
   }
   if(due("frequency.correction", frequency_correction.has_value())) {
-    auto const answer = request(PacketType::RequestFrequencyCorrection, PacketType::FrequencyCorrection);
+    auto const answer = commander.request(PacketType::RequestFrequencyCorrection, PacketType::FrequencyCorrection);
     if(!answer.has_value()) {
       return std::unexpected{answer.error()};
     }
@@ -138,7 +138,7 @@ Result<Values> LibreVnaDevice::read(std::span<Id const> ids, Progress &progress)
 }
 
 Result<void> LibreVnaDevice::fetch_table(std::optional<device::Table> &slot, PacketType request_type, PacketType point_type) {
-  auto const rows = read_cal_points(request_type, point_type);
+  auto const rows = commander.read_cal_points(request_type, point_type);
   if(!rows.has_value()) {
     return std::unexpected{rows.error()};
   }
@@ -150,7 +150,7 @@ Result<void> LibreVnaDevice::drop_pending() {
   if(!pending.has_value() && !flags.sweeping) {
     return {};
   }
-  link->discard_input();
+  commander.discard_input();
   pending.reset();
   return set_idle();
 }
@@ -220,7 +220,7 @@ void LibreVnaDevice::apply_window(WriteState &state) {
 }
 
 Result<void> LibreVnaDevice::send_setting_packet(Packet const &packet, WriteState &state, std::span<Entry *const> entries) {
-  auto const done = command(packet);
+  auto const done = commander.command(packet);
   if(!done.has_value()) {
     if(done.error().code != Code::device_error) {
       return done;
@@ -407,7 +407,7 @@ void LibreVnaDevice::count_settings(WriteState const &state) {
 }
 
 Result<WriteReport> LibreVnaDevice::write(Values const &changes, Progress &progress) {
-  Current const guard{*this, &progress};
+  Commander::Call const call{commander, &progress};
   WriteState state{.entries = {}, .before = snapshot(), .provenance_before = provenance_now(), .segments = {}};
   for(auto const &[id, value] : changes) {
     state.entries.push_back({.id = &id, .wanted = &value, .refused = {}});
@@ -436,7 +436,7 @@ Result<WriteReport> LibreVnaDevice::write(Values const &changes, Progress &progr
 }
 
 Result<Values> LibreVnaDevice::run(Id const &action, [[maybe_unused]] Values const &arguments, Progress &progress) {
-  Current const guard{*this, &progress};
+  Commander::Call const call{commander, &progress};
   if(action != "single_sweep" || mode == Mode::gen) {
     return std::unexpected{Error{.code = Code::invalid_argument, .message = "librevna: unknown action " + action, .id = action}};
   }

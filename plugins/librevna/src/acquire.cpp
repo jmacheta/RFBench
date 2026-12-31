@@ -170,7 +170,7 @@ Result<void> LibreVnaDevice::start_cycle(device::Sink &sink) {
   RFBENCH_ASSERT(mode != Mode::gen && (!active().sweeps(SweepType::segments) || !active().segments.empty()));
   if(pending.has_value() || flags.sweeping) {
     // A sweep a session left running is dropped, the stale datapoints are discarded.
-    link->discard_input();
+    commander.discard_input();
     pending.reset();
     if(auto const done = set_idle(); !done.has_value()) {
       return done;
@@ -209,7 +209,7 @@ Result<void> LibreVnaDevice::start_cycle(device::Sink &sink) {
   overload_seen = false;
   pending = std::move(cycle); // before the settings packet: its own datapoints join it
   flags.sweeping = true;      // the device may take a packet whose Ack is lost
-  if(auto const done = command(sweep_packet(0)); !done.has_value()) {
+  if(auto const done = commander.command(sweep_packet(0)); !done.has_value()) {
     pending.reset();
     return done;
   }
@@ -224,7 +224,7 @@ Result<bool> LibreVnaDevice::next_segment() {
   }
   auto const sent = [&]() -> Result<void> {
     // The segment's own points still on their way are beyond its passes and do not join.
-    if(auto const done = send_idle(); !done.has_value()) {
+    if(auto const done = commander.send_idle(); !done.has_value()) {
       return done;
     }
     Cycle &cycle = pending.value();
@@ -234,7 +234,7 @@ Result<bool> LibreVnaDevice::next_segment() {
     cycle.passes = 0;
     cycle.next_point = 0;
     cycle.last_packet = steady_now();
-    return command(sweep_packet(cycle.segment));
+    return commander.command(sweep_packet(cycle.segment));
   }();
   if(!sent.has_value()) {
     pending.reset();
@@ -272,7 +272,7 @@ Result<bool> LibreVnaDevice::wait_for_cycle(device::Sink &sink) {
     if(sink.stop_requested() != StopReason::none) {
       return false; // the caller's stop switch handles it; the cycle stays pending
     }
-    auto const received = link->receive(link_slice);
+    auto const received = commander.receive(link_slice);
     auto const now = steady_now();
     if(!received.has_value()) {
       pending.reset();
@@ -324,7 +324,7 @@ Result<void> LibreVnaDevice::read_pass(device::Sink &sink) {
     if(sink.stop_requested() != StopReason::none) {
       return {};
     }
-    auto const received = link->receive(std::min(link_slice, std::chrono::duration_cast<std::chrono::milliseconds>(deadline - steady_now())));
+    auto const received = commander.receive(std::min(link_slice, std::chrono::duration_cast<std::chrono::milliseconds>(deadline - steady_now())));
     if(!received.has_value()) {
       return std::unexpected{received.error()};
     }
@@ -403,7 +403,7 @@ Frame LibreVnaDevice::build_frame(Cycle const &cycle, WallTime finished, bool pa
 }
 
 Result<void> LibreVnaDevice::acquire(device::Sink &sink) {
-  Current const guard{*this, &sink};
+  Commander::Call const call{commander, &sink};
   if(schema_unannounced) {
     schema_unannounced = false;
     sink.schema_changed();
