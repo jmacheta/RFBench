@@ -430,6 +430,8 @@ private:
   [[nodiscard]] device::Result<bool> read_step_block(device::Sink &sink);
   // close ends it with the cancellation, idle stops the hardware stream, pause keeps it running.
   [[nodiscard]] device::Result<void> finish_run(device::StopReason stop);
+  // The steps of a stepped window, without the tracked tones.
+  [[nodiscard]] SweepPlan plan_of(Derivation const &derived) const RFBENCH_PRE(derived.fft_size > 0);
   [[nodiscard]] SweepPlan sweep_plan() const RFBENCH_POST(plan : plan.n_steps > 0 && plan.start <= plan.stop);
   [[nodiscard]] SweepStep step_of(SweepPlan const &plan, std::size_t step) const RFBENCH_PRE(step < plan.n_steps);
   [[nodiscard]] bool tracking() const { return generator != nullptr && generator->is_tracking(); }

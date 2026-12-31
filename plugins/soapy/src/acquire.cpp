@@ -207,15 +207,24 @@ Result<void> SoapyDevice::finish_run(StopReason stop) {
   return {};
 }
 
-// The LO stays the near-LO strip below its sub-window when the step rate holds that, else the ordinary guard. While tracking,
-// each side's tones cover the bins of all steps, so the waveform stays the same from step to step.
+// The LO stays the near-LO strip below its sub-window when the step rate holds that, else the ordinary guard.
+SweepPlan SoapyDevice::plan_of(Derivation const &derived) const {
+  double const bin_hz = derived.rate / static_cast<double>(derived.fft_size);
+  double const lo_dist = lo_distance(derived.rate, profile.lo_guard_hz + (lo_guard_bins * bin_hz));
+  double const sub_width = derived.rate > 0 ? ((derived.rate * usable_band_fraction / 2) - lo_dist) : 0;
+  std::size_t const n_steps = sub_width > 0 && derived.span > 0 ? static_cast<std::size_t>(std::ceil(derived.span / sub_width)) : 1;
+  return SweepPlan{.start = derived.center - (derived.span / 2),
+                   .stop = derived.center + (derived.span / 2),
+                   .span = derived.span,
+                   .n_steps = n_steps,
+                   .lo_dist = lo_dist};
+}
+
+// While tracking, each side's tones cover the bins of all steps, so the waveform stays the same from step to step.
 SweepPlan SoapyDevice::sweep_plan() const {
-  double const lo_dist = lo_distance(sample_rate, profile.lo_guard_hz + (lo_guard_bins * sample_rate / static_cast<double>(fft_size)));
-  double const sub_width = sample_rate > 0 ? ((sample_rate * usable_band_fraction / 2) - lo_dist) : 0;
-  std::size_t const n_steps = sub_width > 0 && span_hz > 0 ? static_cast<std::size_t>(std::ceil(span_hz / sub_width)) : 1;
-  SweepPlan plan{.start = center_hz - (span_hz / 2), .stop = center_hz + (span_hz / 2), .span = span_hz, .n_steps = n_steps, .lo_dist = lo_dist};
+  SweepPlan plan = plan_of({.center = center_hz, .span = span_hz, .rate = sample_rate, .fft_size = fft_size});
   if(tracking()) {
-    for(std::size_t const step : iota(std::size_t{0}, n_steps)) {
+    for(std::size_t const step : iota(std::size_t{0}, plan.n_steps)) {
       SweepStep const here = step_of(plan, step);
       Comb &comb = here.lo < here.start ? plan.below : plan.above;
       CropIndices const crop = crop_indices(here.lo, here.start, here.stop);

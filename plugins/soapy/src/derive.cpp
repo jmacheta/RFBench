@@ -141,10 +141,10 @@ std::expected<Derivation, std::string> SoapyDevice::derive_with(double center, d
     return std::unexpected{span > 0 ? "the sample rate is too low for a tracking sweep" : "tracking needs a frequency span"};
   }
   derive_bandwidth(derived);
+  derive_fft_size(derived, enbw, rbw);
   if(auto const placed = derive_lo(derived, guard); !placed.has_value()) {
     return std::unexpected{placed.error()};
   }
-  derive_fft_size(derived, enbw, rbw);
   return derived;
 }
 
@@ -269,21 +269,23 @@ void SoapyDevice::derive_bandwidth(Derivation &derived) const {
 
 // An error when the LO fits the range neither below nor above the window. A stepped window gives the first step's LO.
 std::expected<void, std::string> SoapyDevice::derive_lo(Derivation &derived, double guard) const {
-  double const start = derived.center - (derived.span / 2);
-  double const lo_dist = derived.stepped ? lo_distance(derived.rate, guard) : guard;
-  double const step_width = (derived.rate * usable_band_fraction / 2) - lo_dist;
-  auto const steps = derived.stepped && step_width > 0 ? static_cast<std::size_t>(std::ceil(derived.span / step_width)) : std::size_t{1};
-  for(std::size_t const step : iota(std::size_t{0}, std::max(steps, std::size_t{1}))) {
-    double const width = derived.span / static_cast<double>(std::max(steps, std::size_t{1}));
-    double const step_start = start + (width * static_cast<double>(step));
-    auto const beside = lo_beside(frequency_range, step_start, step_start + width, lo_dist);
+  auto const unplaced = std::unexpected{std::string{"the SDR cannot place its LO around the window"}};
+  if(!derived.stepped) {
+    auto const beside = lo_beside(frequency_range, derived.center - (derived.span / 2), derived.center + (derived.span / 2), guard);
     if(!beside.has_value()) {
-      return std::unexpected{"the SDR cannot place its LO around the window"};
+      return unplaced;
     }
-    if(step == 0) {
-      derived.lo = *beside;
+    derived.lo = *beside;
+    return {};
+  }
+  SweepPlan const plan = plan_of(derived);
+  for(std::size_t const step : iota(std::size_t{0}, plan.n_steps)) {
+    SweepStep const here = step_of(plan, step);
+    if(!lo_beside(frequency_range, here.start, here.stop, plan.lo_dist).has_value()) {
+      return unplaced;
     }
   }
+  derived.lo = step_of(plan, 0).lo;
   return {};
 }
 
