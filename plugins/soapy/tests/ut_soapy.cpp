@@ -3801,6 +3801,17 @@ TEST_F(Generator, ALimeOutputBringsTheRateThatTunesBelow30MHz) {
   EXPECT_LT(fake::fake().sample_rate, 2e6);
 }
 
+// The floor is for an LO below 30 MHz of the window that is taken: not for one above it, nor for the asked span that the fixed rate narrows.
+TEST_F(Soapy, ALimeKeepsAFixedLowRateWhereItsLoStaysAbove30MHz) {
+  fake::fake().frequency_range = { {100e3, 3.8e9, 0} };
+  open("lime");
+  static_cast<void>(written({{Id{"rf.sample_rate"}, Value{1e6}}}));
+  static_cast<void>(written({{Id{"sweep.start"}, Value{33e6}}, {Id{"sweep.stop"}, Value{33.1e6}}}));
+  EXPECT_DOUBLE_EQ(fake::fake().sample_rate, 1e6);
+  static_cast<void>(written({{Id{"sweep.center"}, Value{60e6}}, {Id{"sweep.span"}, Value{100e6}}}));
+  EXPECT_DOUBLE_EQ(fake::fake().sample_rate, 1e6);
+}
+
 // LimeSuite tunes the receive filter for the TIA gain in force and keeps it there when the gain changes.
 TEST_F(Soapy, ALimeTunesItsReceiveFilterWithTheTiaAtItsTop) {
   fake::fake().frequency_range = { {100e3, 3.8e9, 0} };

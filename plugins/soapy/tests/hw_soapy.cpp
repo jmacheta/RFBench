@@ -685,6 +685,15 @@ TEST_F(SoapyHardware, ALimeSdrTunesANarrowWindowBelow30MHzAndBack) {
     for(WriteResult const &result : report.results) {
       EXPECT_EQ(result.outcome, Outcome::applied) << result.id << " at " << center << " Hz: " << result.message;
     }
+    CountingSink sink;
+    sink.stop_after_trace();
+    sink.deadline(std::chrono::steady_clock::now() + 30s);
+    auto const run = dev().acquire(sink);
+    EXPECT_TRUE(run.has_value()) << (run.has_value() ? "" : run.error().message);
+    EXPECT_TRUE(sink.first_trace().has_value()) << "no trace frame at " << center << " Hz";
+    auto const back = dev().read(std::vector<Id>{"status.lo_locked"}, progress);
+    ASSERT_TRUE(back.has_value() && !back->empty());
+    EXPECT_EQ(back->front().second, Value{true}) << "the LO is not locked at " << center << " Hz";
   }
 }
 
