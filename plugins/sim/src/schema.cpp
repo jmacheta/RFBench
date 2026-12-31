@@ -61,7 +61,11 @@ Schema SimDevice::schema_for(Mode mode) const {
   } else { // analyzer and dpx
     schema.groups.push_back(Group{.id = "spectrum", .label = "Spectrum", .parent = ""});
   }
-  schema.groups.push_back(Group{.id = "tone", .label = "Tone", .parent = ""});
+  // the simulated tone is what the device hears: not when it sends, nor when a cable is at its input
+  bool const tone_heard = mode != Mode::generator && !(mode == Mode::iq && options.cable);
+  if(mode != Mode::generator) {
+    schema.groups.push_back(Group{.id = "tone", .label = "Tone", .parent = ""});
+  }
   {
     Parameter parameter = grouped("mode", "Mode", Type::choice, "", "");
     parameter.description = "What the device does; changing it changes the schema.";
@@ -284,7 +288,7 @@ Schema SimDevice::schema_for(Mode mode) const {
       }
     }
   }
-  {
+  if(tone_heard) {
     Parameter frequency = grouped("tone.frequency", "Tone frequency", Type::real, "Hz", "tone");
     frequency.description = "Frequency of the simulated tone.";
     frequency.ranges = {{0, max_frequency_hz, 0}};
@@ -292,6 +296,8 @@ Schema SimDevice::schema_for(Mode mode) const {
     Parameter level = grouped("tone.level", "Tone level", Type::real, "dBm", "tone");
     level.description = "Level of the simulated tone.";
     add(level);
+  }
+  if(mode == Mode::analyzer) {
     Parameter noise = grouped("noise_floor", "Noise floor", Type::real, "dBm", "");
     noise.description = "Noise floor: -174 dBm/Hz + 10 log10(RBW * ENBW) + a 10 dB noise figure.";
     noise.access = Access::read;

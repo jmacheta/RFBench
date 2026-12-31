@@ -1561,6 +1561,9 @@ std::vector<std::complex<float>> iq_block(Values changes) {
   SteadyClock const clock;
   auto const device = make_sim_analyzer(clock, SimOptions{});
   EXPECT_TRUE(device->write({{Id{"mode"}, Value{std::string{"iq"}}}}, sink).has_value());
+  if(std::ranges::none_of(changes, [](auto const &change) { return change.first == Id{"tone.level"}; })) {
+    changes.insert(changes.begin(), {Id{"tone.level"}, Value{0.0}}); // full scale
+  }
   changes.insert(changes.begin(), {Id{"tone.frequency"}, Value{100.1e6}});
   auto const report = device->write(changes, sink);
   EXPECT_TRUE(report.has_value() && std::ranges::all_of(report->results, [](auto const &result) { return result.outcome == Outcome::applied; }));
@@ -1598,6 +1601,32 @@ TEST(SimModulation, TheUnmodulatedToneHasOneFrequencyAndFullScale) {
   EXPECT_NEAR(low, 1e5, 1e3);
   EXPECT_NEAR(high, 1e5, 1e3);
   EXPECT_NEAR(range_of(magnitudes(samples)).first, 1, 0.01);
+}
+
+TEST(SimModulation, TheToneLevelActsInIq) {
+  auto const samples = iq_block({{Id{"tone.level"}, Value{-20.0}}});
+  EXPECT_NEAR(std::abs(samples.at(0)), 0.1, 0.01);
+}
+
+TEST(SimSchema, ASettingIsOfferedOnlyWhereItDoesSomething) {
+  SteadyClock const clock;
+  SilentProgress progress;
+  auto const offered = [&](SimOptions const &options, std::string const &mode) {
+    auto const device = make_sim_analyzer(clock, options);
+    EXPECT_TRUE(device->write({{Id{"mode"}, Value{mode}}}, progress).has_value());
+    std::string names;
+    for(auto const &parameter : device->schema().parameters) {
+      for(std::string_view const id : {"tone.frequency", "tone.level", "noise_floor"}) {
+        names += parameter.id == Id{std::string{id}} ? std::string{id} + " " : "";
+      }
+    }
+    return names;
+  };
+  EXPECT_EQ(offered({}, "analyzer"), "tone.frequency tone.level noise_floor ");
+  EXPECT_EQ(offered({}, "dpx"), "tone.frequency tone.level ");
+  EXPECT_EQ(offered({}, "iq"), "tone.frequency tone.level ");
+  EXPECT_EQ(offered({}, "generator"), "");
+  EXPECT_EQ(offered({.cable = true}, "iq"), "");
 }
 
 TEST(SimModulation, AmHasTheDepthAndTheRate) {
