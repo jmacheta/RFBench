@@ -113,13 +113,7 @@ public:
 
   void write(Values const &changes) {
     std::uint64_t const before = session.latest_sequence;
-    std::vector<device::Id> read_only; // by the schema the write was made against
-    for(auto const &entry : changes) {
-      auto const *const parameter = device::find_parameter(schema.parameters, entry.first);
-      if(parameter != nullptr && parameter->access == Access::read) {
-        read_only.push_back(entry.first);
-      }
-    }
+    auto const read_only = read_only_of(changes); // by the schema the write was made against
     auto report = session.write(changes);
     if(!report.has_value()) {
       ADD_FAILURE() << "the write failed: " << report.error().message;
@@ -127,27 +121,14 @@ public:
     }
     EXPECT_TRUE(std::ranges::equal(report->results, changes, {}, &device::WriteResult::id, &Values::value_type::first))
         << "the write has not one result per change";
-    for(std::size_t index = 0; index < report->results.size(); ++index) {
-      auto const &result = report->results[index];
-      // an earlier entry that changed the schema may have made it writable
-      if(std::ranges::contains(read_only, result.id) && !(report->schema_changed && index > 0)) {
-        EXPECT_EQ(result.outcome, Outcome::rejected) << result.id << " is read-only, and its write is not rejected";
-      }
-    }
+    check_refusals(*report, read_only);
     if(report->schema_changed) {
       schema = session.schema();
     } else {
       EXPECT_TRUE(session.schema() == schema) << "the schema changed, the report does not say so";
     }
-    bool shapes_changed = false;
-    for(auto const &[id, value] : report->changed) {
-      auto const *const parameter = device::find_parameter(schema.parameters, id);
-      auto const known = held.find(id);
-      shapes_changed =
-          shapes_changed || (parameter != nullptr && parameter->shapes_data && (known == held.end() || !value_equal(known->second, value)));
-    }
     EXPECT_GE(report->settings_sequence, before) << "the settings sequence went back";
-    if(shapes_changed) {
+    if(shapes_changed(report->changed)) {
       EXPECT_GT(report->settings_sequence, before) << "a shapes_data value changed, the settings sequence did not rise";
     }
     if(report->schema_changed) { // the runner reads everything again
@@ -159,14 +140,7 @@ public:
       take({{changes.front().first, report->results.front().value}});
     }
     compare();
-    for(std::size_t index = 0; index < report->results.size() && index < changes.size(); ++index) {
-      check_outcome(changes[index].second, report->results[index], report->changed);
-    }
-    for(auto const &result : report->results) { // as the device holds it after the whole write
-      if(auto const now = held.find(result.id); result.outcome != Outcome::rejected && now != held.end()) {
-        EXPECT_TRUE(value_equal(now->second, result.value)) << result.id << ": the result is not what the device holds after the write";
-      }
-    }
+    check_results(changes, *report);
   }
 
   void acquire() {
@@ -187,6 +161,47 @@ public:
   Schema schema;
 
 private:
+  [[nodiscard]] std::vector<device::Id> read_only_of(Values const &changes) const {
+    std::vector<device::Id> found;
+    for(auto const &entry : changes) {
+      auto const *const parameter = device::find_parameter(schema.parameters, entry.first);
+      if(parameter != nullptr && parameter->access == Access::read) {
+        found.push_back(entry.first);
+      }
+    }
+    return found;
+  }
+
+  static void check_refusals(device::WriteReport const &report, std::vector<device::Id> const &read_only) {
+    for(std::size_t index = 0; index < report.results.size(); ++index) {
+      auto const &result = report.results[index];
+      // an earlier entry that changed the schema may have made it writable
+      bool const made_writable = report.schema_changed && index > 0;
+      if(std::ranges::contains(read_only, result.id) && !made_writable) {
+        EXPECT_EQ(result.outcome, Outcome::rejected) << result.id << " is read-only, and its write is not rejected";
+      }
+    }
+  }
+
+  [[nodiscard]] bool shapes_changed(Values const &changed) const {
+    return std::ranges::any_of(changed, [&](auto const &entry) {
+      auto const *const parameter = device::find_parameter(schema.parameters, entry.first);
+      auto const known = held.find(entry.first);
+      return parameter != nullptr && parameter->shapes_data && (known == held.end() || !value_equal(known->second, entry.second));
+    });
+  }
+
+  void check_results(Values const &changes, device::WriteReport const &report) const {
+    for(std::size_t index = 0; index < report.results.size() && index < changes.size(); ++index) {
+      check_outcome(changes[index].second, report.results[index], report.changed);
+    }
+    for(auto const &result : report.results) { // as the device holds it after the whole write
+      if(auto const now = held.find(result.id); result.outcome != Outcome::rejected && now != held.end()) {
+        EXPECT_TRUE(value_equal(now->second, result.value)) << result.id << ": the result is not what the device holds after the write";
+      }
+    }
+  }
+
   void take(Values const &values) {
     for(auto const &[id, value] : values) {
       held.insert_or_assign(id, value);

@@ -322,15 +322,16 @@ template <class Range> void expect_known_groups(Range const &range, Schema const
   }
 }
 
-void check_actions_and_streams(Schema const &schema) {
+void check_action_fields(Schema const &schema) {
   for(auto const &action : schema.actions) {
     for(auto const *const fields : {&action.arguments, &action.results}) {
       expect_unique(*fields, "argument or result");
-      for(auto const &field : *fields) {
-        check_fields_fit_type(field);
-      }
+      std::ranges::for_each(*fields, check_fields_fit_type);
     }
   }
+}
+
+void check_streams(Schema const &schema) {
   for(auto const &stream : schema.streams) {
     EXPECT_FALSE(stream.channels.empty()) << stream.id << ": a stream without channels";
     EXPECT_EQ(std::set<device::Id>(stream.channels.begin(), stream.channels.end()).size(), stream.channels.size())
@@ -444,7 +445,8 @@ void check_schema(Fixture const &fixture) {
   expect_unique(schema.actions, "action");
   expect_unique(schema.streams, "stream");
   check_groups(schema);
-  check_actions_and_streams(schema);
+  check_action_fields(schema);
+  check_streams(schema);
   if(std::ranges::any_of(schema.streams, [](auto const &stream) { return stream.kind == device::StreamKind::iq; })) {
     for(auto const *tag : {"iq.center", "iq.sample_rate"}) {
       EXPECT_TRUE(device::find_tagged(schema.parameters, tag) != nullptr) << "a schema with an iq stream has no parameter tagged " << tag;

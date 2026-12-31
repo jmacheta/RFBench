@@ -99,10 +99,10 @@ void UdpSocket::multicast_from(std::uint32_t interface_address) {
 
 bool UdpSocket::send_to(std::string_view data, std::uint32_t address, std::uint16_t port) {
   sockaddr_in const target = socket_address(address, port);
-  // UDP raises no SIGPIPE, so no flags
   // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): the socket API's address types
-  auto const sent =
-      sendto(impl->descriptor, data.data(), static_cast<udp::Size>(data.size()), 0, reinterpret_cast<sockaddr const *>(&target), sizeof(target));
+  auto const *const receiver = reinterpret_cast<sockaddr const *>(&target);
+  // UDP raises no SIGPIPE, so no flags
+  auto const sent = sendto(impl->descriptor, data.data(), static_cast<udp::Size>(data.size()), 0, receiver, sizeof(target));
   return sent >= 0 && static_cast<std::size_t>(sent) == data.size();
 }
 

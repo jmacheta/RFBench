@@ -569,6 +569,7 @@ struct SilentServer {
     address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     socklen_t size = sizeof(address);
     // NOLINTBEGIN(cppcoreguidelines-pro-type-reinterpret-cast): the socket interface takes struct sockaddr *, and sockaddr_in is its IPv4 form
+    // NOLINTNEXTLINE(clang-analyzer-unix.StdCLibraryFunctions): a failed socket() fails the bind and the test with it
     EXPECT_EQ(::bind(listener, reinterpret_cast<sockaddr *>(&address), sizeof(address)), 0);
     EXPECT_EQ(::getsockname(listener, reinterpret_cast<sockaddr *>(&address), &size), 0);
     // NOLINTEND(cppcoreguidelines-pro-type-reinterpret-cast)
