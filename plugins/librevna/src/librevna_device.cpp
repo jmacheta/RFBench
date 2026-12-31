@@ -1,6 +1,7 @@
 #include "librevna_internal.hpp"
 
 #include <algorithm>
+#include <array>
 #include <format>
 #include <utility>
 
@@ -88,6 +89,22 @@ Result<void> LibreVnaDevice::read_identity() {
   if(info.hardware_version != 1 || info.num_ports != 2) {
     return std::unexpected{unsupported_error("the device is hardware " + std::to_string(info.hardware_version) + " with " +
                                              std::to_string(info.num_ports) + " ports; the plugin describes the two-port hardware 1 unit")};
+  }
+  // Writes clamp into these, and std::clamp takes no reversed bounds.
+  ModeSettings const network = start_settings(Mode::vna);
+  ModeSettings const analyzer = start_settings(Mode::sa);
+  std::array const limits{
+      std::pair{"frequency", static_cast<double>(info.min_freq_hz) <= std::min(network.start_hz, analyzer.start_hz) &&
+                                 static_cast<double>(info.max_freq_hz) >= std::max(network.stop_hz, analyzer.stop_hz)},
+      std::pair{"RBW", info.min_rbw_hz <= info.max_rbw_hz},
+      std::pair{"IF bandwidth", info.min_ifbw_hz <= info.max_ifbw_hz},
+      std::pair{"level", info.cdbm_min <= info.cdbm_max},
+      std::pair{"points", info.max_points >= 2},
+  };
+  for(auto const &[limit, usable] : limits) {
+    if(!usable) {
+      return std::unexpected{unsupported_error(std::string{"the device reports unusable "} + limit + " limits")};
+    }
   }
   firmware = std::format("{}.{}.{}", info.fw_major, info.fw_minor, info.fw_patch);
   hardware = std::format("{} Rev.{}", info.hardware_version, info.hw_revision);

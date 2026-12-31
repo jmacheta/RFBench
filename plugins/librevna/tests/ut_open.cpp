@@ -82,6 +82,25 @@ TEST(LibreVna, AnOlderProtocolWithAShorterDeviceInfoIsNamedToo) {
   EXPECT_EQ(session.error.code, Code::unsupported) << session.error.message;
 }
 
+// The limits bound what a write is clamped to: reversed ones, or a range without the start window, are refused.
+TEST(LibreVna, ALibreVnaOpenRefusesLimitsNothingFitsIn) {
+  std::vector<std::pair<char const *, void (*)(FakeDevice &)>> const cases{
+      {"frequency", [](FakeDevice &fake) { fake.min_freq_hz = 2000000; }},
+      {"frequency", [](FakeDevice &fake) { fake.max_freq_hz = 1000000000; }},
+      {"RBW", [](FakeDevice &fake) { fake.min_rbw_hz = fake.max_rbw_hz + 1; }},
+      {"IF bandwidth", [](FakeDevice &fake) { fake.min_ifbw_hz = fake.max_ifbw_hz + 1; }},
+      {"level", [](FakeDevice &fake) { fake.cdbm_min = 100; }},
+      {"points", [](FakeDevice &fake) { fake.max_points = 1; }},
+  };
+  for(auto const &[limit, spoil] : cases) {
+    Session session;
+    spoil(*session.fake);
+    EXPECT_FALSE(session.open()) << limit;
+    EXPECT_EQ(session.error.code, Code::unsupported) << limit;
+    EXPECT_NE(session.error.message.find(limit), std::string::npos) << session.error.message;
+  }
+}
+
 TEST(LibreVna, ALibreVnaOpenRefusesAnotherHardware) {
   Session hardware;
   hardware.fake->hardware_version = 2;
