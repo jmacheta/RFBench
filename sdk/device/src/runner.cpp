@@ -291,9 +291,8 @@ private:
     std::shared_ptr<Frame const> shared;
     {
       Lock const lock{mutex};
-      if(frame.settings_sequence != 0) {
-        current_settings_sequence = frame.settings_sequence;
-      }
+      // a sweep keeps the number of its start, which may be older than the last changed()
+      current_settings_sequence = std::max(current_settings_sequence, frame.settings_sequence);
       // A running sweep already has the number its complete frame will take.
       auto &sequence = stream_sequences[frame.stream];
       frame.sequence = sequence + 1;

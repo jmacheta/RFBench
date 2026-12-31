@@ -892,6 +892,10 @@ TEST(DeviceRunner, ASinkChangeKeepsItsSettingsSequenceForLaterReads) {
   harness.dev->acquire_fn = [&changed_once, rec = harness.rec](Sink &sink) -> Result<void> {
     if(!changed_once.exchange(true)) {
       sink.changed(Values{{Id{"x"}, Value{2.0}}}, 7);
+      Frame started_before; // a sweep that began before the change
+      started_before.stream = "a";
+      started_before.settings_sequence = 6;
+      sink.frame(std::move(started_before));
     }
     StopReason reason = StopReason::none;
     while((reason = sink.stop_requested()) == StopReason::none) {
