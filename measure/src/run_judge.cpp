@@ -339,8 +339,9 @@ FinalLevel final_level(Trace const &trace, JudgeRules const &rules, double at_x,
     if(std::abs(judged.x[point] - at_x) > near) {
       continue;
     }
-    holed = holed || (std::isnan(trace.level[point]) &&
-                      std::ranges::any_of(here.limits, [&](RunLimit const &limit) { return level_of(limit, rules.reference, trace.x[point]).has_value(); }));
+    holed = holed || (std::isnan(trace.level[point]) && std::ranges::any_of(here.limits, [&](RunLimit const &limit) {
+                        return level_of(limit, rules.reference, trace.x[point]).has_value();
+                      }));
     if(!std::isnan(judged.margin[point]) && (!out.found || judged.margin[point] < out.found->margin)) {
       out.found = finding_at(judged, point);
       out.found->x = at_x;
@@ -354,8 +355,9 @@ FinalLevel final_level(Trace const &trace, JudgeRules const &rules, double at_x,
 }
 
 Occupied judge_occupied(ProfileStep const &step, Trace const &trace, RunInputs const &inputs) {
-  Occupied out{.window = step.down_db ? window_below_peak(trace, *step.down_db) : occupied_window(trace, step.percent)};
-  out.holed = std::ranges::any_of(trace.level, [](double level) { return std::isnan(level); });
+  Occupied out{.window = step.down_db ? window_below_peak(trace, *step.down_db) : occupied_window(trace, step.percent),
+               .fits = {},
+               .holed = std::ranges::any_of(trace.level, [](double level) { return std::isnan(level); })};
   if(out.window && !out.holed) { // a hole moves the edges outwards or hides power
     out.fits = fits_inside(step, *out.window, inputs);
   }

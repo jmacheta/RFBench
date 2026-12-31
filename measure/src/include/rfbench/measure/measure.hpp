@@ -264,7 +264,7 @@ private:
     device::Values held_provenance{};
     std::vector<double> held{}; // the power average or the hold of a real source channel
     std::vector<std::complex<double>> held_complex{};
-    std::vector<std::uint64_t> held_counts{}; // of an average: the values each point has had
+    std::vector<std::uint64_t> held_counts{};                // of an average: the values each point has had
     std::shared_ptr<device::Channel const> last_delivered{}; // the last delivered channel, for a switch to view
     std::shared_ptr<device::Channel const> frozen{};         // the view trace's frozen result
     device::Axis shown_x{};                                  // of last_delivered and frozen

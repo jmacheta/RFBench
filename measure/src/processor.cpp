@@ -276,9 +276,8 @@ void smooth_channel(device::Channel &channel, double percent) {
   for(auto index : iota(std::size_t{0}, values->size())) {
     RFBENCH_ASSERT(low <= index && index <= high && high < values->size());
     auto const width = static_cast<double>(finite);
-    out[index] = is_finite((*values)[index])
-                     ? std::complex<float>{static_cast<float>(sum.real() / width), static_cast<float>(sum.imag() / width)}
-                     : (*values)[index];
+    out[index] = is_finite((*values)[index]) ? std::complex<float>{static_cast<float>(sum.real() / width), static_cast<float>(sum.imag() / width)}
+                                             : (*values)[index];
     if(index + 1 < values->size()) {
       std::size_t const next_low = index + 1 >= half ? index + 1 - half : 0;
       std::size_t const next_high = std::min(values->size() - 1, index + 1 + half);

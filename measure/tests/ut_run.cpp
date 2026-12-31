@@ -623,11 +623,11 @@ TEST(RunJudge, AWindowWithHolesHasAWidthButNoFit) {
 }
 
 TEST(RunVerdict, AWindowSweptInPartCanFailAnOccupiedBandwidthButNotPassIt) {
-  RunResult run{.profile = {.limits = {}, .steps = {{.id = "o", .action = StepAction::obw, .inside = "width"}}},
-                .inputs = {.width = 300e3},
-                .limits = {},
-                .steps = {RunStep{.state = StepState::measured, .windows = {}, .fits = true}},
-                .emissions = {}};
+  RunResult run;
+  run.profile.steps = {{.id = "o", .action = StepAction::obw, .inside = "width"}};
+  run.steps.resize(1);
+  run.steps[0].state = StepState::measured;
+  run.steps[0].fits = true;
   EXPECT_EQ(run.step_verdict(0).passed, true);
   run.steps[0].covered = false;
   EXPECT_EQ(run.step_verdict(0).passed, std::nullopt);
