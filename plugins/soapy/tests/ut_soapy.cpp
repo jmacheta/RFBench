@@ -2236,6 +2236,27 @@ TEST_F(Soapy, ASoapyCalibrateRxAction) {
   EXPECT_FALSE(pluto_run.has_value());
 }
 
+TEST_F(Soapy, ASoapyACalibrationInARunLeavesAGapAndReportsTheCorrectionsItChanged) {
+  open("lime");
+  (void)written({{Id{"trace[1].mode"}, Value{std::string{"max_hold"}}}});
+  acquire_until(2);
+  std::uint64_t const sequence = probe.frames().back().settings_sequence;
+  auto const calibrated = dev().run("calibrate_rx", {}, probe);
+  ASSERT_TRUE(calibrated.has_value()) << calibrated.error().message;
+  probe.clear();
+  acquire_until(1);
+  EXPECT_GT(probe.frames().front().settings_sequence, sequence) << "the corrections moved";
+  auto const reports = probe.changed_reports();
+  ASSERT_FALSE(reports.empty());
+  EXPECT_DOUBLE_EQ(real(reports.back(), "rf.dc_offset.re"), 0.01);
+  EXPECT_DOUBLE_EQ(real(values({"rf.dc_offset.re"}), "rf.dc_offset.re"), 0.01);
+  // one that finds what was there: the run goes on, over a gap
+  ASSERT_TRUE(dev().run("calibrate_rx", {}, probe).has_value());
+  probe.clear();
+  acquire_until(1);
+  EXPECT_TRUE(probe.frames().front().gap) << "what the calibration's tones left was not marked";
+}
+
 TEST_F(Soapy, ALimeTransmitsOnTheChosenChannelAndCalibratesIt) {
   fake::fake().tx_channels = 2;
   open("lime");

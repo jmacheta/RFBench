@@ -408,16 +408,29 @@ Result<Values> SoapyDevice::run(Id const &action, [[maybe_unused]] Values const 
     // The LimeSDR's RX calibration drives the chip's own TX path.
     return std::unexpected{Error{.code = Code::busy, .message = "soapy: switch the output off before calibrating", .id = action}};
   }
-  double const calibration_bandwidth_hz = std::clamp(bandwidth, calibrate_rx_min_hz, calibrate_rx_max_hz);
-  if(action == "calibrate_tx" && has_calibrate_rx && generator != nullptr) {
-    auto const calibrated = generator->calibrate(calibration_bandwidth_hz);
-    return calibrated.has_value() ? Result<Values>{Values{}} : std::unexpected{calibrated.error()};
-  }
-  if(action != "calibrate_rx") {
+  bool const transmitter = action == "calibrate_tx" && has_calibrate_rx && generator != nullptr;
+  if(!transmitter && action != "calibrate_rx") {
     return std::unexpected{Error{.code = Code::invalid_argument, .message = "soapy: unknown action " + action, .id = action}};
   }
   if(!has_calibrate_rx) {
     return std::unexpected{Error{.code = Code::unsupported, .message = "soapy: the calibrate_rx action is not offered on this device", .id = action}};
+  }
+  Values before = reported_values();
+  auto const calibrated = calibrate(action);
+  // Also after a failure: the chip stood in a loop with test tones, and may hold other corrections now.
+  read_receive_controls();
+  if(stream != nullptr) {
+    mark_stale();
+  }
+  clear_trace_hold();
+  unreported = std::move(before);
+  return calibrated.has_value() ? Result<Values>{Values{}} : std::unexpected{calibrated.error()};
+}
+
+Result<void> SoapyDevice::calibrate(Id const &action) {
+  double const calibration_bandwidth_hz = std::clamp(bandwidth, calibrate_rx_min_hz, calibrate_rx_max_hz);
+  if(action == "calibrate_tx") {
+    return generator->calibrate(calibration_bandwidth_hz);
   }
   // The calibration replaces the manual corrections: they are not written back over it.
   for(std::size_t const channel_index : stream_channels()) {
@@ -425,10 +438,10 @@ Result<Values> SoapyDevice::run(Id const &action, [[maybe_unused]] Values const 
                   [](auto const &entry) { return entry.first.starts_with("rf.dc_offset.") || entry.first.starts_with("rf.iq_balance."); });
     if(auto const written = sdr->write_setting(soapysdr_rx, channel_index, "CALIBRATE_RX", std::to_string(calibration_bandwidth_hz));
        !written.has_value()) {
-      return std::unexpected(written.error());
+      return written;
     }
   }
-  return Values{};
+  return {};
 }
 
 } // namespace rfbench::plugins::soapy

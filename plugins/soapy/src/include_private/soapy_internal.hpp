@@ -298,6 +298,7 @@ public:
 
 private:
   [[nodiscard]] device::Result<void> start_stream();
+  [[nodiscard]] device::Result<void> calibrate(device::Id const &action);
   void restart_run();
   [[nodiscard]] device::Result<void> acquire_run(device::Sink &sink);
   // generator.output false switches off where it stands, true is applied last.
@@ -467,6 +468,8 @@ private:
   device::Host &host;
   std::unique_ptr<Generator> generator; // after sdr, so it goes first; null without a TX channel
   bool reported_output = false;         // what the clients were last told, so a fault is reported once
+  // The values from before an action that moved some: the next acquisition reports them.
+  std::optional<device::Values> unreported;
   // A receiver that stands still (an AD9361 outside `fdd`) repeats one value.
   std::complex<float> repeated{};
   std::size_t repeated_samples = 0;

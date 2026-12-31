@@ -881,6 +881,9 @@ public:
   device::Result<void> write_setting(int direction, std::size_t channel, std::string const &key, std::string const &value) override {
     fake().log("write_setting", direction, channel);
     fake().setting_writes.emplace_back(key, value);
+    if(key == "CALIBRATE_RX") {
+      fake().held(channel).dc_offset = {0.01, -0.02}; // what the calibration found
+    }
     if(key == "ENABLE_GFIR_LPF") {
       fake().channel_settings[key] = value;
     } else if(key == "DISABLE_GFIR_LPF") {

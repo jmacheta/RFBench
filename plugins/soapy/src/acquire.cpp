@@ -588,18 +588,14 @@ void SoapyDevice::restart_run() {
 }
 
 Result<void> SoapyDevice::acquire_run(Sink &sink) {
-  if(stream == nullptr || !stream_active) {
-    Values const before = reported_values();
-    auto const started = start_stream();
-    WriteReport report;
-    report_changes(report, before, false); // the open wrote nothing: the device held another rate until now
-    if(!report.changed.empty()) {
-      sink.changed(std::move(report.changed), settings_sequence);
-    }
-    if(!started.has_value()) {
-      return std::unexpected(started.error());
-    }
-  } else if(auto const started = start_stream(); !started.has_value()) {
+  Values const before = unreported.has_value() ? *std::exchange(unreported, std::nullopt) : reported_values();
+  auto const started = start_stream();
+  WriteReport report;
+  report_changes(report, before, false); // the open wrote nothing: the device held another rate until now
+  if(!report.changed.empty()) {
+    sink.changed(std::move(report.changed), settings_sequence);
+  }
+  if(!started.has_value()) {
     return std::unexpected(started.error());
   }
   if(stepped) {
