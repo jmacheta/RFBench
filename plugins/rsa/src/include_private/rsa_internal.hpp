@@ -111,6 +111,7 @@ constexpr GroupFlags all_groups = write_groups | status_groups | gnss_group | fa
 struct StreamOrigin {
   std::uint64_t ticks = 0;
   std::uint64_t sequence = 0;
+  std::uint64_t next_ticks = 0; // where the block after the last one starts
 };
 
 // The last read-back of everything the library reports.

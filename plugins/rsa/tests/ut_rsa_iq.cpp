@@ -264,7 +264,7 @@ TEST_F(Rsa, ARsaIqStreamKeepsRunningOnPauseAndTheNextBlockCarriesTheGapAndCloseI
   ASSERT_TRUE(acquire_until(2).has_value());
   EXPECT_TRUE(fake().streaming) << "a pause leaves the hardware stream running";
   EXPECT_EQ(fake().count_of("IQSTREAM_Stop"), 0);
-  fake().stream_status = v::IQSTRM_STATUS_XFER_DISCONTINUITY; // the samples lost while nobody read
+  fake().stream_ticks += 112000; // the samples lost while nobody read, without a status bit
   ASSERT_TRUE(acquire_until(3).has_value());
   EXPECT_EQ(fake().count_of("IQSTREAM_Start"), 1) << "the next acquire continues the stream";
   EXPECT_FALSE(probe.frames().at(1).gap);
@@ -391,6 +391,7 @@ TEST_F(Rsa, ARsaIqStreamSeesTheMissingBlocksOfAGapInX) {
   auto const frames = probe.frames();
   double const first_end = std::get<Grid>(frames[0].x.points).stop;
   EXPECT_NEAR(std::get<Grid>(frames[1].x.points).start - first_end, 1.0, 1e-6) << "x follows the timestamp, so a lost second shows";
+  EXPECT_TRUE(frames[1].gap);
 }
 
 } // namespace

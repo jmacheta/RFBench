@@ -490,11 +490,15 @@ Result<void> RsaDevice::acquire_stream(Sink &sink) {
     }
     bool const restarted = std::exchange(stream_restarted, false);
     bool const continued = stream_origin.has_value() && stream_origin->sequence == sequence;
+    auto const count = static_cast<std::size_t>(std::clamp(length, 0, block));
+    double const half_sample_ticks = stream_tick_hz / rate / 2;
+    bool const lost =
+        continued && std::abs(static_cast<double>(info.timestamp) - static_cast<double>(stream_origin->next_ticks)) > half_sample_ticks;
     // the device's clock may start again with a run: a timestamp before the origin starts a new one
     if(!continued || info.timestamp < stream_origin->ticks) {
       stream_origin = StreamOrigin{.ticks = info.timestamp, .sequence = sequence};
     }
-    auto const count = static_cast<std::size_t>(std::clamp(length, 0, block));
+    stream_origin->next_ticks = info.timestamp + static_cast<std::uint64_t>(std::llround(static_cast<double>(count) * stream_tick_hz / rate));
     std::uint32_t const status = info.acqStatus & stream_status_mask;
     Frame frame;
     frame.stream = "rx";
@@ -509,7 +513,7 @@ Result<void> RsaDevice::acquire_stream(Sink &sink) {
     frame.provenance = provenance;
     frame.info.emplace_back("acq_status", Value{static_cast<std::int64_t>(status)});
     frame.complete = true;
-    frame.gap = (restarted && continued) ||
+    frame.gap = lost || (restarted && continued) ||
                 (status & (v::IQSTRM_STATUS_XFER_DISCONTINUITY | v::IQSTRM_STATUS_IBUFFOVFLOW | v::IQSTRM_STATUS_OBUFFOVFLOW)) != 0;
     frame.overload = (status & v::IQSTRM_STATUS_OVERRANGE) != 0;
     read_back.adc_overrange = frame.overload;
