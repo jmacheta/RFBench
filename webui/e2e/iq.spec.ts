@@ -212,7 +212,7 @@ test("a refused IQ value is named by its label", async ({ page }) => {
   await expect(group.getByRole("alert")).toHaveText("negative");
 });
 
-test("a CCDF without a peak / average still reads its levels", async ({ page }) => {
+test("the CCDF levels shown are the server's", async ({ page }) => {
   await page.routeWebSocket(/\/ws$/, (socket) => {
     const server = socket.connectToServer();
     server.onMessage((message) => {
@@ -222,7 +222,10 @@ test("a CCDF without a peak / average still reads its levels", async ({ page }) 
       }
       const length = message.readUInt32LE(0);
       const header = JSON.parse(message.subarray(4, 4 + length).toString());
-      delete header.info?.["ccdf.papr"];
+      if (header.info?.["ccdf.average"] !== undefined) {
+        header.info["ccdf.level_10"] = 12.34;
+        delete header.info["ccdf.level_1"];
+      }
       const head = Buffer.from(JSON.stringify(header));
       const prefix = Buffer.alloc(4);
       prefix.writeUInt32LE(head.length);
@@ -231,6 +234,6 @@ test("a CCDF without a peak / average still reads its levels", async ({ page }) 
   });
   await open(page, "fm");
   await show(page, "rx.ccdf|iq_ccdf");
-  await expect(tile(page).locator('[data-result="10 %"] .num')).toHaveText(/\d/);
-  await expect(tile(page).locator('[data-result="10 %"] .num')).not.toHaveText(/NaN/);
+  await expect(tile(page).locator('[data-result="10 %"] .num')).toHaveText("12.34 dB");
+  await expect(tile(page).locator('[data-result="1 %"] .num')).toHaveText("–");
 });

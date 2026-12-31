@@ -44,7 +44,9 @@ constexpr std::string_view audio_suffix = ".audio";
 constexpr std::string_view ccdf_suffix = ".ccdf";
 constexpr double ccdf_span_db = 20; // above the average
 constexpr std::size_t ccdf_points = 201;
-constexpr std::array<std::string_view, demod_ids.size()> demod_units = {"", "%", "Hz", "rad"}; // of the demodulated signal
+constexpr auto ccdf_levels = std::to_array<std::pair<char const *, double>>(
+    {{"ccdf.level_10", 10}, {"ccdf.level_1", 1}, {"ccdf.level_0.1", 0.1}, {"ccdf.level_0.01", 0.01}}); // id, % of the samples
+constexpr std::array<std::string_view, demod_ids.size()> demod_units = {"", "%", "Hz", "rad"};         // of the demodulated signal
 // ponytail: the demodulation holds the whole capture and fits it in one pass, so a demodulated capture is bounded
 constexpr std::size_t max_demod_outputs = 1U << 21U;
 
@@ -222,6 +224,22 @@ public:
 
   [[nodiscard]] double average() const RFBENCH_PRE(total > 0) { return sum / static_cast<double>(total); }
   [[nodiscard]] double highest() const { return static_cast<double>(peak); }
+
+  /** The power that `percent` of the samples are above; nothing when that is less than one sample. */
+  [[nodiscard]] std::optional<double> level_above(double percent) const RFBENCH_PRE(total > 0 && percent > 0) {
+    double const wanted = percent * static_cast<double>(total) / 100;
+    if(wanted < 1) {
+      return std::nullopt;
+    }
+    std::uint64_t higher = 0;
+    std::size_t bin = counts.size() - 1;
+    while(bin > 0 && static_cast<double>(higher + counts[bin]) < wanted) {
+      higher += counts[bin--];
+    }
+    double const top = lowest_of(bin + 1);
+    double const share = (wanted - static_cast<double>(higher)) / static_cast<double>(counts[bin]);
+    return std::min(top - (share * (top - lowest_of(bin))), highest());
+  }
 
   /** % of the samples above each level, given in dB above the average */
   [[nodiscard]] std::vector<float> above(std::size_t points, double span_db) const RFBENCH_PRE(total > 0 && points > 1) {
@@ -633,6 +651,11 @@ struct IqView::State {
     frame->info.emplace_back("ccdf.peak", peak);
     frame->info.emplace_back("ccdf.papr", peak - average);
     frame->info.emplace_back("ccdf.power_unit", std::string{volts ? "dBm" : "dBFS"});
+    for(auto const &[id, percent] : ccdf_levels) {
+      if(auto const level = powers.level_above(percent); level.has_value()) {
+        frame->info.emplace_back(id, (10 * std::log10(std::max(*level, floor))) + unit - average);
+      }
+    }
     out.push_back(std::move(frame));
   }
 

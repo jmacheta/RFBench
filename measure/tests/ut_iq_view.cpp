@@ -397,12 +397,32 @@ TEST(IqViewCcdf, GaussianNoiseFollowsTheExponentialAndAToneHasNoPowerAboveItsAve
   EXPECT_NEAR(info(*frame, "ccdf.papr"), 10 * std::log10(std::ranges::max(powers) / average), 1e-3);
   EXPECT_EQ(curve.back(), 0);
   EXPECT_TRUE(std::ranges::is_sorted(curve, std::greater{}));
+  auto ranked = powers;
+  std::ranges::sort(ranked, std::greater{});
+  for(auto const &[id, above] : {std::pair{"ccdf.level_10", 10240U}, std::pair{"ccdf.level_1", 1024U}, std::pair{"ccdf.level_0.1", 102U}}) {
+    EXPECT_NEAR(info(*frame, id), 10 * std::log10(ranked[above] / average), 0.05) << id;
+  }
+  EXPECT_NEAR(info(*frame, "ccdf.level_1"), 10 * std::log10(std::log(100)), 0.1);
 
   IqView fresh{{.span = 0.1}};
   auto const tone_frame = named(run(fresh, source, tone(0.5, 1000, 200000)), "rx.ccdf");
   ASSERT_NE(tone_frame, nullptr);
   EXPECT_NEAR(info(*tone_frame, "ccdf.papr"), 0, 0.01);
   EXPECT_EQ(std::get<std::vector<float>>(tone_frame->channels.front().data)[1], 0);
+}
+
+TEST(IqViewCcdf, ALevelThatLessThanOneSampleIsExpectedAboveIsLeftOut) {
+  Source source;
+  IqView view{{.span = 2e-3}};
+  auto const frame = named(run(view, source, tone(0.5, 1000, 10000)), "rx.ccdf");
+  ASSERT_NE(frame, nullptr);
+  auto const *const counted = device::find_value(frame->provenance, "iqv.samples");
+  ASSERT_NE(counted, nullptr);
+  double const samples = device::as_number(*counted).value_or(0);
+  ASSERT_GE(samples, 1000);
+  ASSERT_LT(samples, 10000);
+  EXPECT_NEAR(info(*frame, "ccdf.level_0.1"), 0, 0.05);
+  EXPECT_TRUE(std::ranges::none_of(frame->info, [](auto const &entry) { return entry.first == "ccdf.level_0.01"; }));
 }
 
 TEST(IqViewCcdf, ItIsComputedOnlyWhileItIsWantedAndNeverOfHalfACapture) {

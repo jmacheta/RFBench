@@ -25,19 +25,6 @@ export function iqViewChannels(view: string, settings: Record<string, JsonValue>
 /** % of the time that Gaussian noise is `x` dB above its average */
 export const gaussianCcdf = (x: number): number => 100 * Math.exp(-(10 ** (x / 10)));
 
-/** Where the curve falls through a probability, in dB above the average; null where it does not get there. */
-export function ccdfLevel(xs: ArrayLike<number>, values: ArrayLike<number>, percent: number): number | null {
-  for (let index = 1; index < values.length; ++index) {
-    const before = values[index - 1];
-    const after = values[index];
-    if (before >= percent && after < percent) {
-      const share = after > 0 ? Math.log(before / percent) / Math.log(before / after) : 1;
-      return xs[index - 1] + share * (xs[index] - xs[index - 1]);
-    }
-  }
-  return null;
-}
-
 /** Not from noise where the values are bounded: ±180° of phase, ± half the bandwidth of frequency. */
 export function iqRange(view: string, values: ArrayLike<number>[], bandwidth: unknown): Range | null {
   if (view === "iq_phase") {

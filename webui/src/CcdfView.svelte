@@ -1,7 +1,7 @@
 <script lang="ts">
   import { getContext, onMount } from "svelte";
   import { levelText } from "./lib/format";
-  import { ccdfLevel, gaussianCcdf } from "./lib/iq";
+  import { gaussianCcdf } from "./lib/iq";
   import { latestFrames } from "./lib/latest";
   import { axisValues, isStale, seriesColor, seriesName, type PlotUnit } from "./lib/plot";
   import type { SchemaStream } from "./lib/panel";
@@ -63,11 +63,7 @@
       { label: "Average", value: number("ccdf.average", power) },
       { label: "Peak", value: number("ccdf.peak", power) },
       { label: "Peak / average", value: number("ccdf.papr", "dB") },
-      ...[10, 1, 0.1, 0.01].map((percent) => {
-        const samples = Number(frame?.header.provenance["iqv.samples"] ?? 0);
-        const level = percent * samples < 100 ? null : ccdfLevel(xs, curve, percent); // rarer than one sample
-        return { label: `${percent} %`, value: level === null ? "–" : levelText(typeof info["ccdf.papr"] === "number" ? Math.min(level, info["ccdf.papr"]) : level, "dB") };
-      }),
+      ...["10", "1", "0.1", "0.01"].map((percent) => ({ label: `${percent} %`, value: number(`ccdf.level_${percent}`, "dB") })),
     ];
   });
   const warnings = $derived(frame?.header.overload === true ? ["overload"] : []);

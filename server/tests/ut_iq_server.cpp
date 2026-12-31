@@ -100,6 +100,25 @@ TEST_F(IqServer, TheViewsOfTheSimsIqStreamReachTheClientWithItsSettingsAndItsMar
   EXPECT_EQ(headers["rx.constellation"]["channels"][0]["complex"], true);
 }
 
+TEST_F(IqServer, TheCcdfsLevelsReachTheClient) {
+  ASSERT_TRUE(ask(client, "device.watch", {{"streams", {{"rx.ccdf", "latest"}}}}).contains("result"));
+  nlohmann::json header;
+  auto const end = std::chrono::steady_clock::now() + limit;
+  while(header.is_null() && std::chrono::steady_clock::now() < end) {
+    auto const message = next_message(*manager, client, std::chrono::milliseconds(200));
+    if(message && message->frame != nullptr) {
+      header = frame_header(message->frame);
+    }
+  }
+  ASSERT_FALSE(header.is_null());
+  auto const &info = header["info"];
+  // of a tone every sample is at the average
+  for(char const *const id : {"ccdf.level_10", "ccdf.level_1", "ccdf.level_0.1"}) {
+    ASSERT_TRUE(info.contains(id)) << info.dump();
+    EXPECT_NEAR(info[id].get<double>(), 0, 0.1) << id;
+  }
+}
+
 TEST_F(IqServer, TheDemodulationOfTheSimsModulatedToneReadsItsSettings) {
   struct Case {
     char const *demod;

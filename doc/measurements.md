@@ -67,7 +67,8 @@ count as noise.
 
 A device with IQ also shows a spectrum, waterfall, I/Q and amplitude against time, constellation, CCDF and demodulation
 (AM, FM, PM) with depth or deviation, rate, SINAD and THD. No numbers are given when there is no tone to lock to, or less
-than two periods fit in the capture.
+than two periods fit in the capture. The CCDF reads the levels above the average that 10, 1, 0.1 and 0.01 % of the
+samples exceed, as far as the capture has samples for them.
 
 ## Limit lines and ripple
 
