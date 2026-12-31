@@ -53,12 +53,13 @@ Error stalled_receiver() { return Error{.code = Code::timeout, .message = "soapy
 // from one capture to the next.
 void append_group_levels(std::span<float const> spectrum, std::vector<float> &levels) {
   std::size_t const width = std::min(lost_group_bins, spectrum.size());
+  std::size_t const before = levels.size(); // the other receiver's are in dB already
   for(std::size_t first = 0; first < spectrum.size(); first += width) {
     // the last group reaches back so it is as wide as the others
     auto const group = spectrum.subspan(std::min(first, spectrum.size() - width), width);
     levels.push_back(std::ranges::fold_left(group, 0.0F, std::plus{}) / static_cast<float>(width));
   }
-  to_db(levels);
+  to_db(std::span{levels}.subspan(before));
 }
 
 } // namespace

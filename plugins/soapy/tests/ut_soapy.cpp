@@ -3868,8 +3868,16 @@ TEST_F(Tracking, ASoapyTrackingOutputGoesOffWhenTheSweepStopsAndWhenTheModeChang
 }
 
 // A gap in what the transmitter sends takes away part of a step's signal while the rest stays.
-TEST_F(Tracking, ASoapyTrackingCapturesAStepThatLostItsSignalOnceMore) {
-  open_tracking();
+class LostStep : public Tracking, public testing::WithParamInterface<std::string> {};
+INSTANTIATE_TEST_SUITE_P(Receivers, LostStep, testing::Values("rx1", "both"), [](auto const &info) { return info.param; });
+
+TEST_P(LostStep, ASoapyTrackingCapturesAStepThatLostItsSignalOnceMore) {
+  fake::fake().set_pluto();
+  fake::fake().num_channels = 2;
+  fake::fake().second_tone_amplitude = 0; // nothing is cabled to the second receiver
+  open("plutosdr");
+  (void)written({{Id{"receiver"}, Value{GetParam()}}});
+  (void)written({{Id{"sweep.span"}, Value{2e6}}, {Id{"sweep.center"}, Value{433e6}}, {Id{"generator.tracking"}, Value{true}}});
   fake::fake().no_stream_time = true; // as the plutosdr, whose stale samples are dropped by count
   ASSERT_EQ(output(true).outcome, Outcome::applied);
   // 300 kHz above the LO, inside the part of every step that is read
@@ -3891,7 +3899,8 @@ TEST_F(Tracking, ASoapyTrackingCapturesAStepThatLostItsSignalOnceMore) {
   };
   fake::fake().frequency_writes.clear();
   Taken const whole = take();
-  auto const steps = static_cast<int>(fake::fake().frequency_writes.size());
+  // every receiver is tuned at every step
+  auto const steps = static_cast<int>(fake::fake().frequency_writes.size()) / (GetParam() == "both" ? 2 : 1);
   ASSERT_GT(steps, 1);
   ASSERT_GT(whole.strong, 0);
   int const per_step = whole.reads / steps;
