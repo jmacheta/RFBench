@@ -1062,8 +1062,11 @@ describe("limit line sampling and verdict texts", () => {
     const complex = { unit: "", complex: true, values: new Float32Array([0, 1]) };
     expect(referLimit(line, { format: "swr" }, complex)).toEqual({ format: "swr", unit: "" });
     expect(referLimit(offset, { reference: "" }, complex)).toMatchObject({ unit: "dB", points: [{ x: 1, y: 0 }, { x: 2, y: 0 }] });
-    // Without a frame the unit stays.
+    // Without a frame the format tells the unit; else it stays.
     expect(referLimit(line, { trace_no: 2 }, undefined)).toEqual({ trace_no: 2, unit: "dBm" });
+    const reflection = { ...line, unit: "dB" };
+    expect(referLimit(reflection, { format: "phase" }, undefined)).toEqual({ format: "phase", unit: "°" });
+    expect(referLimit({ ...reflection, format: "phase", relative: true }, { reference: "" }, undefined)).toMatchObject({ unit: "°" });
   });
   it("follows the middle segments, linearly or on a log axis, shifted", () => {
     const line = limit({ points: [{ x: 1, y: 0 }, { x: 10, y: 10 }, { x: 100, y: 30 }, { x: 1000, y: 0 }] });

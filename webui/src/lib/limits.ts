@@ -73,11 +73,14 @@ export type LimitChange = Partial<Pick<LimitSetting, "format" | "trace_no" | "ch
 export function referLimit(line: LimitSetting, change: LimitChange, channel: LineChannel | undefined): Partial<LimitSetting> {
   const { reference, ...rest } = change;
   const relative = reference === undefined ? line.relative === true : reference !== "";
+  const format = change.format ?? line.format;
   let unit = line.unit;
   if (relative) {
     unit = "dB";
+  } else if (channel?.complex ?? format !== undefined) {
+    unit = sFormatUnit(format ?? "logmag");
   } else if (channel !== undefined) {
-    unit = channel.complex ? sFormatUnit(change.format ?? line.format ?? "logmag") : channel.unit || "dBm";
+    unit = channel.unit || "dBm";
   }
   const patch: Partial<LimitSetting> = { ...rest, unit };
   if (reference !== undefined) {
