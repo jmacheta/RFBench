@@ -211,18 +211,21 @@ Value clamped(Value const &value, Parameter const &parameter) {
 
 bool is_window_id(std::string_view id) { return id == "sweep.start" || id == "sweep.stop" || id == "sweep.center" || id == "sweep.span"; }
 
+namespace {
+
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): a window and the range it goes into, named at every call
 std::pair<double, double> window_around(double center, double span, double const low, double const high) {
+  RFBENCH_ASSERT(span >= 0 && low <= high);
   double half = std::min(span, high - low) / 2;
   if(center <= low || center >= high) {
     center = std::clamp(center, low + half, high - half);
   } else {
     half = std::min({half, center - low, high - center});
   }
-  return {std::max(low, center - half), std::min(high, center + half)};
+  std::pair<double, double> const window{std::max(low, center - half), std::min(high, center + half)};
+  RFBENCH_ASSERT(low <= window.first && window.first <= window.second && window.second <= high);
+  return window;
 }
-
-namespace {
 
 // The edges an entry asks for, before the limits.
 std::pair<double, double> asked_window(std::string_view id, double wanted, WindowPlan const &from, WindowLimits const &limits) {
@@ -314,13 +317,10 @@ Parameter described(Parameter parameter, std::string description) {
   return parameter;
 }
 
-void mark_advanced(std::span<Parameter> parameters, std::span<Advanced const> settings) {
+void mark_advanced(std::span<Parameter> parameters, std::span<std::string_view const> ids) {
   for(Parameter &parameter : parameters) {
-    if(auto const found = std::ranges::find(settings, std::string_view{parameter.id}, &Advanced::id); found != settings.end()) {
+    if(std::ranges::contains(ids, std::string_view{parameter.id})) {
       parameter.advanced = true;
-      if(found->default_value.has_value()) {
-        parameter.default_value = found->default_value;
-      }
     }
   }
 }

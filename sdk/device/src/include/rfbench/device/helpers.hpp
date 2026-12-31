@@ -198,21 +198,6 @@ void drain(transport::Stream &stream, std::string_view delimiter, Silence silenc
  */
 [[nodiscard]] bool is_window_id(std::string_view id);
 
-/**
- * The sweep window a written center gives inside a device's frequency range. A center inside the range is kept, and a
- * span that does not fit around it narrows on both sides; a center at or beyond an end of the range keeps the span and
- * moves to the nearest place that holds it, so that a mistyped center never leaves an empty window.
- *
- * @param center the written center
- * @param span the span held now, 0 or more
- * @param low the lower end of the range
- * @param high the upper end of the range
- *
- * @return the start and the stop, both inside the range
- */
-[[nodiscard]] std::pair<double, double> window_around(double center, double span, double const low, double const high)
-    RFBENCH_PRE(span >= 0 && low <= high) RFBENCH_POST(window : low <= window.first && window.first <= window.second && window.second <= high);
-
 /** The window after the entries of a write. */
 struct WindowPlan {
   double start_hz = 0;
@@ -231,7 +216,9 @@ struct WindowLimits {
 
 /**
  * Plans the window of a write: the window entries act in request order on the window held. A written edge pushes the
- * other one past it, a center keeps the span as window_around does, a span keeps the center.
+ * other one past it and a span keeps the center. A center inside the range is kept, and a span that does not fit around it
+ * narrows on both sides; a center at or beyond an end of the range keeps the span and moves to the nearest place that holds
+ * it, so that a mistyped center never leaves an empty window.
  *
  * @param entries the entries of the write that passed the check; ids that are not of the window are skipped
  * @param start_hz the start held now
@@ -278,19 +265,13 @@ struct WindowLimits {
  */
 [[nodiscard]] Parameter described(Parameter parameter, std::string description);
 
-// One expert setting of a schema and, where the plugin knows it, the value it holds while nothing is set up.
-struct Advanced {
-  std::string_view id;
-  std::optional<Value> default_value = {};
-};
-
 /**
  * Marks the expert settings of a schema; an id the parameters do not hold is left out.
  *
  * @param parameters the parameters to mark
- * @param settings the expert settings
+ * @param ids the expert settings
  */
-void mark_advanced(std::span<Parameter> parameters, std::span<Advanced const> settings);
+void mark_advanced(std::span<Parameter> parameters, std::span<std::string_view const> ids);
 
 /**
  * Gives parameters the value a preset sets. A number is clamped into the parameter's ranges; an id the parameters do not hold

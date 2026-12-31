@@ -366,12 +366,12 @@ Schema RsaDevice::build_schema() const {
   } else if(mode == Mode::dpx) {
     schema = build_dpx_schema(std::move(schema));
   }
-  mark_advanced(schema.parameters, std::array{
-                                       Advanced{.id = "window", .default_value = Value{std::string{"kaiser"}}},
-                                       Advanced{.id = "gnss.freq_correction"},
-                                       Advanced{.id = "gnss.time_align", .default_value = Value{false}},
-                                       Advanced{.id = "dpx.points_per_pixel"},
-                                   });
+  mark_advanced(schema.parameters, std::to_array<std::string_view>({
+                                       "window",
+                                       "gnss.freq_correction",
+                                       "gnss.time_align",
+                                       "dpx.points_per_pixel",
+                                   }));
   Action preset;
   preset.id = "preset";
   preset.label = "Preset";
@@ -380,6 +380,8 @@ Schema RsaDevice::build_schema() const {
   schema.actions.push_back(std::move(preset));
   // What the library's preset leaves as it is.
   set_defaults(schema.parameters, {{"display.range", Value{100.0}},
+                                   {"window", Value{std::string{"kaiser"}}},
+                                   {"gnss.time_align", Value{false}},
                                    {"attenuation.auto", Value{true}},
                                    {"preamp", Value{false}},
                                    {"detector", Value{std::string{"peak"}}},

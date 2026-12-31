@@ -117,25 +117,6 @@ void add_neighbours(std::vector<Target> &servers, SteadyTime deadline) {
 
 device::Error invalid(std::string message) { return device::Error{.code = device::Code::invalid_argument, .message = std::move(message), .id = ""}; }
 
-// Lets an address carry another one.
-std::string encode_option(std::string_view text) {
-  std::string out;
-  for(char const character : text) {
-    if(character == '%') {
-      out += "%25";
-    } else if(character == '?') {
-      out += "%3F";
-    } else if(character == '&') {
-      out += "%26";
-    } else if(character == '=') {
-      out += "%3D";
-    } else {
-      out += character;
-    }
-  }
-  return out;
-}
-
 device::Result<std::pair<ServerAddress, std::string>> split(std::string_view address) {
   auto const parsed = device::parse_address(address);
   if(!parsed.has_value()) {
@@ -181,7 +162,7 @@ std::vector<Found> ask(Target const &target, SteadyTime deadline) {
     if(auto const configured = target.configured.find(inner); configured != target.configured.end()) {
       address = configured->second;
     } else if(target.all) {
-      address = std::string(prefix) + server.spec + "?inner=" + encode_option(inner);
+      address = std::string(prefix) + server.spec + "?inner=" + device::percent_encode(inner);
     } else {
       continue;
     }
