@@ -1,6 +1,6 @@
 project(rfbench_transport LANGUAGES CXX)
 
-add_library(rfbench_transport STATIC src/announce.cpp src/read_until.cpp src/recording.cpp src/scpi.cpp src/tracing.cpp)
+add_library(rfbench_transport STATIC src/announce.cpp src/read_until.cpp src/recording.cpp src/scpi.cpp src/tracing.cpp src/udp_socket.cpp)
 if (UNIX)
   target_sources(
     rfbench_transport PRIVATE src/posix_io.cpp src/process_linux.cpp src/serial_port_posix.cpp src/tcp_socket_posix.cpp src/udp_socket_posix.cpp
