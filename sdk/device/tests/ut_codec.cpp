@@ -748,6 +748,31 @@ TEST(Codec, AFrameWithoutCompleteReadsAsWhole) {
   EXPECT_TRUE(decoded->second.complete);
 }
 
+TEST(Codec, AnAxisAndARangeAreFinite) {
+  json const header{{"device", "d"},
+                    {"stream", "s"},
+                    {"x", {{"start", "nan"}, {"stop", 1}, {"count", 0}, {"unit", "Hz"}}},
+                    {"y", nullptr},
+                    {"channels", json::array()},
+                    {"provenance", json::object()},
+                    {"info", json::object()},
+                    {"device_sweep_count", nullptr},
+                    {"time_start", "2026-12-10T10:42:54Z"},
+                    {"time", "2026-12-10T10:42:55Z"}};
+  json good = header;
+  good["x"]["start"] = 0;
+  ASSERT_TRUE(decode_frame(header_message(good)).has_value()) << decode_frame(header_message(good)).error().message;
+  EXPECT_FALSE(decode_frame(header_message(header)).has_value());
+  json points = header;
+  points["x"] = {{"points", json::array({"inf"})}, {"unit", "Hz"}};
+  EXPECT_FALSE(decode_frame(header_message(points)).has_value());
+
+  for(char const *parameter : {R"({"id":"p","ranges":[{"min":0,"max":"inf"}]})", R"({"id":"p","allowed":["-inf"]})"}) {
+    json const schema{{"parameters", json::array({json::parse(parameter)})}};
+    EXPECT_FALSE(schema_from_json(schema).has_value()) << parameter;
+  }
+}
+
 TEST(Codec, ABadBase64IsRejected) {
   auto const wrong_length = value_from_json(json{{"base64", "A"}}, Type::bytes);
   ASSERT_FALSE(wrong_length.has_value());

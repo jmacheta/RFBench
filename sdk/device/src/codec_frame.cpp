@@ -49,11 +49,11 @@ Result<Axis> axis_from_json(nlohmann::json const &json) {
   }
   Axis axis;
   if(json.contains("start") && json.contains("stop")) { // both or neither: at("stop") alone would throw
-    auto const start = double_from_json(json.at("start"), "an axis's start");
+    auto const start = finite_from_json(json.at("start"), "an axis's start");
     if(!start.has_value()) {
       return std::unexpected(start.error());
     }
-    auto const stop = double_from_json(json.at("stop"), "an axis's stop");
+    auto const stop = finite_from_json(json.at("stop"), "an axis's stop");
     if(!stop.has_value()) {
       return std::unexpected(stop.error());
     }
@@ -74,7 +74,7 @@ Result<Axis> axis_from_json(nlohmann::json const &json) {
     std::vector<double> points;
     points.reserve(json.at("points").size());
     for(auto const &point : json.at("points")) {
-      auto const value = double_from_json(point, "an axis point");
+      auto const value = finite_from_json(point, "an axis point");
       if(!value.has_value()) {
         return std::unexpected(value.error());
       }

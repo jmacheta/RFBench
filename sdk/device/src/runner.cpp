@@ -16,6 +16,7 @@
 
 #include "acquire_schedule.hpp"
 #include "call_watchdog.hpp"
+#include "frame_check.hpp"
 #include "rfbench/device/helpers.hpp"
 #include "rfbench/device/mutex.hpp"
 #include "rfbench/device/runner.hpp"
@@ -38,32 +39,6 @@ template <class T, class F> Result<T> guard_call(Id id, F &&call) {
   } catch(...) {
     return std::unexpected(Error{.code = Code::device_error, .message = "the device threw an exception", .id = std::move(id)});
   }
-}
-
-// What a frame breaks of the device model, or "".
-std::string breach_of(Frame const &frame, Schema const &schema) {
-  auto const stream = std::ranges::find(schema.streams, frame.stream, &Stream::id);
-  if(stream == schema.streams.end()) {
-    return "a frame of the unknown stream " + frame.stream;
-  }
-  if(!std::ranges::equal(frame.channels, stream->channels, {}, &Channel::id)) {
-    return "a frame of " + frame.stream + " without exactly the channels of its stream";
-  }
-  std::size_t const points = frame_points(frame);
-  for(auto const &channel : frame.channels) {
-    if(std::visit([](auto const &data) { return data.size(); }, channel.data) != points) {
-      return "channel " + channel.id + " has another number of values than the axes of " + frame.stream;
-    }
-  }
-  return {};
-}
-
-// Apart from the others: `swept` also comes from another server.
-std::string swept_breach_of(Frame const &frame) {
-  if(frame.swept.has_value() && (frame.complete || *frame.swept > frame_points(frame))) {
-    return "a running sweep of " + frame.stream + " that is complete or has more points than its axis";
-  }
-  return {};
 }
 
 std::string breach_of(WriteReport const &report, Values const &changes) {
@@ -312,7 +287,7 @@ private:
 
   void emit_frame(Frame frame) {
     RFBENCH_ASSERT(watchdog.active()); // a frame comes only out of acquire
-    if(!logged(swept_breach_of(frame)) || (schema_holds() && !kept(breach_of(frame, held_schema)))) {
+    if(!logged(shape_breach_of(frame)) || (schema_holds() && !kept(breach_of(frame, held_schema)))) {
       return;
     }
     std::shared_ptr<Frame const> shared;

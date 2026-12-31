@@ -1,5 +1,6 @@
 #include "acquire_schedule.hpp"
 #include "fake_device.hpp"
+#include "frame_check.hpp"
 #include "rfbench/test_support/latency.hpp"
 
 namespace {
@@ -893,6 +894,70 @@ TEST(DeviceRunner, ASinkChangeKeepsItsSettingsSequenceForLaterReads) {
   EXPECT_EQ(reread.number, 7U); // the read of the new watch carries the device's last sequence
   ASSERT_EQ(reread.values.size(), 1U);
   EXPECT_EQ(std::get<double>(reread.values[0].second), 1.0);
+}
+
+TEST(FrameCheck, AFrameMustFitItsAxesAndItsStream) {
+  Schema schema;
+  schema.streams.push_back(Stream{.id = "a", .channels = {"one", "two"}});
+  Frame good;
+  good.stream = "a";
+  good.x = Axis{.points = Grid{.start = 0, .stop = 1, .count = 2}, .unit = "s"};
+  good.channels = {Channel{.id = "one", .unit = "", .data = std::vector<float>(2)}, Channel{.id = "two", .unit = "", .data = std::vector<float>(2)}};
+  EXPECT_EQ(shape_breach_of(good), "");
+  EXPECT_EQ(breach_of(good, schema), "");
+
+  Frame frame = good;
+  frame.channels[1].data = std::vector<float>(1);
+  EXPECT_NE(shape_breach_of(frame), "");
+
+  frame = good;
+  frame.y = Axis{.points = std::vector<double>{1, 2, 3}, .unit = "s"};
+  EXPECT_NE(shape_breach_of(frame), "");
+  frame.channels[0].data = std::vector<float>(6);
+  frame.channels[1].data = std::vector<float>(6);
+  EXPECT_EQ(shape_breach_of(frame), "");
+
+  auto const nan = std::numeric_limits<double>::quiet_NaN();
+  frame.y->points = std::vector<double>{1, nan, 3};
+  EXPECT_NE(shape_breach_of(frame), "");
+  frame = good;
+  frame.x.points = Grid{.start = 0, .stop = nan, .count = 2};
+  EXPECT_NE(shape_breach_of(frame), "");
+
+  frame = good;
+  frame.channels[0].id = "three";
+  EXPECT_NE(breach_of(frame, schema), "");
+  frame = good;
+  std::swap(frame.channels[0], frame.channels[1]);
+  EXPECT_NE(breach_of(frame, schema), "");
+  frame = good;
+  frame.stream = "b";
+  EXPECT_NE(breach_of(frame, schema), "");
+}
+
+TEST(DeviceRunner, AFrameOfAWrongSizeIsDroppedWhileASchemaChangeIsPending) {
+  Harness harness;
+  std::atomic<bool> sent{false};
+  harness.dev->acquire_fn = [&sent](Sink &sink) -> Result<void> {
+    if(!sent.exchange(true)) {
+      sink.schema_changed();
+      Frame wrong;
+      wrong.stream = "a";
+      wrong.channels = {Channel{.id = "one", .unit = "", .data = std::vector<float>(1)}};
+      sink.frame(std::move(wrong));
+      Frame right;
+      right.stream = "b";
+      sink.frame(std::move(right));
+    }
+    while(sink.stop_requested() == StopReason::none) {
+      std::this_thread::sleep_for(1ms);
+    }
+    return {};
+  };
+  harness.start();
+  harness.runner->watch();
+  ASSERT_TRUE(harness.rec->wait_for([&] { return harness.rec->count("frame") >= 1; }));
+  EXPECT_EQ(harness.rec->count("frame"), 1U);
 }
 
 #if defined(__cpp_contracts) && !defined(NDEBUG)

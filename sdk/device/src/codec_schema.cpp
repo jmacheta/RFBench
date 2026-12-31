@@ -63,7 +63,7 @@ Result<Parameter> parameter_from_json(nlohmann::json const &json) {
   fields.read_enum("access", parameter.access, {Access::read, Access::read_write, Access::write});
   fields.read("unit", parameter.unit);
   fields.read_all("ranges", parameter.ranges, range_from_json);
-  fields.read_all("allowed", parameter.allowed, [](nlohmann::json const &item) { return double_from_json(item, "an allowed value"); });
+  fields.read_all("allowed", parameter.allowed, [](nlohmann::json const &item) { return finite_from_json(item, "an allowed value"); });
   fields.read_all("choices", parameter.choices, choice_from_json);
   fields.read_all("columns", parameter.columns, [](nlohmann::json const &item) { return string_element(item, "a column id"); });
   fields.read_all("column_labels", parameter.column_labels, [](nlohmann::json const &item) { return string_element(item, "a column's label"); });
