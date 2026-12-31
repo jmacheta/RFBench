@@ -288,12 +288,15 @@ private:
     device::Frame frame;
     frame.stream = is("frame of an unknown stream") ? "t" : "s";
     frame.settings_sequence = is("frame from the future") ? sequence + 1 : sequence;
+    if(is("the frames stay at the first sequence")) {
+      frame.settings_sequence = 1;
+    }
     frame.x = device::Axis{.points = device::Grid{.start = 0, .stop = 1, .count = 2}, .unit = is("wrong x unit") ? "s" : "Hz"};
     frame.channels = {
         device::Channel{.id = is("wrong channel") ? "d" : "c", .unit = "dBm", .data = std::vector<float>(is("short channel") ? 1 : 2, -1.0F)}};
     frame.provenance = {{device::Id{"rbw"}, Value{1.0}}};
     if(!is("a setting missing from the frame")) {
-      frame.provenance.emplace_back("level", Value{level});
+      frame.provenance.emplace_back("level", Value{is("the frames keep an old value") ? 1.0 : level});
     }
     return frame;
   }
@@ -425,6 +428,8 @@ TEST(Conformance, EveryCheckFailsOnADeviceThatBreaksItsRule) {
       {Check::acquire, "wrong x unit", "has the wrong x unit"},
       {Check::acquire, "a setting missing from the frame", "the frame's provenance has no value of level"},
       {Check::acquire, "frame from the future", "newer than the device's settings"},
+      {Check::acquire, "the frames stay at the first sequence", "no frame of the settings sequence"},
+      {Check::acquire, "the frames keep an old value", "has another value of level than the device reads"},
       {Check::stop, "slow to stop", "idle ended acquire after"},
       {Check::stop, "deaf between frames", "acquire did not ask for a stop for"},
       {Check::stop, "go is not cancellable", "go is not cancellable"},

@@ -167,6 +167,62 @@ void check_cancel(Session &session, Schema const &schema) {
   }
 }
 
+/** Nothing when the fixture has no safe write of a shapes_data parameter. */
+SafeWrite const *shaping_write(Fixture const &fixture, Schema const &schema) {
+  auto const found = std::ranges::find_if(fixture.safe_writes, [&](SafeWrite const &safe) {
+    auto const *const parameter = device::find_parameter(schema.parameters, safe.id);
+    return parameter != nullptr && parameter->shapes_data;
+  });
+  return found == fixture.safe_writes.end() ? nullptr : &*found;
+}
+
+/** The frames reach the settings sequence of a write, and then hold what the device reads. */
+void check_frames_follow_a_write(Fixture const &fixture, SafeWrite const &safe) {
+  // the device that takes any command; a replay fixture has none and opts out of the random writes
+  Session session{fixture, Check::random_writes};
+  // every value is read after an open, as the runner does
+  if(!session.opened() || !session.read({}).has_value() || !start_running(session)) {
+    ADD_FAILURE() << "the device that takes the write of " << safe.id << " does not start";
+    return;
+  }
+  auto const report = session.write({{safe.id, safe.value}});
+  if(!report.has_value()) {
+    ADD_FAILURE() << safe.id << ": the write failed: " << report.error().message;
+    return;
+  }
+  auto const started = Clock::now();
+  std::optional<Frame> frame; // a copy: the next call clears the probe's
+  while(!frame.has_value()) {
+    if(!acquire_until_stop(session, StopReason::idle).has_value()) {
+      return;
+    }
+    auto const found = std::ranges::find(session.probe.frames, session.latest_sequence, &Frame::settings_sequence);
+    if(found != session.probe.frames.end()) {
+      frame = *found;
+    } else if(Clock::now() - started > fixture.first_frame_limit) {
+      ADD_FAILURE() << "no frame of the settings sequence of the write of " << safe.id;
+      return;
+    }
+  }
+  Schema const schema = session.schema();
+  auto const all = session.read({});
+  if(!all.has_value()) {
+    ADD_FAILURE() << "read of every value failed: " << all.error().message;
+    return;
+  }
+  for(auto const &parameter : schema.parameters) {
+    if(!parameter.shapes_data || parameter.access != device::Access::read_write) {
+      continue;
+    }
+    auto const *const carried = device::find_value(frame->provenance, parameter.id);
+    auto const *const held = device::find_value(*all, parameter.id);
+    if(carried != nullptr && held != nullptr) {
+      EXPECT_TRUE(value_equal(*held, *carried)) << frame->stream << ": the frame's provenance has another value of " << parameter.id
+                                                << " than the device reads";
+    }
+  }
+}
+
 } // namespace
 
 void check_frame_layout(Frame const &frame, Schema const &schema, std::uint64_t latest_sequence) {
@@ -213,6 +269,11 @@ void check_acquire(Fixture const &fixture) {
   for(auto const &frame : session.probe.frames) {
     check_frame_layout(frame, schema, session.latest_sequence);
     check_x_unit(frame, fixture);
+  }
+  session.close(); // a device may allow one instance per process
+  bool const replayed = std::ranges::any_of(fixture.opt_outs, [](OptOut const &opt_out) { return opt_out.check == Check::random_writes; });
+  if(auto const *const safe = shaping_write(fixture, schema); safe != nullptr && !replayed) {
+    check_frames_follow_a_write(fixture, *safe);
   }
 }
 
