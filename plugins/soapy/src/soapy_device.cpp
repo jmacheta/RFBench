@@ -106,19 +106,10 @@ Found found_entry(std::map<std::string, std::string> const &info, std::string co
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the wire format and the driver are strings the one caller names in order
 SoapyDevice::SoapyDevice(std::unique_ptr<Soapy> sdr, std::string const &format, std::string driver_name, device::Host &device_host,
                          device::Clock const &host_clock)
-    : sdr(std::move(sdr)), host(device_host), stream_format(format), cs16(format == "CS16"), driver(std::move(driver_name)),
-      profile(profile_of(driver)), clock(host_clock) {}
+    : sdr(std::move(sdr)), host(device_host), driver(std::move(driver_name)), profile(profile_of(driver)), clock(host_clock),
+      rx(*this->sdr, host_clock, sample_rate, profile, format) {}
 
-SoapyDevice::~SoapyDevice() {
-  // No blocking wait. The generator's destructor, run before sdr's, switches the output off.
-  if(stream != nullptr) {
-    // NOLINTNEXTLINE(bugprone-unused-return-value): the destructor ends the session; a failed deactivate has no caller to report to
-    (void)sdr->deactivate_stream(stream);
-    sdr->close_stream(stream);
-    stream = nullptr;
-    stream_active = false;
-  }
-}
+SoapyDevice::~SoapyDevice() = default; // no blocking wait
 
 Result<void> SoapyDevice::initialize(Progress &progress) {
   if(progress.stop_requested() != StopReason::none) {
@@ -445,7 +436,7 @@ Result<void> SoapyDevice::derive_again() {
 
 // An idle device stays idle.
 Result<void> SoapyDevice::rebuild_stream() {
-  bool const was_active = stream_active;
+  bool const was_active = rx.active();
   if(auto const torn = teardown_stream(); !torn.has_value()) {
     return std::unexpected(torn.error());
   }
@@ -466,17 +457,16 @@ Result<void> SoapyDevice::rebuild_stream() {
 
 // SoapyLMS7 crashes when the TX stream is set up while the two-channel receiver runs: the receiver stands still for it.
 Result<void> SoapyDevice::switch_generator_on() {
-  bool const restart = driver == "lime" && stream_active;
+  bool const restart = driver == "lime" && rx.active();
   if(restart) {
-    if(auto const deactivated = sdr->deactivate_stream(stream); !deactivated.has_value()) {
+    if(auto const deactivated = rx.deactivate(); !deactivated.has_value()) {
       return deactivated;
     }
-    stream_active = false;
   }
   auto switched = generator->switch_on(sample_rate);
-  if(restart && sdr->activate_stream(stream).has_value()) {
-    stream_active = true;
-    host_origin.reset();
+  if(restart) {
+    // NOLINTNEXTLINE(bugprone-unused-return-value): the next acquisition activates it, or reports why not
+    (void)rx.activate();
   }
   return switched;
 }

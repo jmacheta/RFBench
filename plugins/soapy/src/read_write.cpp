@@ -114,8 +114,8 @@ Result<WriteReport> SoapyDevice::write(Values const &changes, Progress &progress
     prepare_trace();
   }
   // The buffered samples still carry the old settings.
-  if(state.settings_moved && stream != nullptr) {
-    mark_stale();
+  if(state.settings_moved) {
+    rx.retuned();
   }
 
   report_changes(report, before, state.receiver_changed);
@@ -270,7 +270,7 @@ void SoapyDevice::switch_output_on(WriteState &state, std::vector<WriteResult> &
     auto const derived = derive_window(center_hz, span_hz, rbw_target_hz);
     if(derived.has_value() && (std::abs(derived->rate - sample_rate) > 1 || derived->stepped != stepped || derived->fft_size != fft_size)) {
       done = derive_again(); // the window on a rate the transmitter holds
-    } else if(stream == nullptr || !stream_active) {
+    } else if(!rx.active()) {
       done = apply_stream_settings();
     }
     if(done.has_value() && generator->is_tracking()) {
@@ -419,9 +419,7 @@ Result<Values> SoapyDevice::run(Id const &action, [[maybe_unused]] Values const 
   auto const calibrated = calibrate(action);
   // Also after a failure: the chip stood in a loop with test tones, and may hold other corrections now.
   read_receive_controls();
-  if(stream != nullptr) {
-    mark_stale();
-  }
+  rx.retuned();
   clear_trace_hold();
   unreported = std::move(before);
   return calibrated.has_value() ? Result<Values>{Values{}} : std::unexpected{calibrated.error()};

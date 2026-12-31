@@ -588,9 +588,9 @@ TEST_F(Soapy, ASoapyIqBlocksHaveTheSizeAndTimestamps) {
 }
 
 TEST_F(Soapy, ASoapyOverflowSetsGapOnTheNextFrame) {
-  fake::fake().overflow_nth = 2; // the second read_stream call overflows
+  fake::fake().overflow_nth = 3; // reads 1 and 2 are the first block and the sample behind it
   open();
-  acquire_until(4); // read 1 -> 2 frames, read 2 overflows, read 3 -> 2 frames with gap
+  acquire_until(4); // block 1 -> 2 frames, read 3 overflows, the next block -> 2 frames with gap
   auto const frames = probe.frames();
   ASSERT_GE(frames.size(), 3U);
   EXPECT_EQ(frames[0].stream, "iq");
@@ -647,19 +647,20 @@ TEST_F(Soapy, ASoapyBlocksBelowTheClipThresholdStayClean) {
   }
 }
 
-TEST_F(Soapy, ASoapyTimestampJumpSetsGapAndMovesTheTime) {
-  // SoapyLMS7's readStream never reports the drop: only the stream time shows it.
-  fake::fake().time_jump_ns = 6000000; // one read's timestamp jumps 6 ms ahead of the next block
-  open();                              // the derived default: FFT 512 at 5.575 MS/s, one block is 91.84 µs
-  acquire_until(3);                    // block 0 -> iq + trace, block 1 -> the jumped iq frame
+// SoapyLMS7 fills a read over several packets and gives the time of the first: the next read shows the hole.
+TEST_F(Soapy, ASoapyABlockWithAHoleCarriesGapAndTheTimeMovesOn) {
+  fake::fake().time_jump_ns = 6000000;
+  fake::fake().hole_read = 1; // inside the first block
+  open();                     // the derived default: FFT 512 at 5.575 MS/s, one block is 91.84 µs
+  acquire_until(3);           // block 0 -> iq + trace, block 1 -> iq
   auto const back0 = values();
   double const block_s = static_cast<double>(std::get<std::int64_t>(*find(back0, "trace.fft_size"))) / real(back0, "rf.sample_rate");
   auto const frames = probe.frames();
   ASSERT_GE(frames.size(), 3U);
   EXPECT_EQ(frames[0].stream, "iq");
-  EXPECT_FALSE(frames[0].gap);
+  EXPECT_TRUE(frames[0].gap) << "the block with the hole went out as whole";
   EXPECT_EQ(frames[2].stream, "iq");
-  EXPECT_TRUE(frames[2].gap) << "the timestamp jump set no gap";
+  EXPECT_FALSE(frames[2].gap) << "told once";
   auto const &grid = std::get<Grid>(frames[2].x.points);
   EXPECT_DOUBLE_EQ(grid.start, block_s + 0.006) << "the frame's time did not move by the real jump";
 }
@@ -693,8 +694,8 @@ TEST_F(Soapy, ASoapyDropsTheStaleSamplesAfterAWrite) {
   auto const result = dev().acquire(probe);
   ASSERT_TRUE(result.has_value()) << (result.has_value() ? "" : result.error().message);
   EXPECT_EQ(probe.iq_frames(), iq_before + 1U);
-  auto const settling = static_cast<int>((1'000'000 + block_ns - 1) / block_ns); // the blocks inside the settling time
-  EXPECT_EQ(fake::fake().read_count, reads_before + 2 + settling + 1) << "the stale blocks were not dropped";
+  auto const settling = static_cast<int>((1'000'000 + block_ns - 1) / block_ns);                              // the blocks inside the settling time
+  EXPECT_EQ(fake::fake().read_count, reads_before + 2 + settling + 2) << "the stale blocks were not dropped"; // +1 behind the block
 }
 
 TEST_F(Soapy, ASoapyAStreamClockThatStartsAtZeroIsAClock) {
@@ -867,8 +868,8 @@ TEST_F(Soapy, ASoapyZeroSpanToneWithKnownAmGivesAKnownEnvelope) {
 }
 
 TEST_F(Soapy, ASoapyZeroSpanBurstGivesItsOnTimeWithinOneDisplayPoint) {
-  // on for the first 50 blocks of the sweep
-  fake::fake().burst_reads = 50;
+  // on for the first 50 blocks of the sweep, each two reads: the block and the sample behind it
+  fake::fake().burst_reads = 100;
   open();
   (void)written({{Id{"sweep.center"}, Value{100e6}}, {Id{"sweep.span"}, Value{0.0}}, {Id{"sweep_time"}, Value{0.05}}});
   auto const back = values();
@@ -997,6 +998,16 @@ TEST_F(Soapy, ASoapyAStepWithLostSamplesStartsItsBlockAgain) {
   ASSERT_TRUE(dev().acquire(probe).has_value());
   auto const frames = probe.frames();
   EXPECT_EQ(find_trace(frames), nullptr) << "a block was made of pieces with a hole between";
+}
+
+TEST_F(Soapy, ASoapyAStepWithAHoleInsideAReadStartsItsBlockAgain) {
+  open();
+  (void)written({{Id{"sweep.start"}, Value{200e6}}, {Id{"sweep.stop"}, Value{400e6}}});
+  fake::fake().time_jump_ns = 1000000; // behind every read, each a whole block
+  probe.stop_after_reads(200, StopReason::pause);
+  ASSERT_TRUE(dev().acquire(probe).has_value());
+  auto const frames = probe.frames();
+  EXPECT_EQ(find_trace(frames), nullptr) << "a block with a hole was transformed";
 }
 
 TEST_F(Soapy, ASoapyRewritingAHeldValueDuringTheIqRunSetsGap) {

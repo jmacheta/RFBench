@@ -381,7 +381,7 @@ Result<void> SoapyDevice::write_derivation(Derivation const &derived) {
     if(auto const set = tune_receiver(channel_index, derived.lo); !set.has_value()) {
       return set;
     }
-    forget_stream_buffer();
+    rx.forget_buffer();
     if(auto const set = sdr->set_sample_rate(soapysdr_rx, channel_index, derived.rate); !set.has_value()) {
       return set;
     }
