@@ -19,11 +19,6 @@ constexpr double max_sweep_steps = 10'000; // a low fixed rate would step in Hz
 constexpr int fft_size_min_exp = 8;
 constexpr int fft_size_max_exp = 14;
 
-// Its link sustains 8 MS/s; at the highest rate the driver's buffer overflows between steps and corrupts the blocks.
-constexpr double plutosdr_step_rate_hz = 8e6;
-// Both channels together. Above it the link drops samples inside the blocks, and a tone smears over the trace.
-constexpr double lime_mimo_rate_hz = 30.72e6;
-
 } // namespace
 
 double lo_distance(double rate, double guard) {
@@ -160,8 +155,8 @@ std::expected<void, std::string> SoapyDevice::derive_rate(Derivation &derived, d
   };
   auto const step_width = [&] { return (derived.rate * usable_band_fraction / 2) - lo_distance(derived.rate, guard); };
   auto rate_bounds = bounds_of(sample_rate_range);
-  if(rate_bounds.has_value() && rate_limited_by_output()) {
-    rate_bounds->max = std::min(rate_bounds->max, plutosdr_tx_rate_hz);
+  if(rate_bounds.has_value() && output_runs()) { // the transmitter must get its samples in time
+    rate_bounds->max = std::min(rate_bounds->max, profile.tx_rate_hz);
   }
   if(!sample_rate_auto) {
     return derive_fixed_rate(derived, guard, rate_bounds);
@@ -170,7 +165,7 @@ std::expected<void, std::string> SoapyDevice::derive_rate(Derivation &derived, d
     rate_bounds->max = nearest_permitted(sample_rate_range, profile.auto_rate_hz);
   }
   if(mimo && rate_bounds.has_value()) {
-    rate_bounds->max = std::min(rate_bounds->max, driver == "lime" ? lime_mimo_rate_hz : plutosdr_step_rate_hz);
+    rate_bounds->max = std::min(rate_bounds->max, profile.mimo_rate_hz);
   }
   if(tracking() && rate_bounds.has_value()) {
     derived.stepped = true;
@@ -182,15 +177,12 @@ std::expected<void, std::string> SoapyDevice::derive_rate(Derivation &derived, d
   narrow_to_reach(one_capture);
   if(rate_bounds.has_value() && derived.span > one_capture) {
     derived.stepped = true;
-    derived.rate = rate_bounds->max;
-    if(driver_key == "PlutoSDR") {
-      derived.rate = std::min(derived.rate, plutosdr_step_rate_hz);
-    }
+    derived.rate = std::min(rate_bounds->max, profile.step_rate_hz);
     return {};
   }
   double const floor = lowest_rate_for(derived.center - (derived.span / 2), guard);
-  // a wider RBW is coerced on the plutosdr: its link sustains no more
-  double const rbw_floor = driver_key == "PlutoSDR" ? std::min(rbw_rate, plutosdr_step_rate_hz) : rbw_rate;
+  // a wider RBW is coerced where the link sustains no more
+  double const rbw_floor = std::min(rbw_rate, profile.step_rate_hz);
   double const f_min = std::max({2 * (derived.span + guard) / usable_band_fraction, rbw_floor, floor});
   if(!rate_bounds.has_value()) {
     derived.rate = f_min;
@@ -237,8 +229,8 @@ std::expected<void, std::string> SoapyDevice::derive_fixed_rate(Derivation &deri
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): named at the one call
 double SoapyDevice::lowest_rate_for(double window_start, double guard) const {
   // The LO stands a guard below the window; the wider near-LO strip is only taken at rates far above this floor.
-  bool const mixing = window_start - guard < lime_lo_min_hz;
-  return driver == "lime" && (mixing || output_runs()) ? lime_mixing_rate_hz : 0;
+  bool const mixing = window_start - guard < profile.mixing_below_hz;
+  return mixing || output_runs() ? profile.mixing_rate_hz : 0;
 }
 
 // The smallest bandwidth at or above the rate, else the highest; with auto off, the one the user set.
@@ -321,7 +313,7 @@ Result<void> SoapyDevice::set_receive_bandwidth(std::size_t channel_index, doubl
 // Below 30 MHz LimeSuite mixes digitally, and a tune there or back from there tunes the receive filter anew.
 Result<void> SoapyDevice::tune_receiver(std::size_t channel_index, double lo_hz) {
   auto const tune = [&] { return sdr->set_frequency(soapysdr_rx, channel_index, lo_hz); };
-  bool const filter_moves = driver == "lime" && std::min(lo_hz, sdr->get_frequency(soapysdr_rx, channel_index)) < lime_lo_min_hz;
+  bool const filter_moves = profile.mixing_below_hz > 0 && std::min(lo_hz, sdr->get_frequency(soapysdr_rx, channel_index)) < profile.mixing_below_hz;
   auto done = filter_moves ? with_filter_gain(channel_index, tune) : tune();
   if(done.has_value()) {
     tuned_lo_hz = lo_hz;
@@ -332,8 +324,8 @@ Result<void> SoapyDevice::tune_receiver(std::size_t channel_index, double lo_hz)
 // LimeSuite tunes the filter for the TIA gain in force and leaves it there: tuned with the TIA at its lowest, the levels at
 // higher gains read about 2 dB low. So it is tuned with the TIA at the top.
 Result<void> SoapyDevice::with_filter_gain(std::size_t channel_index, std::function<Result<void>()> const &tune) {
-  auto const element = std::ranges::find(gain_elements, std::string{"TIA"});
-  if(driver != "lime" || element == gain_elements.end()) {
+  auto const element = std::ranges::find(gain_elements, profile.filter_gain_element);
+  if(element == gain_elements.end()) {
     return tune();
   }
   double const top = gain_element_ranges[static_cast<std::size_t>(element - gain_elements.begin())].max;

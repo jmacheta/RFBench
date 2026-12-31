@@ -76,15 +76,8 @@ constexpr std::array<std::int64_t, 7> oversampling_ratios = {0, 1, 2, 4, 8, 16, 
 constexpr double calibrate_rx_min_hz = 2.5e6;
 constexpr double calibrate_rx_max_hz = 120e6;
 
-// SoapyPlutoSDR sends buffers of 4096 samples, one transfer each: above this rate the carrier has holes.
-constexpr double plutosdr_tx_rate_hz = 2.5e6;
 // Both directions share the USB link.
 constexpr double tracking_rate_hz = 10e6;
-// In samples. SoapyRTLSDR's own transfer of 131072 would hold every retune up by 55 ms.
-constexpr std::size_t rtlsdr_transfer = 8192;
-constexpr std::size_t rtlsdr_transfers = 64;
-// Buffers that can still hold the previous LO after a retune: four queued ones and the one being filled.
-constexpr std::size_t plutosdr_stale_buffers = 5;
 // A group of this many bins, this far below the same group of the sweep before, has lost the transmitter's signal.
 constexpr std::size_t lost_group_bins = 8;
 constexpr float lost_step_db = 10;
@@ -141,8 +134,19 @@ struct DriverProfile {
   double auto_rate_hz = std::numeric_limits<double>::infinity(); // the plugin chooses no higher one by itself
   std::optional<double> max_input_dbm{};                         // nothing without a documented one
   double lo_guard_hz = rfbench::plugins::soapy::lo_guard_hz;
-  std::size_t in_flight = 0; // samples taken before a retune that are still on their way
-  std::size_t queue = 0;     // samples a module without a stream time holds at most
+  std::size_t in_flight = 0;                                     // samples taken before a retune that are still on their way
+  std::size_t queue = 0;                                         // samples a module without a stream time holds at most
+  double min_rate_hz = 0;                                        // the module offers lower ones that do not work
+  double step_rate_hz = std::numeric_limits<double>::infinity(); // of a stepped sweep
+  double mimo_rate_hz = std::numeric_limits<double>::infinity(); // both channels together
+  double tx_rate_hz = std::numeric_limits<double>::infinity();   // while the output runs
+  double mixing_below_hz = 0;                                    // an LO below this is mixed digitally
+  double mixing_rate_hz = 0;                                     // the lowest rate it tunes with there, and while the output runs
+  std::size_t stale_buffers = 0;                                 // of the module's own, that can still hold the previous LO
+  std::size_t transfer = 0;                                      // samples of one stream transfer; 0 keeps the module's
+  std::size_t transfers = 0;
+  std::string_view filter_gain_element{}; // the receive filter is tuned with this gain at its top
+  std::string_view automatic_mode = "automatic";
   std::string_view gain_unit = "dB";
   std::string_view bias_tee{}; // the names of the settings
   std::string_view digital_agc{};
@@ -150,6 +154,11 @@ struct DriverProfile {
   bool transmits = true;      // while it receives
   bool cached = false;        // the module answers with what it was told, not with what the device holds
   bool reference_rate = true; // reads back
+  bool short_step_buffers = false;
+  bool watch_constant = false;      // a receiver that stands still repeats one value
+  bool powers_down_at_open = false; // the transmitter keeps its LO and gain when a process is killed
+  bool shares_synthesizer = false;  // the receiver takes the transmitter's while both LOs are equal
+  bool tx_setup_stops_rx = false;   // the TX stream is not set up while the receiver runs
 };
 [[nodiscard]] std::span<DriverProfile const> driver_profiles(); // in the order of discovery
 [[nodiscard]] DriverProfile const &profile_of(std::string_view driver);
@@ -368,7 +377,7 @@ private:
   [[nodiscard]] device::Result<void> snap_gains(std::size_t channel_index);
   [[nodiscard]] device::Result<void> keep_gain_mode(std::size_t channel_index);
   // The gain mode a module switches on.
-  [[nodiscard]] std::string automatic_mode() const { return profile.driver.empty() || profile.driver == "plutosdr" ? "slow_attack" : "automatic"; }
+  [[nodiscard]] std::string automatic_mode() const { return std::string{profile.automatic_mode}; }
   [[nodiscard]] device::WriteResult write_switch(Switch &entry, device::Value const &value);
   [[nodiscard]] device::WriteResult write_ppm(device::Value const &value, WriteState &state);
   [[nodiscard]] device::WriteResult write_element_gain(Control const &control, device::Value const &value);
@@ -437,10 +446,8 @@ private:
   [[nodiscard]] bool tracking() const { return generator != nullptr && generator->is_tracking(); }
   // The tracked tones are periodic in the block, so a tracking sweep takes no window.
   [[nodiscard]] Window effective_window() const { return tracking() ? Window::rectangle : window; }
-  // The transmitter must get its samples in time.
-  [[nodiscard]] bool rate_limited_by_output() const { return driver_key == "PlutoSDR" && output_runs(); }
   [[nodiscard]] bool output_runs() const { return generator != nullptr && (switching_on || generator->is_on() || generator->is_tracking()); }
-  // The lowest rate the Lime tunes with. The output's frequency can move below 30 MHz while the rate stands.
+  // The lowest rate the receiver tunes with. The output's frequency can move below 30 MHz while the rate stands.
   [[nodiscard]] double lowest_rate_for(double window_start, double guard) const;
   // Short on the plutosdr, so that the stale samples of a retune pass quickly; 0 keeps the driver's own.
   [[nodiscard]] std::size_t wanted_buffer() const;

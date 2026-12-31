@@ -36,8 +36,7 @@ public:
   struct Setup {
     std::vector<std::size_t> channels;
     std::map<std::string, std::string> args;
-    std::size_t buffer = 0;     // the buffer length asked for, 0 the driver's own
-    bool module_queues = false; // the module's buffers still hold old samples after a queue drain
+    std::size_t buffer = 0; // the buffer length asked for, 0 the driver's own
   };
   // A block with lost samples inside: handed out with `gap`, or read again.
   enum class Holes : std::uint8_t { mark, drop };
@@ -99,7 +98,6 @@ private:
 
   void *handle = nullptr;
   bool running = false;
-  bool module_queues = false;
   std::size_t buffer_length = 0;
   bool died = false; // the last read failed or stalled, and no sample came since
   int dead_runs = 0; // the runs that failed since then

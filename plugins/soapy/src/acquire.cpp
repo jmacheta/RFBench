@@ -246,7 +246,7 @@ SweepStep SoapyDevice::step_of(SweepPlan const &plan, std::size_t step) const {
 }
 
 std::size_t SoapyDevice::wanted_buffer() const {
-  if(driver_key != "PlutoSDR" || !stepped || sample_rate <= 0) {
+  if(!profile.short_step_buffers || !stepped || sample_rate <= 0) {
     return 0;
   }
   // About 2 ms of samples: a transfer each costs less than that.
@@ -359,7 +359,7 @@ Frame SoapyDevice::make_stepped_trace_frame(std::span<PointAccumulator const> tr
 // A real converter's noise never repeats one value for this long: the receiver stands still, and nothing else says so.
 void SoapyDevice::watch_for_constant(Sink &sink) {
   constexpr std::size_t limit = std::size_t{1} << 16U; // 33 ms at 2 MS/s
-  if(driver_key != "PlutoSDR") {
+  if(!profile.watch_constant) {
     return;
   }
   std::span const block = rx.samples(0);

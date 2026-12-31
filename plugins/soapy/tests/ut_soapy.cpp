@@ -3233,7 +3233,7 @@ TEST_F(Generator, ASoapyOpenSwitchesAPlutoTransmitterOffAndLeavesALimeAlone) {
   device.reset();
   fake::fake().reset();
   fake::fake().tx_channels = 1;
-  open("plutosdr");
+  open("lime");
   EXPECT_EQ(fake::fake().tx_writes(), std::vector<std::string>{});
 }
 
@@ -3708,7 +3708,7 @@ TEST_F(Generator, ASoapyAnFftWindowWhoseRateTheWaveformDoesNotFitIsRefused) {
 }
 
 TEST_F(Generator, ASoapyALowFixedRateNarrowsATrackingSweepToABoundedNumberOfSteps) {
-  open("plutosdr");
+  open("unlisted"); // no rate floor of a driver
   (void)written({{Id{"generator.tracking"}, Value{true}}, {Id{"sweep.center"}, Value{1.9e9}}, {Id{"sweep.span"}, Value{3e9}}});
   (void)written({{Id{"rbw"}, Value{1e3}}, {Id{"rf.sample_rate"}, Value{400e3}}});
   EXPECT_LE(real(values(), "sweep.span"), 10'000 * 0.4 * real(values(), "rf.sample_rate"));

@@ -50,7 +50,6 @@ ReceiveStream::~ReceiveStream() {
 
 Result<void> ReceiveStream::open(Setup const &setup) {
   buffer_length = setup.buffer;
-  module_queues = setup.module_queues;
   stale_samples = 0;
   stale_before_ns = 0;
   fill = 0;
@@ -150,13 +149,13 @@ void ReceiveStream::retuned() {
 }
 
 std::size_t ReceiveStream::queued_samples() const {
-  if(!module_queues || buffer_length == stale_buffer) {
+  if(profile.stale_buffers == 0 || buffer_length == stale_buffer) {
     return 0;
   }
   // Without a length of ours, the module's own: 1/60 s, up to the next power of two.
   constexpr double module_buffers_per_second = 60;
   std::size_t const length = buffer_length != 0 ? buffer_length : std::bit_ceil(static_cast<std::size_t>(rate / module_buffers_per_second));
-  return plutosdr_stale_buffers * length;
+  return profile.stale_buffers * length;
 }
 
 // What arrived while the device was tuned. An error shows again at the next read.

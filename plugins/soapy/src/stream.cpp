@@ -75,13 +75,12 @@ Result<void> SoapyDevice::setup_and_activate(bool activate) {
   setup.channels = stream_channels();
   setup.args.emplace("skipCal", "true");
   setup.buffer = wanted_buffer();
-  setup.module_queues = driver_key == "PlutoSDR";
   if(setup.buffer != 0) {
     setup.args.emplace("bufflen", std::to_string(setup.buffer));
   }
-  if(driver == "rtlsdr") {
-    setup.args.emplace("bufflen", std::to_string(2 * rtlsdr_transfer)); // in bytes, two a sample
-    setup.args.emplace("buffers", std::to_string(rtlsdr_transfers));
+  if(profile.transfer != 0) {
+    setup.args.emplace("bufflen", std::to_string(2 * profile.transfer)); // in bytes, two a sample
+    setup.args.emplace("buffers", std::to_string(profile.transfers));
   }
   if(auto const opened = rx.open(setup); !opened.has_value() || !activate) {
     return opened;
