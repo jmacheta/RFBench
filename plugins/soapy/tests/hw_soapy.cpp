@@ -1033,7 +1033,7 @@ TEST_F(SoapyHardware, ALimeSdrTracesAWindowWiderThanOneCapture) {
   std::ranges::sort(sorted);
   double const median_dbfs = sorted[sorted.size() / 2];
   // A biased near-LO floor or a leaked spike makes a step of 10–15 dB at a sub-window boundary.
-  expect_seams_continuous(avg, n_steps, 8.0);
+  expect_seams_continuous(avg, n_steps, 4.0);
   std::println("[wide sweep] {} steps, {} points, {} sweeps in {:.2f} s, axis {}..{} Hz, median {:.1f} dBFS, largest floor bump {:.1f} dB", n_steps,
                static_cast<std::size_t>(grid_count), n_sweeps, sweep_s, grid_start, grid_stop, median_dbfs, largest_bump_db);
 
@@ -1717,40 +1717,56 @@ TEST_P(PlutoHardware, APlutoSdrTracesAWindowWiderThanOneCapture) {
   for(WriteResult const &result : report.results) {
     EXPECT_NE(result.outcome, Outcome::rejected) << result.id << ": " << result.message;
   }
-  CountingSink sink;
-  sink.stop_after_trace();
-  sink.deadline(std::chrono::steady_clock::now() + 60s);
+  // RX1A terminated: the mean of some sweeps is compared across the seams.
+  constexpr std::size_t n_sweeps = 8;
+  std::vector<double> power;
+  Grid axis{};
   auto const start = std::chrono::steady_clock::now();
-  auto const result = dev().acquire(sink);
-  EXPECT_TRUE(result.has_value()) << (result.has_value() ? "" : result.error().message);
-  double const sweep_s = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
-  ASSERT_TRUE(sink.first_trace().has_value()) << "no trace frame arrived";
-  Frame const &frame = *sink.first_trace();
-  EXPECT_EQ(frame.stream, "trace");
-  ASSERT_EQ(frame.channels.size(), 1U);
-  EXPECT_EQ(frame.channels[0].id, "trace[1]");
-  EXPECT_EQ(frame.channels[0].unit, "dBFS");
-  auto const *magnitude = std::get_if<std::vector<float>>(&frame.channels[0].data);
-  ASSERT_NE(magnitude, nullptr);
-  ASSERT_GT(magnitude->size(), 0U);
-  EXPECT_TRUE(std::ranges::all_of(*magnitude, [](float level) { return std::isfinite(level) && level >= -300.0F; })) << "a level is not finite dBFS";
-  auto const *grid = std::get_if<Grid>(&frame.x.points);
-  ASSERT_NE(grid, nullptr);
-  EXPECT_EQ(frame.x.unit, "Hz");
-  EXPECT_EQ(grid->count, magnitude->size());
-  EXPECT_DOUBLE_EQ(grid->start, 400e6);
-  EXPECT_DOUBLE_EQ(grid->stop, 500e6);
+  for([[maybe_unused]] auto const sweep : iota(std::size_t{0}, n_sweeps)) {
+    CountingSink sink;
+    sink.stop_after_trace();
+    sink.deadline(std::chrono::steady_clock::now() + 60s);
+    auto const result = dev().acquire(sink);
+    EXPECT_TRUE(result.has_value()) << (result.has_value() ? "" : result.error().message);
+    ASSERT_TRUE(sink.first_trace().has_value()) << "no trace frame arrived";
+    Frame const &frame = *sink.first_trace();
+    EXPECT_EQ(frame.stream, "trace");
+    ASSERT_EQ(frame.channels.size(), 1U);
+    EXPECT_EQ(frame.channels[0].id, "trace[1]");
+    EXPECT_EQ(frame.channels[0].unit, "dBFS");
+    auto const *magnitude = std::get_if<std::vector<float>>(&frame.channels[0].data);
+    ASSERT_NE(magnitude, nullptr);
+    ASSERT_GT(magnitude->size(), 0U);
+    EXPECT_TRUE(std::ranges::all_of(*magnitude, [](float level) { return std::isfinite(level) && level >= -300.0F; }))
+        << "a level is not finite dBFS";
+    auto const *grid = std::get_if<Grid>(&frame.x.points);
+    ASSERT_NE(grid, nullptr);
+    EXPECT_EQ(frame.x.unit, "Hz");
+    EXPECT_EQ(grid->count, magnitude->size());
+    axis = *grid;
+    power.resize(magnitude->size(), 0.0);
+    for(auto const index : iota(std::size_t{0}, magnitude->size())) {
+      power[index] += std::pow(10.0, static_cast<double>((*magnitude)[index]) / 10.0);
+    }
+  }
+  double const sweep_s = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count() / n_sweeps;
+  EXPECT_DOUBLE_EQ(axis.start, 400e6);
+  EXPECT_DOUBLE_EQ(axis.stop, 500e6);
+  std::vector<float> magnitude(power.size());
+  for(auto const index : iota(std::size_t{0}, power.size())) {
+    magnitude[index] = static_cast<float>(10.0 * std::log10(power[index] / static_cast<double>(n_sweeps)));
+  }
   // Each sub-window holds 0.8 · 8 MHz / 2 − guard = 2.8 MHz.
   double const guard = 150e3 + (8 * 8e6 / 256); // the flat top at RBW 100 kHz takes 256 points
   double const sub_width = (0.8 * 8e6 / 2) - guard;
   auto const n_steps = static_cast<std::size_t>(std::ceil(100e6 / sub_width));
-  expect_seams_continuous(*magnitude, n_steps, 20.0);
-  std::vector<double> sorted(magnitude->begin(), magnitude->end());
+  expect_seams_continuous(magnitude, n_steps, 3.0);
+  std::vector<double> sorted(magnitude.begin(), magnitude.end());
   std::ranges::sort(sorted);
   double const median_dbfs = sorted[sorted.size() / 2];
-  double const peak = *std::ranges::max_element(*magnitude);
+  double const peak = *std::ranges::max_element(magnitude);
   std::println("[wide sweep {}] {} steps, {} points, {:.2f} s, axis {}..{} Hz, median {:.1f} dBFS, max {:.1f} dBFS", GetParam(), n_steps,
-               static_cast<std::size_t>(grid->count), sweep_s, grid->start, grid->stop, median_dbfs, peak);
+               magnitude.size(), sweep_s, axis.start, axis.stop, median_dbfs, peak);
 }
 
 TEST_P(PlutoHardware, APlutoSdrCloseDuringAReadStreamReturnsWithin200Ms) {
@@ -2365,7 +2381,6 @@ TEST_P(PlutoTransmit, TheTrackingSweepLosesNoStepOverHundredsOfSweeps) {
            {Id{"detector"}, Value{std::string{"rms"}}},
            {Id{"gain"}, Value{50.0}},
            {Id{"generator.tracking"}, Value{true}}});
-  switch_on(tx_gain_limit_db);
   auto sweep = [this] {
     CountingSink sink;
     sink.stop_after_trace_frames(1);
@@ -2376,8 +2391,14 @@ TEST_P(PlutoTransmit, TheTrackingSweepLosesNoStepOverHundredsOfSweeps) {
     auto const *values = frame.channels.empty() ? nullptr : std::get_if<std::vector<float>>(&frame.channels[0].data);
     return values == nullptr ? std::vector<float>{} : *values;
   };
+  auto const off = sweep();
+  switch_on(tx_gain_limit_db);
   auto const first = sweep();
   ASSERT_FALSE(first.empty());
+  ASSERT_EQ(first.size(), off.size());
+  for(std::size_t index = 0; index < first.size(); ++index) {
+    ASSERT_GT(first[index] - off[index], 20.0F) << "the sweeps are compared with one that has no transmitter's signal at point " << index;
+  }
   constexpr int sweeps = 150; // about two minutes at 0.83 s a sweep
   int lost = 0;
   auto const start = std::chrono::steady_clock::now();
@@ -2415,6 +2436,23 @@ TEST_P(PlutoTransmit, ASteppedSweepShowsTheCarrierAtItsFrequency) {
                  peak_of(*sink.first_trace()).hz / 1e6);
     // the TX LO stands 100 kHz below the carrier
     EXPECT_NEAR(peak_of(*sink.first_trace()).hz, carrier_hz, 20e3);
+  }
+}
+
+// The window moves by less than a step holds, so the carrier passes a seam of the sweep.
+TEST_P(PlutoTransmit, ASteppedSweepShowsTheCarrierAtItsFrequencyAcrossItsSeams) {
+  written({{Id{"rbw"}, Value{10e3}}, {Id{"sweep.points"}, Value{std::int64_t{32768}}}, {Id{"gain"}, Value{40.0}}});
+  written({{Id{"sweep.start"}, Value{carrier_hz - 3.2e6}}, {Id{"sweep.stop"}, Value{carrier_hz + 1.8e6}}});
+  switch_on(tx_gain_db);
+  for(int move = 0; move <= 12; ++move) {
+    double const start_hz = carrier_hz - 3.2e6 + (100e3 * move);
+    written({{Id{"sweep.start"}, Value{start_hz}}, {Id{"sweep.stop"}, Value{start_hz + 5e6}}});
+    CountingSink sink;
+    sink.stop_after_trace();
+    sink.deadline(std::chrono::steady_clock::now() + 60s);
+    ASSERT_TRUE(dev().acquire(sink).has_value());
+    ASSERT_TRUE(sink.first_trace().has_value());
+    EXPECT_NEAR(peak_of(*sink.first_trace()).hz, carrier_hz, 20e3) << "the window starts at " << start_hz;
   }
 }
 

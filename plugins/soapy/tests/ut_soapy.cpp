@@ -3875,6 +3875,49 @@ TEST_F(Tracking, ASoapyTrackingSweepsAtTheRateTheTransmitterHoldsWithoutSwitchin
   EXPECT_NE(zero.results.front().message.find("span"), std::string::npos) << zero.results.front().message;
 }
 
+// The axis of a stepped sweep, held by a tone at a frequency and not at a bin: in the middle of a step and on both sides of each seam.
+class SweepAxis : public Tracking, public testing::WithParamInterface<bool> {};
+INSTANTIATE_TEST_SUITE_P(Sweeps, SweepAxis, testing::Bool(), [](auto const &info) { return info.param ? "tracking" : "plain"; });
+
+TEST_P(SweepAxis, ASoapySteppedSweepShowsAToneAtItsFrequency) {
+  open("lime");
+  double const span = GetParam() ? 20e6 : 100e6;
+  double const start = 433e6 - (span / 2);
+  (void)written({{Id{"sweep.start"}, Value{start}},
+                 {Id{"sweep.stop"}, Value{start + span}},
+                 {Id{"rbw"}, Value{20e3}},
+                 {Id{"sweep.points"}, Value{std::int64_t{32768}}},
+                 {Id{"generator.tracking"}, Value{GetParam()}}});
+  if(GetParam()) {
+    ASSERT_EQ(output(true).outcome, Outcome::applied);
+  }
+  (void)sweep();
+  fake::fake().frequency_writes.clear();
+  (void)sweep();
+  std::vector<double> los = fake::fake().frequency_writes;
+  std::ranges::sort(los);
+  los.erase(std::ranges::unique(los).begin(), los.end());
+  std::size_t const steps = los.size();
+  ASSERT_GT(steps, 2U);
+  double const bin_hz = real(values(), "rf.sample_rate") / static_cast<double>(fft_size());
+  double const width = span / static_cast<double>(steps);
+  std::vector<double> tones{start + (width / 2)};
+  for(std::size_t step = 1; step < steps; ++step) {
+    double const seam = start + (width * static_cast<double>(step));
+    tones.insert(tones.end(), {seam - (0.6 * bin_hz), seam + (0.6 * bin_hz)});
+  }
+  for(double const tone : tones) {
+    fake::fake().tone_hz = tone;
+    Frame const frame = sweep();
+    auto const &levels = std::get<std::vector<float>>(frame.channels.at(0).data);
+    auto const &grid = std::get<Grid>(frame.x.points);
+    auto const top = std::ranges::max_element(levels);
+    double const point_hz = (grid.stop - grid.start) / static_cast<double>(grid.count - 1);
+    EXPECT_GT(*top, -12.0F) << "no tone at " << tone;
+    EXPECT_NEAR(grid.start + (point_hz * static_cast<double>(top - levels.begin())), tone, bin_hz + point_hz);
+  }
+}
+
 TEST_F(Tracking, ASoapyTrackingPutsTheTransmitLoOnEachStepAndATonePerReadBin) {
   open_tracking();
   ASSERT_EQ(output(true).outcome, Outcome::applied);
