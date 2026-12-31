@@ -648,19 +648,22 @@ TEST_F(Soapy, ASoapyBlocksBelowTheClipThresholdStayClean) {
 }
 
 // SoapyLMS7 fills a read over several packets and gives the time of the first: the next read shows the hole.
-TEST_F(Soapy, ASoapyABlockWithAHoleCarriesGapAndTheTimeMovesOn) {
+// Where the samples were lost cannot be told: the block and the one after it both say so.
+TEST_F(Soapy, ASoapyAHoleBehindABlockSetsGapOnItAndOnTheNext) {
   fake::fake().time_jump_ns = 6000000;
   fake::fake().hole_read = 1; // inside the first block
   open();                     // the derived default: FFT 512 at 5.575 MS/s, one block is 91.84 µs
-  acquire_until(3);           // block 0 -> iq + trace, block 1 -> iq
+  acquire_until(4);           // block 0 -> iq + trace, blocks 1 and 2 -> iq
   auto const back0 = values();
   double const block_s = static_cast<double>(std::get<std::int64_t>(*find(back0, "trace.fft_size"))) / real(back0, "rf.sample_rate");
   auto const frames = probe.frames();
-  ASSERT_GE(frames.size(), 3U);
+  ASSERT_GE(frames.size(), 4U);
   EXPECT_EQ(frames[0].stream, "iq");
   EXPECT_TRUE(frames[0].gap) << "the block with the hole went out as whole";
   EXPECT_EQ(frames[2].stream, "iq");
-  EXPECT_FALSE(frames[2].gap) << "told once";
+  EXPECT_TRUE(frames[2].gap) << "its x jumps: it does not join the block before";
+  EXPECT_EQ(frames[3].stream, "iq");
+  EXPECT_FALSE(frames[3].gap);
   auto const &grid = std::get<Grid>(frames[2].x.points);
   EXPECT_DOUBLE_EQ(grid.start, block_s + 0.006) << "the frame's time did not move by the real jump";
 }

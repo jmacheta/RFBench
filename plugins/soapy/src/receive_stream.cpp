@@ -262,7 +262,9 @@ std::optional<Block> ReceiveStream::accept(StreamRead const &read, Holes holes) 
     carried = true;
     if(!jumped || holes == Holes::mark) {
       gap_pending = gap_pending || jumped;
-      return hand_out(jump_s);
+      Block const done = hand_out(jump_s);
+      gap_pending = jumped; // before or inside the sample behind: the next block does not join this one
+      return done;
     }
     gap_pending = true;
     time_s += (static_cast<double>(block) / rate) + jump_s;
