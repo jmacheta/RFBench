@@ -132,7 +132,7 @@ public:
       frame.settings_sequence = sequence;
       frame.time_start = frame.time = std::chrono::system_clock::now();
       std::size_t const points = std::exchange(too_big, false) ? std::size_t{17} << 20U : 2; // 4 bytes each
-      frame.x = {.points = Grid{.start = 0, .stop = 1, .count = points}, .unit = "Hz"};
+      frame.x = {.points = Grid{.start = 0, .stop = 1, .count = static_cast<std::uint32_t>(points)}, .unit = "Hz"};
       frame.channels = {{.id = "a", .unit = "dBm", .data = std::vector<float>(points, 1.0F)}};
       sink.frame(std::move(frame));
       std::this_thread::sleep_for(std::chrono::milliseconds{5});
