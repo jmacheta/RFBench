@@ -1651,4 +1651,32 @@ TEST(SimModulation, PskHoldsOneOfFourPhasesForASymbol) {
   EXPECT_TRUE(std::ranges::all_of(seen, [](int count) { return count > 0; }));
 }
 
+TEST_F(Sim, APairOfAWriteHoldsTheSameInEitherOrder) {
+  auto const held = [](Values const &before, Values const &pair) {
+    ManualClock const clock;
+    SilentProgress progress;
+    auto const device = make_sim_analyzer(clock, {});
+    EXPECT_TRUE(device->write(before, progress).has_value());
+    auto const report = device->write(pair, progress);
+    EXPECT_TRUE(report.has_value());
+    for(auto const &result : report->results) {
+      EXPECT_NE(result.outcome, Outcome::rejected) << result.id << ": " << result.message;
+    }
+    auto values = device->read({}, progress);
+    EXPECT_TRUE(values.has_value());
+    return *values;
+  };
+  auto const either = [&](Values const &before, Values const &pair) {
+    auto const forward = held(before, pair);
+    auto const back = held(before, {pair[1], pair[0]});
+    for(auto const &[id, value] : forward) {
+      EXPECT_TRUE(same_value(value, *find_value(back, id))) << id;
+    }
+  };
+  either({}, {{"ref_level", 77.0}, {"unit.power", std::string{"dBµV"}}});
+  either({}, {{"rbw", 1000.0}, {"rbw.auto", true}});
+  either({}, {{"generator.output", true}, {"mode", std::string{"generator"}}});
+  either({{"mode", std::string{"generator"}}, {"generator.output", true}}, {{"mode", std::string{"analyzer"}}, {"generator.output", false}});
+}
+
 } // namespace

@@ -85,7 +85,10 @@ Result<WriteReport> SimDevice::write(Values const &changes, Progress &progress) 
   remember();
   Mode const mode_before = mode;
 
-  for(auto const &[id, value] : changes) {
+  report.results.resize(changes.size());
+  std::vector<bool> applied(changes.size());
+  auto const apply = [&](std::size_t index) {
+    auto const &[id, value] = changes[index];
     WriteResult result = apply_change(schema, id, value);
     if(result.outcome == Outcome::rejected) {
       result.value = value_of(id);
@@ -93,7 +96,21 @@ Result<WriteReport> SimDevice::write(Values const &changes, Progress &progress) 
       schema = schema_for(mode);
       remember();
     }
-    report.results.push_back(std::move(result));
+    report.results[index] = std::move(result);
+    applied[index] = true;
+  };
+  // An output off and the mode first: the other settings are ranked by the schema of the new mode.
+  for(auto const index : write_order(schema.parameters, changes)) {
+    auto const &[id, value] = changes[index];
+    int const rank = write_rank(nullptr, id, value);
+    if(rank == mode_rank || (rank == output_off_rank && find_parameter(schema.parameters, id) != nullptr)) {
+      apply(index);
+    }
+  }
+  for(auto const index : write_order(schema.parameters, changes)) {
+    if(!applied[index]) {
+      apply(index);
+    }
   }
 
   settle_window(report.results, settings.start_hz, settings.stop_hz);
