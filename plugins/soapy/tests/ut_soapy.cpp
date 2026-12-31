@@ -280,14 +280,14 @@ protected:
     fake::fake().reset();
   }
 
-  Device &open(std::string const &driver = "") {
+  Device &open(std::string const &driver = "lime") {
     auto opened = open_soapy(fake::make(), host, probe, clock, "CF32", driver);
     EXPECT_TRUE(opened.has_value()) << (opened.has_value() ? "" : opened.error().message);
     device = std::move(*opened);
     return *device;
   }
   // One bin per tone: the tests that count bins.
-  Device &open_with_rectangle(std::string const &driver = "") {
+  Device &open_with_rectangle(std::string const &driver = "lime") {
     Device &opened = open(driver);
     (void)written({{Id{"trace.window"}, Value{"rectangle"}}});
     return opened;
@@ -603,7 +603,7 @@ TEST_F(Soapy, ASoapyOverflowSetsGapOnTheNextFrame) {
 TEST_F(Soapy, AStreamWithoutTimesThatFallsBehindTheClockSetsGap) {
   fake::fake().no_stream_time = true;
   device.reset();
-  auto opened = open_soapy(fake::make(), host, probe, poll_clock);
+  auto opened = open_soapy(fake::make(), host, probe, poll_clock, "CF32", "lime");
   ASSERT_TRUE(opened.has_value()) << opened.error().message;
   device = std::move(*opened);
   auto const last_iq = [this] {
@@ -1279,7 +1279,7 @@ TEST_F(Soapy, ASoapyTheSteppedSweepReportsProgressRisingToOne) {
 }
 
 TEST_F(Soapy, ASoapyALongSteppedSweepShowsTheStepsItHasDone) {
-  auto opened = open_soapy(fake::make(), host, probe, poll_clock);
+  auto opened = open_soapy(fake::make(), host, probe, poll_clock, "CF32", "lime");
   ASSERT_TRUE(opened.has_value()) << opened.error().message;
   device = std::move(*opened);
   probe.on_report = [this] { poll_clock.advance(100ms); }; // each step
@@ -1318,7 +1318,7 @@ TEST_F(Soapy, ASoapyMaxTracePointsCoercesTheRbw) {
 }
 
 TEST_F(Soapy, ASoapyCloseDuringASteppedSweepReturnsWithin200Ms) {
-  auto opened = open_soapy(fake::make(), host, probe, clock);
+  auto opened = open_soapy(fake::make(), host, probe, clock, "CF32", "lime");
   ASSERT_TRUE(opened.has_value()) << opened.error().message;
   double const capture_hz = (0.8 * 61e6 / 2) - 230e3;
   double const span = 3.5 * capture_hz;
@@ -1921,7 +1921,7 @@ TEST_F(Soapy, ASoapyDriverRejectsABadAddress) {
 
 TEST_F(Soapy, ASoapyCloseDuringAReadStreamReturnsWithin200Ms) {
   fake::fake().block_reads = true; // read_stream waits out its timeout instead of returning data
-  auto opened = open_soapy(fake::make(), host, probe, clock);
+  auto opened = open_soapy(fake::make(), host, probe, clock, "CF32", "lime");
   ASSERT_TRUE(opened.has_value()) << opened.error().message;
   RunnerRecorder recorder;
   DeviceRunner runner{nullptr, std::move(*opened), std::make_unique<QuietHost>(), recorder, clock};
@@ -2038,7 +2038,7 @@ TEST_F(Soapy, ASoapyGfirWriteReadsBack) {
 }
 
 TEST_F(Soapy, ASoapyDcOffsetModeWriteReadsBack) {
-  open();
+  open("plutosdr");
   auto const report = written({{Id{"rf.dc_offset_mode"}, Value{true}}});
   ASSERT_EQ(report.results.size(), 1U);
   EXPECT_EQ(report.results[0].outcome, Outcome::applied) << report.results[0].message;
@@ -2049,7 +2049,7 @@ TEST_F(Soapy, ASoapyDcOffsetModeWriteReadsBack) {
   fake::fake().iio_present = true;
   fake::fake().iio_attrs["ad9361-phy.bb_dc_offset_tracking_en"] = "false";
   fake::fake().iio_attrs["ad9361-phy.rf_dc_offset_tracking_en"] = "false";
-  open();
+  open("plutosdr");
   auto const pluto = written({{Id{"rf.dc_offset_mode"}, Value{true}}});
   ASSERT_EQ(pluto.results.size(), 1U);
   EXPECT_EQ(pluto.results[0].outcome, Outcome::applied) << pluto.results[0].message;
@@ -2078,7 +2078,7 @@ TEST_F(Soapy, ASoapyManualDcOffsetAndIqBalanceRoundTrip) {
 TEST_F(Soapy, ASoapyAgcModeOnThePluto) {
   // Over usb: manual and slow_attack only.
   fake::fake().set_pluto();
-  open();
+  open("plutosdr");
   Schema const usb_schema = dev().schema();
   auto const *agc = find_param(usb_schema, "agc.mode");
   ASSERT_NE(agc, nullptr);
@@ -2094,7 +2094,7 @@ TEST_F(Soapy, ASoapyAgcModeOnThePluto) {
   fake::fake().set_pluto();
   fake::fake().iio_present = true;
   fake::fake().iio_attrs["ad9361-phy.voltage0.gain_control_mode"] = "manual";
-  open();
+  open("plutosdr");
   Schema const ip_schema = dev().schema();
   agc = find_param(ip_schema, "agc.mode");
   ASSERT_NE(agc, nullptr);
@@ -2106,7 +2106,7 @@ TEST_F(Soapy, ASoapyAgcModeOnThePluto) {
 }
 
 TEST_F(Soapy, ASoapyClockSourceAndReferenceRate) {
-  open();
+  open("plutosdr");
   auto const source = written({{Id{"clock.source"}, Value{std::string{"external"}}}});
   ASSERT_EQ(source.results.size(), 1U);
   EXPECT_EQ(source.results[0].outcome, Outcome::applied) << source.results[0].message;
@@ -2120,7 +2120,7 @@ TEST_F(Soapy, ASoapyClockSourceAndReferenceRate) {
   EXPECT_EQ(master->results[0].outcome, Outcome::rejected);
   // The Pluto's module has no clocking.
   fake::fake().set_pluto();
-  open();
+  open("plutosdr");
   Schema const pluto_schema = dev().schema();
   EXPECT_EQ(find_param(pluto_schema, "clock.source"), nullptr);
   EXPECT_EQ(find_param(pluto_schema, "clock.reference_rate"), nullptr);
@@ -2133,7 +2133,7 @@ TEST_F(Soapy, ASoapyFrequencyCorrectionAndRssiViaLibiio) {
   fake::fake().iio_attrs["ad9361-phy.xo_correction"] = "0";
   fake::fake().iio_attrs["ad9361-phy.quadrature_tracking_en"] = "false";
   fake::fake().iio_attrs["ad9361-phy.voltage0.rssi"] = "-50";
-  open();
+  open("plutosdr");
   auto const correction = written({{Id{"rf.freq_correction"}, Value{12.5}}});
   ASSERT_EQ(correction.results.size(), 1U);
   EXPECT_EQ(correction.results[0].outcome, Outcome::applied) << correction.results[0].message;
@@ -2154,7 +2154,7 @@ TEST_F(Soapy, ASoapyFrequencyCorrectionAndRssiViaLibiio) {
 TEST_F(Soapy, ASoapyLibiioParametersAreAbsentOverUsb) {
   // the usb transport: no libiio context
   fake::fake().set_pluto();
-  open();
+  open("plutosdr");
   Schema const schema = dev().schema();
   EXPECT_EQ(find_param(schema, "rf.freq_correction"), nullptr);
   EXPECT_EQ(find_param(schema, "rf.rssi"), nullptr);
@@ -2166,7 +2166,7 @@ TEST_F(Soapy, ASoapyLibiioParametersAreAbsentOverUsb) {
 }
 
 TEST_F(Soapy, ASoapyStatusSensorsAreReadAndPoll) {
-  open();
+  open("plutosdr");
   Schema const schema = dev().schema();
   auto const *temperature = find_param(schema, "status.temperature");
   ASSERT_NE(temperature, nullptr);
@@ -2182,7 +2182,7 @@ TEST_F(Soapy, ASoapyStatusSensorsAreReadAndPoll) {
   EXPECT_EQ(std::get<bool>(*find(back, "status.lo_locked")), true);
   // The settings sequence does not rise.
   device.reset();
-  auto opened = open_soapy(fake::make(), host, probe, poll_clock);
+  auto opened = open_soapy(fake::make(), host, probe, poll_clock, "CF32", "plutosdr");
   ASSERT_TRUE(opened.has_value()) << opened.error().message;
   device = std::move(*opened);
   probe.pause_after_frames(1);
@@ -2207,7 +2207,7 @@ TEST_F(Soapy, ASoapyStatusSensorsAreReadAndPoll) {
   device.reset();
   probe.clear_stop(); // the pause script of the poll acquires would cancel the open
   fake::fake().set_pluto();
-  open();
+  open("plutosdr");
   auto const pluto_schema = dev().schema();
   EXPECT_NE(find_param(pluto_schema, "status.temperature"), nullptr);
   EXPECT_NE(find_param(pluto_schema, "status.board_temperature"), nullptr);
@@ -2218,7 +2218,7 @@ TEST_F(Soapy, ASoapyStatusSensorsAreReadAndPoll) {
 }
 
 TEST_F(Soapy, ASoapyCalibrateRxAction) {
-  open();
+  open("plutosdr");
   // the bandwidth is clamped to 2.5–120 MHz
   auto const run = dev().run("calibrate_rx", {}, probe);
   ASSERT_TRUE(run.has_value()) << (run.has_value() ? "" : run.error().message);
@@ -2227,10 +2227,10 @@ TEST_F(Soapy, ASoapyCalibrateRxAction) {
   EXPECT_DOUBLE_EQ(std::stod(fake::fake().setting_writes[0].second), 2.5e6); // the fake's 1 MHz clamped to the floor
   // The real Lime module's getDriverKey answers its connection module's name (e.g. "FX3"), not "lime".
   fake::fake().driver_key = "FX3";
-  open();
+  open("plutosdr");
   EXPECT_EQ(dev().schema().actions.size(), 2U);
   fake::fake().set_pluto();
-  open();
+  open("plutosdr");
   EXPECT_TRUE(dev().schema().actions.empty());
   auto const pluto_run = dev().run("calibrate_rx", {}, probe);
   EXPECT_FALSE(pluto_run.has_value());
@@ -2317,12 +2317,12 @@ TEST_F(Soapy, ASoapyReportsTheMaximumInputOfItsDriver) {
 TEST_F(Soapy, ASoapyInfoHwSerialAndFwVersion) {
   // From hardware_info.
   fake::fake().set_pluto();
-  open();
+  open("plutosdr");
   auto const back = values();
   EXPECT_EQ(std::get<std::string>(*find(back, "info.hw_serial")), "10:00:00:00");
   EXPECT_EQ(std::get<std::string>(*find(back, "info.fw_version")), "ad9363-0.36");
   fake::fake().reset();
-  open();
+  open("plutosdr");
   EXPECT_EQ(find(values(), "info.hw_serial"), nullptr);
   EXPECT_EQ(find(values(), "info.fw_version"), nullptr);
 }
@@ -2991,7 +2991,7 @@ TEST_F(Soapy, ASoapyOffersOnlyWhatTheReceiverHas) {
 
 TEST_F(Soapy, ASoapyPlutoBuildsTheSchemaFromItsRanges) {
   fake::fake().set_pluto();
-  open();
+  open("plutosdr");
   Schema const schema = dev().schema();
   EXPECT_EQ(schema.device_label, "ADALM-PLUTO"); // no "name" key and no serial, so the hardware key stands
   auto const *rate = find_param(schema, "rf.sample_rate");
@@ -3020,7 +3020,7 @@ TEST_F(Soapy, ASoapyPlutoBuildsTheSchemaFromItsRanges) {
 // The plutosdr's link sustains 8 MS/s.
 TEST_F(Soapy, ASoapyPlutoKeepsAWideRbwWithinItsSustainedRate) {
   fake::fake().set_pluto();
-  open();
+  open("plutosdr");
   auto const report = written({{Id{"sweep.span"}, Value{0.0}}, {Id{"rbw"}, Value{300e3}}});
   auto const rbw = std::ranges::find_if(report.results, [](WriteResult const &result) { return result.id == "rbw"; });
   ASSERT_NE(rbw, report.results.end());
@@ -3030,7 +3030,7 @@ TEST_F(Soapy, ASoapyPlutoKeepsAWideRbwWithinItsSustainedRate) {
 
 TEST_F(Soapy, ASoapyPlutoMakesNoTransmitCall) {
   fake::fake().set_pluto();
-  open();
+  open("plutosdr");
   Values const changes{{Id{"sweep.center"}, Value{200e6}},
                        {Id{"sweep.span"}, Value{4e6}},
                        {Id{"rbw"}, Value{20e3}},
@@ -3047,7 +3047,7 @@ TEST_F(Soapy, ASoapyPlutoMakesNoTransmitCall) {
 
 TEST_F(Soapy, ASoapyPlutoConvertsCs16BlocksToFullScaleComplexFloats) {
   fake::fake().set_pluto();
-  auto opened = open_soapy(fake::make(), host, probe, clock, "CS16");
+  auto opened = open_soapy(fake::make(), host, probe, clock, "CS16", "plutosdr");
   ASSERT_TRUE(opened.has_value()) << opened.error().message;
   device = std::move(*opened);
   std::int64_t const fft_size = std::get<std::int64_t>(*find(values(), "trace.fft_size"));
@@ -3067,7 +3067,7 @@ TEST_F(Soapy, ASoapyPlutoConvertsCs16BlocksToFullScaleComplexFloats) {
 TEST_F(Soapy, ACs16BlockAtTheModuleFullScaleCarriesOverload) {
   // 1.0 reaches the 0.99 clip threshold.
   fake::fake().set_pluto();
-  auto opened = open_soapy(fake::make(), host, probe, clock, "CS16");
+  auto opened = open_soapy(fake::make(), host, probe, clock, "CS16", "plutosdr");
   ASSERT_TRUE(opened.has_value()) << opened.error().message;
   device = std::move(*opened);
   acquire_until(2);
@@ -3207,7 +3207,7 @@ TEST_F(Generator, ASoapyOpenSwitchesAPlutoTransmitterOffAndLeavesALimeAlone) {
   device.reset();
   fake::fake().reset();
   fake::fake().tx_channels = 1;
-  open();
+  open("plutosdr");
   EXPECT_EQ(fake::fake().tx_writes(), std::vector<std::string>{});
 }
 

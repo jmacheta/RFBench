@@ -1304,7 +1304,7 @@ protected:
       open_error = sdr.error().message;
       return false;
     }
-    auto opened = open_soapy(std::move(*sdr), host, progress, clock, format);
+    auto opened = open_soapy(std::move(*sdr), host, progress, clock, format, "plutosdr");
     if(!opened.has_value()) {
       open_error = opened.error().message;
       return false;

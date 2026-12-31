@@ -58,8 +58,8 @@ using EnumerateFn = std::vector<std::map<std::string, std::string>> (*)(std::str
  * @return the open device, or why it could not be opened
  */
 [[nodiscard]] device::Result<std::unique_ptr<device::Device>> open_soapy(std::unique_ptr<Soapy> sdr, device::Host &host, device::Progress &progress,
-                                                                         device::Clock const &clock, std::string const &stream_format = "CF32",
-                                                                         std::string const &driver = "");
+                                                                         device::Clock const &clock, std::string const &stream_format,
+                                                                         std::string const &driver);
 
 // The driver of the soapy plugin: name "soapy"; discover enumerates only the drivers it knows with
 // SoapySDR::Device::enumerate("driver=<name>"), never an unfiltered enumerate; open parses
