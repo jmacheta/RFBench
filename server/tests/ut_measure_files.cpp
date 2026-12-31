@@ -103,6 +103,37 @@ TEST_F(Server, LimitImportParsesCsvAndExportReturnsTheLine) {
   EXPECT_EQ((*missing)["error"]["message"], "the stream has no limit line L9");
 }
 
+TEST_F(Server, ARelativeLimitLineKeepsItsReferenceThroughCsv) {
+  ClientId const client = hello();
+  std::string const device = open_device(client, "sim:analyzer");
+  ASSERT_FALSE(device.empty());
+  watch(client, device);
+  auto const ask = [&](std::string const &method, nlohmann::json params) {
+    params["device"] = device;
+    params["stream"] = "spectrum";
+    return this->call(method, std::move(params), client);
+  };
+  nlohmann::json const line{{"id", "L1"},
+                            {"kind", "upper"},
+                            {"unit", "dB"},
+                            {"points", {{{"x", 9e7}, {"y", -30}}, {{"x", 1.1e8}, {"y", -30}}}},
+                            {"channel", "trace[1]"},
+                            {"trace_no", 2},
+                            {"relative", true},
+                            {"reference", "M1"}};
+  nlohmann::json const markers = nlohmann::json::array({{{"id", "M1"}, {"kind", "peak"}}});
+  auto const set = ask("measure.set", {{"markers", markers}, {"limits", nlohmann::json::array({line})}});
+  ASSERT_TRUE(set.contains("result")) << set.dump();
+  auto const exported = ask("measure.limit.export", {{"id", "L1"}, {"format", "csv"}});
+  ASSERT_TRUE(exported.contains("result")) << exported.dump();
+  auto const imported = ask("measure.limit.import", {{"file", exported["result"]["file"]}});
+  ASSERT_TRUE(imported.contains("result")) << imported.dump();
+  nlohmann::json const &back = imported["result"]["limits"].back();
+  for(char const *key : {"channel", "trace_no", "relative", "reference"}) {
+    EXPECT_EQ(back.value(key, nlohmann::json{}), line[key]) << key << ": " << back.dump();
+  }
+}
+
 TEST_F(Server, LimitImportMergesJsonLinesAndRefusesBrokenRules) {
   ClientId const client = hello();
   std::string const device = open_device(client, "sim:analyzer");
@@ -474,6 +505,23 @@ TEST_F(Server, MeasureLoadRefusesAMalformedOrMismatchedFile) {
     ASSERT_TRUE(answer.has_value());
     EXPECT_EQ((*answer)["error"]["code"], "bad_request") << file.dump();
   }
+}
+
+TEST_F(Server, MeasureLoadRefusesAMemoryWithoutPoints) {
+  ClientId const client = hello();
+  std::string const device = open_device(client, "sim:vna?speed=1000");
+  ASSERT_FALSE(device.empty());
+  watch(client, device);
+  ASSERT_TRUE(wait_frame_header(*manager, client, [](nlohmann::json const &) { return true; }).has_value());
+  device::Frame frame;
+  frame.stream = "s_parameters";
+  frame.x = device::Axis{.points = std::vector<double>{}, .unit = "Hz"};
+  frame.channels.push_back(device::Channel{.id = "s11", .unit = "", .data = std::vector<std::complex<float>>{}});
+  frame.provenance.emplace_back(device::Id{"touchstone"}, device::Value{true});
+  auto const loaded = call("measure.load", {{"device", device}, {"stream", "s_parameters"}, {"trace", 1}, {"file", frame_file(frame)}}, client);
+  EXPECT_NE(loaded.dump().find("the file's frame has no points"), std::string::npos) << loaded.dump();
+  call("measure.set", {{"device", device}, {"stream", "s_parameters"}, {"traces", nlohmann::json::array({{{"id", 1}, {"math", "/T1M1"}}})}}, client);
+  EXPECT_TRUE(wait_frame_header(*manager, client, [](nlohmann::json const &head) { return head.contains("measure"); }).has_value());
 }
 
 nlohmann::json file_measure(nlohmann::json const &file) { return frame_header(file_text(file)).at("measure"); }

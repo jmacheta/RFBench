@@ -4,11 +4,13 @@
 #include <chrono>
 #include <cmath>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <span>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "rfbench/device/device.hpp"
 #include "rfbench/transport/contract.hpp"
@@ -308,6 +310,47 @@ void set_defaults(std::span<Parameter> parameters, Values const &defaults);
  * @return the changes, for one write
  */
 [[nodiscard]] Values preset_values(Schema const &schema);
+
+/**
+ * @param wanted what was written
+ * @param now what the device holds
+ *
+ * @return whether it took the value; a reply can have seven digits
+ */
+[[nodiscard]] bool took(Value const &wanted, Value const &now);
+
+/**
+ * Makes the results of a write say what the device holds after all of it: a later entry may have changed an earlier one.
+ * A result that was applied is coerced when the value is another one than it had, or than was asked.
+ *
+ * @param changes of the write
+ * @param now the values held after it
+ * @param results one for each change, in the same order; the rejected ones are left alone
+ */
+void settle_results(Values const &changes, Values const &now, std::span<WriteResult> results);
+
+// Where an entry of a write stands, the lower the earlier; a plugin puts its own between them.
+constexpr int output_off_rank = 0;
+constexpr int mode_rank = 1;
+constexpr int basis_rank = 2;  // what other values are read with: the unit, the filter, the automatics
+constexpr int value_rank = 10; // one more for each setting that makes this one available
+constexpr int output_on_rank = 100;
+
+/** The rank of one entry of a write; the parameter is null for an id the schema does not have. */
+[[nodiscard]] int write_rank(Parameter const *parameter, Id const &id, Value const &value);
+
+/**
+ * The order in which the changes of a write are sent: an output off first, an output on last, behind its level.
+ *
+ * @param parameters of the schema
+ * @param changes of the write
+ * @param rank of one change
+ *
+ * @return the indices of the changes; equal ranks keep their order
+ */
+[[nodiscard]] std::vector<std::size_t>
+write_order(std::span<Parameter const> parameters, Values const &changes,
+            std::function<int(Parameter const *parameter, Id const &id, Value const &value)> const &rank = write_rank);
 
 /**
  * Checks one entry of a write against the schema: the id, the access, the type, a finite number and a known choice.

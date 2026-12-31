@@ -286,23 +286,14 @@ bool in_force(Held const &held, std::span<Setting const> table, Setting const &s
   return true;
 }
 
-bool took(Value const &wanted, Value const &now) {
-  constexpr double relative = 1e-6;
-  auto const left = as_number(wanted);
-  auto const right = as_number(now);
-  return left.has_value() && right.has_value() ? std::abs(*left - *right) <= relative * std::max(std::abs(*left), std::abs(*right))
-                                               : same_value(wanted, now);
-}
-
-std::vector<std::size_t> write_order(std::vector<Parameter> const &parameters, Values const &changes,
-                                     int (*rank)(Parameter const *parameter, Id const &id)) {
-  std::vector<std::size_t> order(changes.size());
-  std::ranges::iota(order, std::size_t{0});
-  std::ranges::stable_sort(order, {}, [&](std::size_t index) {
-    Id const &id = changes[index].first;
-    return rank(find_parameter(parameters, id), id);
-  });
-  return order;
+int when_depth(std::span<Setting const> table, std::string_view id) {
+  int depth = 0;
+  auto setting = std::ranges::find(table, id, &Setting::id);
+  while(setting != table.end() && setting->when.has_value()) {
+    ++depth;
+    setting = std::ranges::find(table, setting->when->id, &Setting::id);
+  }
+  return depth;
 }
 
 Told::News Told::take(Values now, Schema schema_now, std::uint64_t &sequence) {

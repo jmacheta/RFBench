@@ -108,6 +108,19 @@ inline std::string text_of(nlohmann::json const &params, char const *key) {
   return found != params.end() && found->is_string() ? found->get<std::string>() : std::string{};
 }
 
+// A number of a request within bounds; nullopt without it or with null.
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the smallest and the largest
+inline Parsed<std::optional<double>> number_within(nlohmann::json const &params, char const *key, double low, double high) {
+  auto const found = params.find(key);
+  if(found == params.end() || found->is_null()) {
+    return std::optional<double>{};
+  }
+  if(!found->is_number() || !(found->get<double>() >= low && found->get<double>() <= high)) {
+    return std::unexpected(std::string{key} + " is out of range");
+  }
+  return std::optional{found->get<double>()};
+}
+
 // The bytes of a request's file. Null converts to "no value" of any type, and is no file.
 inline std::expected<device::Bytes, std::string> file_of(nlohmann::json const &file) {
   auto decoded = device::value_from_json(file, device::Type::bytes);
@@ -293,7 +306,6 @@ public:
   // discovery.cpp
   void do_discover(MethodCall const &call);
   void discover_round(Caller const &caller, bool local);
-  [[nodiscard]] static auto listing_key(std::string const &address, std::string const &label);
   void finish_discover(Caller const &caller, std::shared_ptr<std::vector<device::Found>> const &found);
   [[nodiscard]] device::Found const *discovered_of(std::string const &address) RFBENCH_REQUIRES(mutex);
   [[nodiscard]] device::DiscoveryContext discovery_context(std::vector<std::string> configured_addresses);
@@ -325,6 +337,8 @@ public:
   QueuedAnswer do_watch(MethodCall const &call, std::shared_ptr<DeviceEntry> const &found) RFBENCH_REQUIRES(mutex);
   Answer do_unwatch(ClientId const &client, std::shared_ptr<DeviceEntry> const &entry, nlohmann::json const &params) RFBENCH_REQUIRES(mutex);
   [[nodiscard]] nlohmann::json until_json(std::optional<steady_time> until) const;
+  // What is left of it, for a reader whose clock is another one.
+  [[nodiscard]] nlohmann::json seconds_until(std::optional<steady_time> until) const;
   void on_schema(DeviceEntry &entry, device::Schema schema, device::Values values, std::uint64_t sequence);
   void on_values(DeviceEntry &entry, device::Values values, std::uint64_t sequence);
   void on_acquire_started(DeviceEntry &entry);

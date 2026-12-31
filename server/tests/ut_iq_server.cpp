@@ -43,7 +43,8 @@ protected:
     client = hello();
     device = open_device(client, "sim:analyzer?speed=1000");
     ASSERT_TRUE(ask(client, "device.write",
-                    {{"changes", nlohmann::json::array({nlohmann::json::array({"mode", "iq"}), nlohmann::json::array({"tone.frequency", 100.1e6})})}})
+                    {{"changes", nlohmann::json::array({nlohmann::json::array({"mode", "iq"}), nlohmann::json::array({"tone.frequency", 100.1e6}),
+                                                        nlohmann::json::array({"tone.level", 0})})}})
                     .contains("result"));
   }
 

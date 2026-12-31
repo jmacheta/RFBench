@@ -82,6 +82,17 @@ Parsed<measure::LimitSpec> parse_limit_csv(std::string const &text) {
       kind = value;
     } else if(key == "format") {
       format = value;
+    } else if(key == "channel") {
+      line.channel = value;
+    } else if(key == "reference") {
+      line.relative = true;
+      line.reference = value;
+    } else if(key == "trace") {
+      std::int64_t number = 0;
+      if(!parse_number(value, number) || !std::in_range<std::uint8_t>(number)) {
+        return std::unexpected("the CSV header's trace is not a number");
+      }
+      line.trace_no = static_cast<std::uint8_t>(number);
     }
   }
   if(line.unit.empty() || interp.empty()) {
@@ -407,6 +418,15 @@ std::string file_csv(measure::LimitSpec const &line) {
                                 line.kind == measure::LimitKind::upper ? "upper" : "lower");
   if(line.format != measure::SFormat::logmag) {
     out += std::format(" format={}", measure::s_format_name(line.format));
+  }
+  if(line.trace_no != 1) {
+    out += std::format(" trace={}", line.trace_no);
+  }
+  if(!line.channel.empty()) {
+    out += std::format(" channel={}", line.channel);
+  }
+  if(line.relative) {
+    out += std::format(" reference={}", line.reference);
   }
   out += "\nx,y\n";
   for(auto const &point : line.points) {

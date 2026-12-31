@@ -23,8 +23,16 @@
 {"t":0.7401,"dir":"rx","data":"ext_gain\r\nusage: ext_gain -100.0..+100.0\r\n0.0\r\nch> "}
 {"t":0.740199,"dir":"tx","data":"calc 1\r"}
 {"t":0.741176,"dir":"rx","data":"calc 1\r\nusage: calc [{trace#}] off|minh|maxh|maxd|aver4|aver16|aver|quasi|log|lin\r\nOFF\r\nch> "}
+{"t":0.741176,"dir":"tx","data":"mode low input\r"}
+{"t":0.741176,"dir":"rx","data":"mode low input\r\nch> "}
 {"t":0.741365,"dir":"tx","data":"ext_gain 5\r"}
 {"t":0.742047,"dir":"rx","data":"ext_gain 5\r\nch> "}
+{"t":0.742047,"dir":"tx","data":"rbw\r"}
+{"t":0.742047,"dir":"rx","data":"rbw\r\nusage: rbw 0.2..850|auto\r\n30kHz\r\nch> "}
+{"t":0.742047,"dir":"tx","data":"attenuate\r"}
+{"t":0.742047,"dir":"rx","data":"attenuate\r\nusage: attenuate 0..31|auto\r\n  10\r\nch> "}
+{"t":0.742047,"dir":"tx","data":"sweeptime\r"}
+{"t":0.742047,"dir":"rx","data":"sweeptime\r\nusage: sweeptime 0.003..60\r\n 668ms\r\nch> "}
 {"t":0.742114,"dir":"tx","data":"ext_gain\r"}
 {"t":0.743066,"dir":"rx","data":"ext_gain\r\nusage: ext_gain -100.0..+100.0\r\n5.0\r\nch> "}
 {"t":0.743172,"dir":"tx","data":"ext_gain\r"}

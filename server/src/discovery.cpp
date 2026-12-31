@@ -14,6 +14,11 @@
 namespace rfbench::server {
 namespace {
 
+// The plugin (the address up to its first ':'), then the label, then the address.
+auto listing_key(std::string const &address, std::string const &label) {
+  return std::make_tuple(address.substr(0, address.find(':')), label, address);
+}
+
 void log_failed(std::string_view plugin, std::string_view what) {
   logging::server_log(device::Level::warning, std::string{plugin} + ": discovery failed: " + std::string{what});
 }
@@ -96,11 +101,6 @@ void DeviceManager::Impl::discover_round(Caller const &caller, bool local) {
       }
     });
   }
-}
-
-// The plugin (the address up to its first ':'), then the label, then the address.
-auto DeviceManager::Impl::listing_key(std::string const &address, std::string const &label) {
-  return std::make_tuple(address.substr(0, address.find(':')), label, address);
 }
 
 void DeviceManager::Impl::finish_discover(Caller const &caller, std::shared_ptr<std::vector<device::Found>> const &found) {

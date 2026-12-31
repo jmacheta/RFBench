@@ -47,14 +47,20 @@ protected:
 
   void start() {
     manager.reset();
-    manager = std::make_unique<DeviceManager>(std::vector<std::filesystem::path>{RFBENCH_UT_SERVER_PLUGINS}, std::vector<std::string>{});
+    manager =
+        std::make_unique<DeviceManager>(std::vector<std::filesystem::path>{RFBENCH_UT_SERVER_PLUGINS, RFBENCH_UT_EVTEST}, std::vector<std::string>{});
     client = hello();
   }
 
   std::string open(std::string const &address) { return ok("device.open", {{"address", address}}).value("device", std::string{}); }
 
   using ManagerTest::write;
-  void write(std::string const &id, json changes) { ok("device.write", {{"device", id}, {"changes", std::move(changes)}}); }
+  void write(std::string const &id, json changes) {
+    auto const result = ok("device.write", {{"device", id}, {"changes", std::move(changes)}});
+    if(id == sdr) {
+      written = result.value("settings_sequence", written);
+    }
+  }
 
   // The generator is left in its analyzer mode: the calibration switches it.
   void bench(std::string const &sdr_options = "cable=1") {
@@ -126,7 +132,8 @@ protected:
     for(int count = 0; count < settled; ++count) {
       frame.reset();
       auto const end = std::chrono::steady_clock::now() + limit;
-      while(!frame.has_value() && std::chrono::steady_clock::now() < end) {
+      // a frame of the settings before the last write may still be on its way
+      while((!frame.has_value() || frame->settings_sequence < written) && std::chrono::steady_clock::now() < end) {
         next(client, std::chrono::milliseconds(50));
       }
     }
@@ -283,6 +290,31 @@ TEST_F(LevelTest, TheInputNeverGetsMoreThanTheLimit) {
   EXPECT_NE(refused["error"]["message"].get<std::string>().find("above the input limit"), std::string::npos);
 }
 
+TEST_F(LevelTest, ALossTableFromZeroHertzKeepsTheInputLimit) {
+  bench();
+  // 20 dB of loss, the first row at 0 Hz
+  auto const rows = server_test::file_json("# Hz S DB R 50\n"
+                                           "0 -40 0 -20 0 -20 0 -40 0\n"
+                                           "1e8 -40 0 -20 0 -20 0 -40 0\n"
+                                           "1e9 -40 0 -20 0 -20 0 -40 0\n");
+  json const table{{"loss_db", nullptr}, {"loss_s2p", rows}, {"gain_points", 0}, {"points", 2}, {"max_points", 2}};
+  json const below = run(request(table));
+  ASSERT_TRUE(below.contains("error")) << below.dump();
+  EXPECT_NE(below["error"]["message"].get<std::string>().find("does not cover"), std::string::npos) << below.dump();
+  json covered = table;
+  covered["start_hz"] = 1e8;
+  json const above = run(request(covered));
+  ASSERT_TRUE(above.contains("result")) << above.dump();
+  for(auto const &point : exported_curve("bench")["points"]) {
+    EXPECT_NEAR(point["k_db"].get<double>(), k_of(point["hz"].get<double>()), 0.2) << point.dump();
+  }
+
+  auto const refused = [&](json const &loss) { return code_of(call("calibration.level.run", request({{"loss_db", nullptr}, {"loss", loss}}))); };
+  EXPECT_EQ(refused({{0, 1}, {1e8, 20}, {1e9, 30}}), "bad_request");
+  EXPECT_EQ(refused({{-1e6, 1}, {1e9, 30}}), "bad_request");
+  EXPECT_EQ(refused({{1e8, 1}, {1e8, 20}, {1e9, 30}}), "bad_request");
+}
+
 TEST_F(LevelTest, AMissingToneEndsTheRunWithTheGeneratorOffAndBothDevicesAsBefore) {
   bench("speed=10"); // no cable
   json const end = run(request());
@@ -361,6 +393,38 @@ TEST_F(LevelTest, AResponseOverTheLevelFindsWhereTheReceiverCompresses) {
   ASSERT_TRUE(result["compression"].is_object()) << result.dump();
   EXPECT_NEAR(result["compression"]["out"].get<double>(), 0, 1.5); // it clips at full scale
   EXPECT_TRUE(std::ranges::contains(result["points"].back()["flags"], json("overload")));
+}
+
+TEST_F(LevelTest, AResponseOverTheLevelNeedsAFrequencyAboveZero) {
+  bench();
+  json const answer = call("response.run", {{"device", sdr},
+                                            {"generator", generator},
+                                            {"settle_ms", 0},
+                                            {"sweep", "level"},
+                                            {"frequency_hz", 0},
+                                            {"start", -40},
+                                            {"stop", -10},
+                                            {"points", 2}});
+  EXPECT_EQ(code_of(answer), "bad_request") << answer.dump();
+  if(answer.contains("result")) {
+    done(answer["result"].value("operation", std::string{}));
+  }
+}
+
+TEST_F(LevelTest, AResponseOverTheLevelRefusesAGeneratorThatSetsAnotherFrequency) {
+  bench();
+  std::string const coarse = open("evtest:generator");
+  json const end = done(ok("response.run", {{"device", sdr},
+                                            {"generator", coarse},
+                                            {"settle_ms", 0},
+                                            {"sweep", "level"},
+                                            {"frequency_hz", 100.3e6},
+                                            {"start", -40},
+                                            {"stop", -10},
+                                            {"points", 2}})
+                            .value("operation", std::string{}));
+  ASSERT_TRUE(end.contains("error")) << end.dump();
+  EXPECT_EQ(end["error"]["code"], "device_error") << end.dump();
 }
 
 TEST_F(LevelTest, AResponseReadsASweptReceiverAndRefusesWhatIsNone) {
@@ -446,6 +510,25 @@ TEST_F(LevelTest, ShuttingDownRestoresTheGenerator) {
   write(sdr, json::array({json::array({"mode", "iq"})}));
   ok("device.watch", {{"device", sdr}, {"streams", {{"rx.spectrum", "latest"}}}});
   EXPECT_LT(peak().first, -60);
+}
+
+TEST_F(LevelTest, AnImportedCalibrationNeedsAscendingGainFrequenciesAboveZero) {
+  bench();
+  auto const imported = [&](std::vector<double> const &frequencies) {
+    json gains = json::array();
+    for(double const frequency : frequencies) {
+      gains.push_back({{"element", "gain.lna"}, {"hz", frequency}, {"steps", json::array({json::array({10, 0}), json::array({20, 10})})}});
+    }
+    json const points = json::array({{{"hz", 1e7}, {"k_db", 0}, {"flags", json::array()}}, {{"hz", 1e9}, {"k_db", 0}, {"flags", json::array()}}});
+    json const curve{{"receiver", ""}, {"antenna", ""}, {"reference", json::object()}, {"points", points}, {"gains", gains}};
+    json const file{{"format", "rfbench-level-calibration"}, {"version", 1}, {"name", "x"}, {"time", ""}, {"source", ""},
+                    {"curves", json::array({curve})}};
+    return code_of(call("calibration.level.import", {{"device", sdr}, {"name", "x"}, {"file", server_test::file_json(file.dump())}}));
+  };
+  EXPECT_EQ(imported({1e7, 1e9}), "");
+  EXPECT_EQ(imported({0, 1e9}), "bad_request");
+  EXPECT_EQ(imported({1e9, 1e7}), "bad_request");
+  EXPECT_EQ(imported({1e9, 1e9}), "bad_request");
 }
 
 TEST_F(LevelTest, FilesAreKeptListedRenamedImportedAndLoadedAgain) {

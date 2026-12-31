@@ -1561,6 +1561,9 @@ std::vector<std::complex<float>> iq_block(Values changes) {
   SteadyClock const clock;
   auto const device = make_sim_analyzer(clock, SimOptions{});
   EXPECT_TRUE(device->write({{Id{"mode"}, Value{std::string{"iq"}}}}, sink).has_value());
+  if(std::ranges::none_of(changes, [](auto const &change) { return change.first == Id{"tone.level"}; })) {
+    changes.insert(changes.begin(), {Id{"tone.level"}, Value{0.0}}); // full scale
+  }
   changes.insert(changes.begin(), {Id{"tone.frequency"}, Value{100.1e6}});
   auto const report = device->write(changes, sink);
   EXPECT_TRUE(report.has_value() && std::ranges::all_of(report->results, [](auto const &result) { return result.outcome == Outcome::applied; }));
@@ -1598,6 +1601,32 @@ TEST(SimModulation, TheUnmodulatedToneHasOneFrequencyAndFullScale) {
   EXPECT_NEAR(low, 1e5, 1e3);
   EXPECT_NEAR(high, 1e5, 1e3);
   EXPECT_NEAR(range_of(magnitudes(samples)).first, 1, 0.01);
+}
+
+TEST(SimModulation, TheToneLevelActsInIq) {
+  auto const samples = iq_block({{Id{"tone.level"}, Value{-20.0}}});
+  EXPECT_NEAR(std::abs(samples.at(0)), 0.1, 0.01);
+}
+
+TEST(SimSchema, ASettingIsOfferedOnlyWhereItDoesSomething) {
+  SteadyClock const clock;
+  SilentProgress progress;
+  auto const offered = [&](SimOptions const &options, std::string const &mode) {
+    auto const device = make_sim_analyzer(clock, options);
+    EXPECT_TRUE(device->write({{Id{"mode"}, Value{mode}}}, progress).has_value());
+    std::string names;
+    for(auto const &parameter : device->schema().parameters) {
+      for(std::string_view const id : {"tone.frequency", "tone.level", "noise_floor"}) {
+        names += parameter.id == Id{std::string{id}} ? std::string{id} + " " : "";
+      }
+    }
+    return names;
+  };
+  EXPECT_EQ(offered({}, "analyzer"), "tone.frequency tone.level noise_floor ");
+  EXPECT_EQ(offered({}, "dpx"), "tone.frequency tone.level ");
+  EXPECT_EQ(offered({}, "iq"), "tone.frequency tone.level ");
+  EXPECT_EQ(offered({}, "generator"), "");
+  EXPECT_EQ(offered({.cable = true}, "iq"), "");
 }
 
 TEST(SimModulation, AmHasTheDepthAndTheRate) {
@@ -1649,6 +1678,98 @@ TEST(SimModulation, PskHoldsOneOfFourPhasesForASymbol) {
     ++seen.at(static_cast<std::size_t>(quadrant));
   }
   EXPECT_TRUE(std::ranges::all_of(seen, [](int count) { return count > 0; }));
+}
+
+TEST_F(Sim, APairOfAWriteHoldsTheSameInEitherOrder) {
+  auto const held = [](Values const &before, Values const &pair) {
+    ManualClock const clock;
+    SilentProgress progress;
+    auto const device = make_sim_analyzer(clock, {});
+    EXPECT_TRUE(device->write(before, progress).has_value());
+    auto const report = device->write(pair, progress);
+    EXPECT_TRUE(report.has_value());
+    for(auto const &result : report->results) {
+      EXPECT_NE(result.outcome, Outcome::rejected) << result.id << ": " << result.message;
+    }
+    auto values = device->read({}, progress);
+    EXPECT_TRUE(values.has_value());
+    return *values;
+  };
+  auto const either = [&](Values const &before, Values const &pair) {
+    auto const forward = held(before, pair);
+    auto const back = held(before, {pair[1], pair[0]});
+    for(auto const &[id, value] : forward) {
+      EXPECT_TRUE(same_value(value, *find_value(back, id))) << id;
+    }
+  };
+  either({}, {{"ref_level", 77.0}, {"unit.power", std::string{"dBµV"}}});
+  either({}, {{"rbw", 1000.0}, {"rbw.auto", true}});
+  either({}, {{"generator.output", true}, {"mode", std::string{"generator"}}});
+  either({{"mode", std::string{"generator"}}, {"generator.output", true}}, {{"mode", std::string{"analyzer"}}, {"generator.output", false}});
+}
+
+TEST_F(Sim, AGeneratorOutputDoesNotComeBackWithItsMode) {
+  ManualClock const manual;
+  SilentProgress progress;
+  auto const device = make_sim_analyzer(manual, {});
+  auto const to = [&](char const *mode) { ASSERT_TRUE(device->write({{Id{"mode"}, Value{std::string{mode}}}}, progress).has_value()); };
+  to("generator");
+  ASSERT_TRUE(device->write({{Id{"generator.output"}, Value{true}}}, progress).has_value());
+  to("analyzer");
+  to("generator");
+  auto const read = device->read(std::vector<Id>{"generator.output"}, progress);
+  ASSERT_TRUE(read.has_value());
+  EXPECT_FALSE(std::get<bool>(read->at(0).second));
+}
+
+TEST(SimIq, ThePauseBetweenTwoAcquiresIsLostFromTheStream) {
+  class OneBlock final : public Sink {
+  public:
+    std::optional<Frame> block;
+    void report(double /*fraction*/, std::string_view /*note*/) override {}
+    void busy_until(SteadyTime /*end*/, std::string_view /*note*/) override {}
+    void not_busy() override {}
+    [[nodiscard]] StopReason stop_requested() const override { return block.has_value() ? StopReason::pause : StopReason::none; }
+    void frame(Frame frame) override { block = std::move(frame); }
+    void changed(Values /*values*/, std::uint64_t /*sequence*/) override {}
+    void schema_changed() override {}
+  };
+  ManualClock const clock;
+  SilentProgress progress;
+  auto const device = make_sim_analyzer(clock, {});
+  ASSERT_TRUE(device->write({{Id{"mode"}, Value{std::string{"iq"}}}}, progress).has_value());
+  auto const next = [&] {
+    OneBlock sink;
+    EXPECT_TRUE(device->acquire(sink).has_value());
+    return sink.block.value_or(Frame{});
+  };
+  Frame const first = next();
+  EXPECT_FALSE(first.gap);
+  std::this_thread::sleep_for(300ms);
+  Frame const late = next();
+  EXPECT_TRUE(late.gap);
+  EXPECT_GE(std::get<Grid>(late.x.points).start - std::get<Grid>(first.x.points).stop, 0.25);
+}
+
+TEST(SimResults, AnEntryThatALaterOneChangedSaysWhatTheDeviceHolds) {
+  ManualClock const clock;
+  SilentProgress progress;
+  auto const coerced_first = [&](std::unique_ptr<Device> const &device, Values const &changes) {
+    auto const report = device->write(changes, progress);
+    ASSERT_TRUE(report.has_value());
+    auto const held = device->read({}, progress);
+    ASSERT_TRUE(held.has_value());
+    EXPECT_EQ(report->results[0].outcome, Outcome::coerced) << changes[0].first << " " << report->results[0].message;
+    Value const *const now = find_value(*held, changes[0].first);
+    ASSERT_NE(now, nullptr) << changes[0].first;
+    EXPECT_TRUE(same_value(report->results[0].value, *now)) << changes[0].first;
+  };
+  auto receiving = make_sim_analyzer(clock, {.cable = true});
+  ASSERT_TRUE(receiving->write({{Id{"mode"}, std::string{"iq"}}}, progress).has_value());
+  coerced_first(receiving, {{Id{"gain.lna"}, 30.0}, {Id{"gain"}, 10.0}});
+  coerced_first(make_sim_analyzer(clock, {}), {{Id{"rbw.auto"}, true}, {Id{"rbw"}, 1000.0}});
+  coerced_first(make_sim_vna(clock, {}), {{Id{"sweep.power_start"}, -5.0}, {Id{"sweep.power_stop"}, -20.0}});
+  coerced_first(make_sim_ecal({}), {{Id{"port[1].standard"}, std::string{"through2"}}, {Id{"port[2].standard"}, std::string{"open"}}});
 }
 
 } // namespace

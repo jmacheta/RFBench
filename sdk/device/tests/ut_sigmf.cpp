@@ -62,6 +62,16 @@ TEST(Sigmf, SamplesBeforeTheFirstCaptureKeepTheTimeOfTheRest) {
   EXPECT_EQ(meta->captures.at(1).global_index, 200U);
 }
 
+TEST(Sigmf, ALargeGlobalIndexIsTakenOffSoThatXStartsAtZero) {
+  auto const meta =
+      parse_sigmf_meta(R"({"global":)" + std::string{good_global} + R"(,"captures":[{"core:sample_start":0,"core:global_index":4248000000000000},)" +
+                       R"({"core:sample_start":100,"core:global_index":4248000000000300}]})");
+  ASSERT_TRUE(meta.has_value());
+  EXPECT_EQ(meta->captures.at(0).global_index, 0U);
+  EXPECT_EQ(meta->captures.at(1).global_index, 300U);
+  EXPECT_TRUE(meta->captures.at(1).gap);
+}
+
 TEST(Sigmf, ANameStaysInItsDirectory) {
   EXPECT_TRUE(is_safe_file_name("sim-1_20260101-120000"));
   EXPECT_TRUE(is_safe_file_name("my capture (2)"));

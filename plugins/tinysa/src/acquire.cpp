@@ -142,7 +142,7 @@ Result<bool> TinySaDevice::parse_scan(std::string_view reply, Progress &progress
 void TinySaDevice::show_running_scan(Sink &sink) {
   auto const read = stream->waiting();
   auto const echo = read.find(scan.command);
-  auto const open = echo == std::string_view::npos ? echo : read.find('{', echo);
+  auto const open = echo == std::string_view::npos ? echo : read.find("{x", echo); // every point starts with x, so a `{` without one is no block
   if(open == std::string_view::npos) {
     return;
   }

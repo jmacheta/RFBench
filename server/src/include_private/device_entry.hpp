@@ -93,8 +93,6 @@ struct FrameStats {
   }
 };
 
-struct DeviceMonitor; // monitor_internal.hpp
-
 // The protocol's code, the text and what it is about.
 struct Refusal {
   std::string code;

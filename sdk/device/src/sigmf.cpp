@@ -196,7 +196,12 @@ Result<SigmfMeta> parse_sigmf_meta(std::string_view text) {
     meta.captures.push_back(SigmfSegment{.rate = rate});
   }
   auto &first = meta.captures.front(); // samples before it belong to it
+  // x starts at 0: a time-synchronous count is too large for a double to keep half a sample apart
   first.global_index -= std::min(first.global_index, first.sample_start);
+  std::uint64_t const origin = first.global_index;
+  for(SigmfSegment &capture : meta.captures) {
+    capture.global_index -= std::min(capture.global_index, origin);
+  }
   first.sample_start = 0;
   return meta;
 }

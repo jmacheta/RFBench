@@ -178,6 +178,8 @@ public:
     return problem;
   }
 
+  // Takes the job off its devices and stops watching the first; the job's thread is done with them.
+  void release(std::initializer_list<Entry> entries) RFBENCH_REQUIRES(manager.mutex) RFBENCH_PRE(entries.size() > 0 && *entries.begin() != nullptr);
   // The devices are free again and `operation.done` goes out.
   void finish(Result<nlohmann::json> result, std::string const &restore_problem, std::initializer_list<Entry> entries)
       RFBENCH_PRE(entries.size() > 0 && *entries.begin() != nullptr);

@@ -978,13 +978,15 @@ TEST_F(Remote, ABusyEndCenturiesAgoStaysInThePast) {
   ASSERT_NE(device, nullptr);
   script.instead = [](mg_connection *conn, std::string const &method, json const & /*id*/) {
     if(method == "device.read") {
-      Script::text(conn, R"({"event":"device.busy","params":{"device":"d","busy":true,"until":"1713-12-10T10:42:55.123456Z","note":"sweep"}})");
+      Script::text(
+          conn,
+          R"({"event":"device.busy","params":{"device":"d","busy":true,"until":"1713-12-10T10:42:55.123456Z","seconds":-1e18,"note":"sweep"}})");
     }
     return false;
   };
   ASSERT_TRUE(device->read({}, progress).has_value());
   EXPECT_EQ(progress.busy_notes, std::vector<std::string>{"sweep"});
-  EXPECT_LT(progress.busy_end, Clock::now());
+  EXPECT_LE(progress.busy_end, Clock::now());
 }
 
 TEST_F(Remote, LogsBusyStatesAndErrorsPassThrough) {
@@ -1007,6 +1009,116 @@ TEST_F(Remote, LogsBusyStatesAndErrorsPassThrough) {
   EXPECT_EQ(read.error().id, "level");
   EXPECT_EQ(host.lines, std::vector<std::string>{"the fan is loud"});
   EXPECT_EQ(progress.busy_notes, std::vector<std::string>{"waiting for trigger"});
+}
+
+TEST_F(Remote, IdsTheSchemaDoesNotHaveAreNotKept) {
+  Script script;
+  auto device = opened(script.address());
+  ASSERT_NE(device, nullptr);
+  script.instead = [](mg_connection *conn, std::string const &method, json const &id) {
+    if(method != "device.read") {
+      return false;
+    }
+    Script::text(conn, json{{"id", id}, {"result", {{"values", {{"level", 2.0}, {"other", 3.0}}}}}}.dump());
+    return true;
+  };
+  auto const read = device->read({}, progress);
+  ASSERT_TRUE(read.has_value()) << read.error().message;
+  ASSERT_EQ(read->size(), 1U);
+  EXPECT_EQ(read->front().first, "level");
+}
+
+TEST_F(Remote, ABusyDeviceEndsByTheSecondsLeftNotByTheOtherClock) {
+  Script script;
+  auto device = opened(script.address());
+  ASSERT_NE(device, nullptr);
+  script.instead = [](mg_connection *conn, std::string const &method, json const &id) {
+    if(method != "device.watch") {
+      return false;
+    }
+    Script::text(conn, json{{"id", id}, {"result", json::object()}}.dump());
+    Script::event(conn, "device.schema", {{"schema", Script::schema("trace")}});
+    Script::event(conn, "device.values", {{"values", {{"level", 1.0}}}, {"settings_sequence", 1}});
+    Script::event(conn, "device.busy", {{"busy", true}, {"until", "2000-01-01T00:00:00Z"}, {"seconds", 120}, {"note", "sweep"}});
+    return true;
+  };
+  std::ignore = device->schema();
+  ASSERT_TRUE(progress.acquire(*device, [this] { return !progress.busy_notes.empty(); }).has_value());
+  EXPECT_GT(progress.busy_end - Clock::now(), 60s);
+}
+
+// A watch that follows a new schema fails: the next acquire asks again.
+TEST_F(Remote, AWatchThatFailsAfterASchemaChangeIsSentAgain) {
+  Script script;
+  auto device = opened(script.address());
+  ASSERT_NE(device, nullptr);
+  std::atomic_int watches{0};
+  script.instead = [&watches](mg_connection *conn, std::string const &method, json const &id) {
+    if(method != "device.watch") {
+      return false;
+    }
+    int const count = ++watches;
+    if(count == 2) {
+      Script::text(conn, json{{"id", id}, {"error", {{"code", "device_error"}, {"message", "not now"}}}}.dump());
+      return true;
+    }
+    Script::text(conn, json{{"id", id}, {"result", json::object()}}.dump());
+    Script::event(conn, "device.schema", {{"schema", Script::schema("trace")}});
+    Script::event(conn, "device.values", {{"values", {{"level", 1.0}}}, {"settings_sequence", 1}});
+    if(count == 1) {
+      auto changed = Script::schema("trace");
+      changed["device_label"] = "changed";
+      Script::event(conn, "device.schema", {{"schema", changed}});
+    }
+    return true;
+  };
+  std::ignore = device->schema();
+  ASSERT_TRUE(progress.acquire(*device, [this] { return progress.schema_changes > 0; }).has_value());
+  std::ignore = device->schema();
+  EXPECT_FALSE(progress.acquire(*device, [] { return false; }).has_value());
+  ASSERT_TRUE(progress.acquire(*device, [&watches] { return watches >= 3; }).has_value());
+  EXPECT_EQ(watches, 3);
+}
+
+// A command that arrives here pauses the armed sweep: it is cancelled at the other server and started again.
+TEST_F(Remote, ASingleSweepArmedBeforeTheWatchOutlivesACommandThatPausesIt) {
+  Script script;
+  std::atomic_int runs{0};
+  script.instead = [&runs](mg_connection *conn, std::string const &method, json const &id) {
+    auto const answer = [&](json result) { Script::text(conn, json{{"id", id}, {"result", std::move(result)}}.dump()); };
+    auto const done = [&](int operation, json end) {
+      end["operation"] = std::to_string(operation);
+      Script::text(conn, json{{"event", "operation.done"}, {"params", std::move(end)}}.dump());
+    };
+    if(method == "device.watch") {
+      answer(json::object());
+      auto schema = Script::schema("trace");
+      schema["actions"] = {{{"id", "single_sweep"}, {"tag", "spectrum.single_sweep"}}};
+      Script::event(conn, "device.schema", {{"schema", schema}});
+      Script::event(conn, "device.values", {{"values", {{"level", 1.0}}}, {"settings_sequence", 1}});
+    } else if(method == "device.run") {
+      int const run = ++runs;
+      answer({{"operation", std::to_string(run)}});
+      if(run > 1) {
+        done(run, {{"result", json::object()}});
+      }
+    } else if(method == "operation.cancel") {
+      answer(json::object());
+      done(1, {{"error", {{"code", "cancelled"}, {"message", "cancelled"}}}});
+    } else {
+      return false;
+    }
+    return true;
+  };
+  auto device = opened(script.address());
+  ASSERT_NE(device, nullptr);
+  std::ignore = device->schema();
+  ASSERT_TRUE(device->run("single_sweep", {}, progress).has_value());
+  auto const first = progress.acquire(*device, [&runs] { return runs == 1; }); // paused while the first sweep runs
+  ASSERT_TRUE(first.has_value()) << first.error().message;
+  auto const next = progress.acquire(*device, [&runs] { return runs >= 2; });
+  ASSERT_TRUE(next.has_value()) << next.error().message;
+  EXPECT_EQ(runs, 2);
 }
 
 } // namespace

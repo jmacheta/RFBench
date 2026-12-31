@@ -293,13 +293,13 @@ int run_devices(CommandLine const &cmd) {
 }
 
 /** Nothing happens where there is no browser, as on a computer without a screen. */
-void open_in_browser(std::uint16_t port) {
-  std::string const page = "http://127.0.0.1:" + std::to_string(port) + "/";
+void open_in_browser(std::string const &bind, std::uint16_t port) {
+  std::string const page = "http://" + (bind == "0.0.0.0" ? std::string{"127.0.0.1"} : bind) + ":" + std::to_string(port) + "/";
 #ifdef _WIN32
   ShellExecuteA(nullptr, "open", page.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
 #else
-  // NOLINTNEXTLINE(cert-env33-c,concurrency-mt-unsafe): a fixed command
-  std::ignore = std::system(("xdg-open " + page + " >/dev/null 2>&1 &").c_str());
+  // NOLINTNEXTLINE(cert-env33-c,concurrency-mt-unsafe): only the user's own --bind and a port go into it
+  std::ignore = std::system(("xdg-open '" + page + "' >/dev/null 2>&1 &").c_str());
 #endif
 }
 
@@ -314,7 +314,7 @@ int run_serve(CommandLine const &cmd) {
     if(!started.has_value()) {
       rfbench::server::logging::server_log(Level::error, "civetweb could not listen: " + started.error().message);
       if(cmd.open) {
-        open_in_browser(cmd.port); // most likely RFBench runs already
+        open_in_browser(cmd.bind, cmd.port); // most likely RFBench runs already
       }
       return exit_error; // the process ends here; the pipe goes with it
     }
@@ -338,7 +338,7 @@ int run_serve(CommandLine const &cmd) {
           *target, cmd.bind, {.instance = std::strtoull(instance, nullptr, 10), .port = server.port(), .name = rfbench::transport::announced_name()});
     }
     if(cmd.open) {
-      open_in_browser(server.port());
+      open_in_browser(cmd.bind, server.port());
     }
     wait_for_stop();
   }

@@ -125,19 +125,6 @@ std::vector<std::pair<Id, double>> window_entries(Values const &changes, std::sp
   return asked;
 }
 
-// What the others are read with goes first, and the output comes on behind its level.
-int write_rank(std::pair<Id, Value> const &entry) {
-  auto const &[id, value] = entry;
-  bool const *const flag = std::get_if<bool>(&value);
-  if(id == "unit.power" || (id == "generator.output" && flag != nullptr && !*flag)) {
-    return 0;
-  }
-  if(id == "generator.level") {
-    return 2;
-  }
-  return id == "generator.output" ? 3 : 1;
-}
-
 } // namespace
 
 void share_step(WriteState &state, Step::Op kind, std::size_t entry, double number) {
@@ -149,9 +136,7 @@ void share_step(WriteState &state, Step::Op kind, std::size_t entry, double numb
 }
 
 void RsaDevice::validate_entries(Values const &changes, WriteState &state) {
-  auto order = iota(std::size_t{0}, changes.size()) | std::ranges::to<std::vector>();
-  std::ranges::stable_sort(order, {}, [&](std::size_t index) { return write_rank(changes[index]); });
-  for(std::size_t const index : order) {
+  for(std::size_t const index : write_order(built_schema.parameters, changes)) {
     auto const &[id, value] = changes[index];
     if(id == "mode") {
       continue; // settled before the validation (apply_mode)

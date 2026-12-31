@@ -158,19 +158,17 @@ public:
         return std::unexpected(*error);
       }
       if(!watching || !streaming || watched_schema != session->mirror.schema_version) {
-        streaming = true;
         if(auto const watched = watch(modes(true), sink); !watched.has_value()) {
           return std::unexpected(watched.error());
         }
+        streaming = true;
       }
       if(session->mirror.schema_version != seen_schema) {
         sink.schema_changed();
         return {};
       }
       if(armed.has_value()) {
-        auto const action = std::move(*armed);
-        armed.reset();
-        if(auto const swept = run_watched(action, {}, sink); !swept.has_value()) {
+        if(auto const swept = sweep_armed(sink); !swept.has_value()) {
           return std::unexpected(swept.error());
         }
         continue;
@@ -191,6 +189,21 @@ private:
   [[nodiscard]] bool is_single_sweep(device::Id const &action) const {
     auto const found = std::ranges::find(session->mirror.schema.actions, action, &device::Action::id);
     return found != session->mirror.schema.actions.end() && found->tag == "spectrum.single_sweep";
+  }
+
+  // A pause cancels the sweep at the server, so that the command behind it gets its turn: the next acquire starts it again.
+  device::Result<void> sweep_armed(device::Sink &sink) {
+    auto const action = std::move(*armed);
+    armed.reset();
+    auto const swept = run_watched(action, {}, sink);
+    auto const stop = sink.stop_requested();
+    if(!swept.has_value()) {
+      if(swept.error().code != device::Code::cancelled || (stop != device::StopReason::pause && stop != device::StopReason::idle)) {
+        return std::unexpected(swept.error());
+      }
+      armed = action;
+    }
+    return {};
   }
 
   // None for a watch that only follows the state.
@@ -216,11 +229,13 @@ private:
     session->link->set_queued_streams(std::move(queued));
     auto const schemas = session->mirror.schema_events;
     auto const values = session->mirror.values_events;
-    watched_schema = session->mirror.schema_version;
+    auto const version = session->mirror.schema_version;
+    session->mirror.unresponsive = false; // a recovery while nobody watched was not heard; a watch says it when it still holds
     auto const answer = session->request("device.watch", std::move(params), progress, answer_patience);
     if(!answer.has_value()) {
       return std::unexpected(answer.error());
     }
+    watched_schema = version;
     if(watching) {
       return {};
     }
@@ -311,8 +326,8 @@ private:
 
   // What a call answered: the runner has it.
   void take(device::Values const &values) {
-    keep_known(session->mirror.values, values, session->mirror.schema.parameters);
     for(auto const &[id, value] : values) {
+      session->mirror.values[id] = value;
       reported[id] = device::to_json(value);
     }
   }

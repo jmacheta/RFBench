@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdint>
 #include <optional>
+#include <ranges>
 #include <span>
 #include <string>
 #include <utility>
@@ -89,6 +90,9 @@ Result<WriteResult> TinySaDevice::write_rbw(Parameter const &parameter, double w
 // Each mode has a schema of its own.
 Result<WriteResult> TinySaDevice::write_mode(std::string const &wanted, WriteState &state) {
   auto result = send_entry("mode", wanted == "analyzer" ? "mode low input" : "mode low output", false, state);
+  if(!result.has_value() && !in_generator_mode()) {
+    mode.reset(); // the device may have taken it: the next acquisition sends its mode again
+  }
   if(!taken(result)) {
     return result;
   }
@@ -198,13 +202,6 @@ std::string TinySaDevice::measure_command() const {
 }
 
 Result<WriteResult> TinySaDevice::write_measurement(std::string const &wanted, WriteState &state) {
-  auto const low = ensure_low_input(state.progress);
-  if(!low.has_value()) {
-    return std::unexpected(low.error());
-  }
-  if(*low) { // the mode may have changed on the device, which resets these
-    state.read_back |= read_rbw | read_attenuation | read_sweep_time;
-  }
   bool const switched_on = wanted == "channel_power";
   auto result = send_and_keep("measurement", switched_on ? measure_command() : "measure off", false, measurement, wanted, state);
   if(!taken(result)) {
@@ -223,7 +220,7 @@ Result<WriteResult> TinySaDevice::write_measurement(std::string const &wanted, W
 }
 
 Result<WriteResult> TinySaDevice::write_channel_width(Parameter const &parameter, double wanted, WriteState &state) {
-  double const chosen = std::round(fit(parameter, wanted));
+  double const chosen = fit(parameter, std::floor(wanted + 0.5)); // whole Hz, never past the limit
   double const held = std::exchange(channel_width_hz, chosen);
   if(!measuring()) {
     return accepted(parameter.id, chosen != wanted); // no device command: the next `measure` carries it
@@ -382,12 +379,17 @@ Result<WriteResult> TinySaDevice::apply_entry(Id const &id, Value const &value, 
 }
 
 // What the device rounds differently is coerced.
-void TinySaDevice::report_read_back_values(WriteState &state) {
-  for(WriteResult &result : state.results) {
-    if(result.outcome != Outcome::rejected || find_parameter(current_schema.parameters, result.id) != nullptr) {
-      result.value = value_of(result.id);
+void TinySaDevice::report_read_back_values(Values const &changes, WriteState &state) {
+  Values now;
+  for(WriteResult const &result : state.results) {
+    now.emplace_back(result.id, find_parameter(current_schema.parameters, result.id) == nullptr ? Value{} : value_of(result.id));
+  }
+  for(auto const &[result, held] : std::views::zip(state.results, now)) {
+    if(result.outcome == Outcome::rejected) {
+      result.value = held.second;
     }
   }
+  settle_results(changes, now, state.results);
   for(auto const &[index, sent] : state.round_check) {
     if(auto const back = as_number(state.results[index].value); back.has_value() && *back != sent) {
       state.results[index].outcome = Outcome::coerced;
@@ -433,6 +435,21 @@ Result<WriteReport> TinySaDevice::write_values(Values const &changes, Progress &
     before.emplace_back(id, value_of(id));
   }
 
+  // No mode is read, so the device may be a generator: it gets its mode before the first setting, as before the first scan.
+  auto const setting_of_a_mode = [this](std::pair<Id, Value> const &change) {
+    auto const &[id, value] = change;
+    return id != "continuous" && id != "sweep.points" && id != "measurement.channel_width" && id != "calibration.output" &&
+           !check_change(current_schema.parameters, id, value).has_value();
+  };
+  bool const moded = std::ranges::contains(changes, Id{"mode"}, &std::pair<Id, Value>::first);
+  if(!mode.has_value() && !moded && std::ranges::any_of(changes, setting_of_a_mode)) {
+    if(auto const low = ensure_low_input(progress); !low.has_value()) {
+      return std::unexpected(low.error());
+    }
+    forget_reset_settings();
+    state.read_back |= read_rbw | read_attenuation | read_sweep_time;
+  }
+
   auto const apply = [&](std::size_t index) -> Result<void> {
     state.index = index;
     auto applied = apply_entry(changes[index].first, changes[index].second, state);
@@ -443,13 +460,17 @@ Result<WriteReport> TinySaDevice::write_values(Values const &changes, Progress &
     return {};
   };
 
-  // Ahead of the other entries: a window change makes the device raise a sweeptime below the new span's minimum. A mode entry
-  // written before them goes first, since the window belongs to the mode.
-  auto const windowed = std::ranges::find_if(changes, [](auto const &change) { return is_window_id(change.first); });
-  auto const first_window = windowed == changes.end() ? std::size_t{0} : static_cast<std::size_t>(windowed - changes.begin());
-  auto const goes_first = [&](std::size_t index) { return index < first_window && changes[index].first == "mode"; };
-  for(auto const index : iota(std::size_t{0}, first_window)) {
-    if(goes_first(index)) {
+  // An output off and the mode go first, since the settings belong to the mode. Then the window: a window change makes the
+  // device raise a sweeptime below the new span's minimum.
+  auto const first = [&](std::size_t index) {
+    auto const &[id, value] = changes[index];
+    int const rank = write_rank(nullptr, id, value);
+    return rank == mode_rank || (rank == output_off_rank && find_parameter(current_schema.parameters, id) != nullptr);
+  };
+  std::vector<bool> applied(changes.size());
+  for(auto const index : write_order(current_schema.parameters, changes)) {
+    if(first(index)) {
+      applied[index] = true;
       if(auto const done = apply(index); !done.has_value()) {
         return std::unexpected(done.error());
       }
@@ -458,8 +479,42 @@ Result<WriteReport> TinySaDevice::write_values(Values const &changes, Progress &
   if(auto const done = apply_window(changes, state); !done.has_value()) {
     return std::unexpected(done.error());
   }
-  for(auto const index : iota(std::size_t{0}, changes.size())) {
-    if(goes_first(index) || is_window_id(changes[index].first)) {
+  // The device keeps the on time inside the period: a longer period goes before it, a shorter one after it. The trigger is
+  // armed behind its level, `measure` carries the width, and an automatic that goes off takes the value written with it.
+  auto const rank = [this](Parameter const *parameter, Id const &id, Value const &value) {
+    bool const *const flag = std::get_if<bool>(&value);
+    bool const goes_off = flag != nullptr && !*flag;
+    if(id == "rbw") {
+      return value_rank - 4;
+    }
+    if(id == "rbw.auto" && goes_off) {
+      return value_rank - 3;
+    }
+    if(id == "attenuation") {
+      return value_rank - 2;
+    }
+    if(id == "attenuation.auto" && goes_off) {
+      return value_rank - 1;
+    }
+    if(id == "measurement.channel_width") {
+      return value_rank - 1;
+    }
+    if(id == "trigger.level") {
+      return value_rank;
+    }
+    if(id == "trigger.mode") {
+      return value_rank + 1;
+    }
+    if(id == "generator.modulation.on_time") {
+      return value_rank + 2;
+    }
+    if(id == "generator.modulation.period" && burst_period_s.has_value() && as_number(value).value_or(0) < *burst_period_s) {
+      return value_rank + 3;
+    }
+    return write_rank(parameter, id, value);
+  };
+  for(auto const index : write_order(current_schema.parameters, changes, rank)) {
+    if(applied[index] || is_window_id(changes[index].first)) {
       continue;
     }
     if(auto const done = apply(index); !done.has_value()) {
@@ -470,7 +525,7 @@ Result<WriteReport> TinySaDevice::write_values(Values const &changes, Progress &
   if(auto const error = read_back_entries(state, progress); !error.has_value()) {
     return std::unexpected(error.error());
   }
-  report_read_back_values(state);
+  report_read_back_values(changes, state);
   WriteReport report;
   collect_changes(before, report);
   report.schema_changed = current_schema != schema_before;

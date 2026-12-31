@@ -134,7 +134,7 @@ after closing and reopening.
 | --- | --- |
 | `device.schema` | `{"device", "schema", "jobs"}`: the whole schema and what the device can do, after watch and on every change |
 | `device.values` | `{"device", "values": {id: value}, "settings_sequence"}`: changed values; all of them after a schema or a failed write |
-| `device.busy` | `{"device", "busy", "until": time or null, "note"}` |
+| `device.busy` | `{"device", "busy", "until": time or null, "seconds": what is left of it or null, "note"}` |
 | `device.opening` | `{"address", "until", "fraction", "note"}`: to those who asked to open |
 | `device.unresponsive` | `{"device", "since": time or null when it answers again}` |
 | `device.recording` | `{"device", "name", "active", "bytes", "seconds", "gaps", "reason", "limit_seconds" or "limit_bytes"}` |
@@ -236,7 +236,7 @@ fixtures a Touchstone 1.1 `.s2p` up to 512 KiB.
 
 | File | CSV |
 | --- | --- |
-| limit | `# unit=dBm interp=lin kind=upper`, then `x,y`, then one point per row |
+| limit | `# unit=dBm interp=lin kind=upper`, then `x,y`, then one point per row; also `format=`, `trace=`, `channel=`, and `reference=` on a relative line |
 | ripple | `# trace=1 format=logmag`, then `f1,f2,max` |
 | transducer | `# kind=loss name=cable`, then `f,db` |
 | memory | one binary frame message, as sent |
@@ -263,7 +263,7 @@ with `delay_ps`, `loss_gohm_s`, `z0_ohm`, `c0` to `c3` (open), `l0` to `l3` (sho
 | Field | Meaning |
 | --- | --- |
 | `generator` | the id of an open generator, or `"manual"` |
-| `loss_db`, `loss`, `loss_s2p` | the loss in between, one required: dB, `[[Hz, dB], ...]` or a base64 `.s2p` |
+| `loss_db`, `loss`, `loss_s2p` | the loss in between, one required: dB, `[[Hz, dB], ...]` (ascending, above 0 Hz) or a base64 `.s2p` (its 0 Hz row is left out) |
 | `start_hz`, `stop_hz` | the range; required with `"manual"` |
 | `points`, `max_points`, `gain`, `gain_points`, `max_gain_points` | how densely frequency and gain are measured |
 | `level_dbm`, `settle_ms` | first generator level, wait before each reading (300 ms) |
@@ -276,7 +276,7 @@ The input gets at most -20 dBm. `record.start` writes the active calibration int
 `response.run` steps a `generator` and reads `device`: `sweep` `"frequency"` (default) or `"level"`, `start` to `stop` in
 `points` (2 to 1001), `log` for a log grid. Each `operation.progress` carries `point`: `{"x", "in", "out", "flags"}`
 (`overload`, `weak`). The result has `points`, `floor`, `unit` and `compression` (the 1 dB point). The output is off at the
-end and both devices get their settings back.
+end and both devices get their settings back. A generator that does not set a frequency as asked ends it.
 
 ## Measurement runs
 

@@ -147,6 +147,9 @@ QueuedAnswer DeviceManager::Impl::do_record_start(MethodCall const &call, std::s
   if(stream->channels.empty()) {
     return queue_reply(call.caller, refused("unsupported", "the IQ stream carries no channel"));
   }
+  if(limit->bytes > 0 && limit->bytes < 8 * stream->channels.size()) { // cf32, one instant of every channel
+    return queue_reply(call.caller, refused("bad_request", "bytes is not a number of at least one sample"));
+  }
   if(!recordable(entry.cache.schema)) {
     return queue_reply(call.caller, refused("unsupported", "the device replays a recording"));
   }

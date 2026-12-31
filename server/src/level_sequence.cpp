@@ -55,8 +55,10 @@ struct LevelRequest {
   bool check = false; // only whether the tone arrives: nothing is measured or saved
 };
 
+// None outside the table and where it gives no number.
 std::optional<double> loss_at(Table const &loss, double freq_hz) RFBENCH_PRE(!loss.empty()) {
-  return loss.size() == 1 ? std::optional<double>{loss.front().second} : measure::interpolate(loss, freq_hz, true);
+  auto const out = loss.size() == 1 ? std::optional<double>{loss.front().second} : measure::interpolate(loss, freq_hz, true);
+  return out.has_value() && std::isfinite(*out) ? out : std::nullopt;
 }
 
 double smallest_loss(Table const &loss) RFBENCH_PRE(!loss.empty()) {
@@ -85,10 +87,19 @@ std::expected<Table, std::string> loss_of(nlohmann::json const &params) {
       return std::unexpected("loss_s2p: " + points.error());
     }
     for(auto const &point : *points) {
-      out.emplace_back(point.f, -20 * std::log10(std::abs(point.s[1])));
+      // interpolation over log has no 0 Hz
+      if(points->size() == 1 || point.f > 0) {
+        out.emplace_back(point.f, -20 * std::log10(std::abs(point.s[1])));
+      }
+    }
+    if(points->size() > 1 && out.size() < 2) {
+      out.clear(); // one point left would hold everywhere
     }
   }
-  if(out.empty() || !std::ranges::is_sorted(out, {}, [](auto const &point) { return point.first; }) ||
+  std::vector<double> frequencies;
+  std::ranges::transform(out, std::back_inserter(frequencies), [](auto const &point) { return point.first; });
+  // one loss holds everywhere: its frequency is not used
+  if(out.empty() || (out.size() > 1 && !ascending_frequencies(frequencies)) ||
      !std::ranges::all_of(out, [](auto const &point) { return std::isfinite(point.second); })) {
     return std::unexpected("there is no loss between generator and receiver: loss_db, loss or loss_s2p (0 for none)");
   }
@@ -124,15 +135,12 @@ std::expected<LevelRequest, std::string> parse_level_request(nlohmann::json cons
   out.loss = std::move(*loss);
   std::string problem;
   auto const number = [&](char const *key, double low, double high) -> std::optional<double> {
-    auto const found = params.find(key);
-    if(found == params.end()) {
+    auto const read = number_within(params, key, low, high);
+    if(!read.has_value()) {
+      problem = read.error();
       return std::nullopt;
     }
-    if(!found->is_number() || found->get<double>() < low || found->get<double>() > high) {
-      problem = std::string{key} + " is out of range";
-      return std::nullopt;
-    }
-    return found->get<double>();
+    return *read;
   };
   constexpr double any = 1e12;
   out.start_hz = number("start_hz", 1, any);
@@ -266,7 +274,7 @@ Result<void> DeviceManager::Impl::LevelSequence::choose_range() {
     return failed(Code::invalid_argument, "the loss table does not cover the range");
   }
   double loss = smallest_loss(request.loss);
-  if(levels.first - loss > limit_dbm) {
+  if(!(levels.first - loss <= limit_dbm)) {
     return failed(Code::invalid_argument,
                   std::format("the generator's lowest {:g} dBm less {:g} dB of loss is above the {:g} dBm limit: add attenuation", levels.first, loss,
                               limit_dbm));
@@ -318,7 +326,7 @@ Result<std::optional<double>> DeviceManager::Impl::LevelSequence::prompt(double 
   }
   prompted = asked;
   double const set = tone.calls.run->answered_level_dbm.value_or(level);
-  if(output && set - loss_at(request.loss, freq_hz).value_or(0) > limit_dbm) {
+  if(output && !(set - loss_at(request.loss, freq_hz).value_or(smallest_loss(request.loss)) <= limit_dbm)) {
     return failed(Code::invalid_argument, std::format("{:g} dBm from the generator is above the input limit: switch it off", set));
   }
   return std::optional<double>{set};
@@ -348,7 +356,7 @@ Result<std::optional<double>> DeviceManager::Impl::LevelSequence::set_generator(
     return std::unexpected(has_level.error());
   }
   last_hz = *has_hz;
-  if(*has_level - loss_at(request.loss, *has_hz).value_or(smallest_loss(request.loss)) > limit_dbm) {
+  if(!(*has_level - loss_at(request.loss, *has_hz).value_or(smallest_loss(request.loss)) <= limit_dbm)) {
     return failed(Code::device_error, std::format("the generator set {:g} dBm, above the input limit", *has_level));
   }
   if(std::abs(*has_hz - freq_hz) > freq_hz * frequency_tolerance) {
@@ -714,7 +722,7 @@ Answer DeviceManager::Impl::level_start(ClientId const &client, std::shared_ptr<
     }
   }
   double const loss = smallest_loss(request->loss);
-  if(request->level_dbm.has_value() && *request->level_dbm - loss > limit) {
+  if(request->level_dbm.has_value() && !(*request->level_dbm - loss <= limit)) {
     return refused("bad_request",
                    std::format("{:g} dBm less {:g} dB of loss is above the {:g} dBm the input may see", *request->level_dbm, loss, limit));
   }

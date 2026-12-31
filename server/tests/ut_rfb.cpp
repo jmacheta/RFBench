@@ -214,7 +214,7 @@ std::uint16_t Rfb::spawn_serve(std::vector<std::string> const &extra) {
   std::vector<std::string> arguments{RFBENCH_RFB, "serve", "--port", "0", "--webui", webui.string(), "--log-file", log_file().string()};
   arguments.insert(arguments.end(), extra.begin(), extra.end());
   EXPECT_TRUE(child.start(arguments));
-  std::string const listening = "listening on 127.0.0.1:";
+  std::string const listening = "listening on ";
   // The comma ends the port: only a whole line has it, never one still being written.
   std::string const held = wait_for_line(log_file(), ", web UI ", std::chrono::steady_clock::now() + connect_limit);
   auto const found = held.find(listening);
@@ -222,7 +222,7 @@ std::uint16_t Rfb::spawn_serve(std::vector<std::string> const &extra) {
     ADD_FAILURE() << "rfb serve did not say it listens:\n" << held;
     return 0;
   }
-  return static_cast<std::uint16_t>(std::stoul(held.substr(found + listening.size())));
+  return static_cast<std::uint16_t>(std::stoul(held.substr(held.find(':', found + listening.size()) + 1)));
 }
 
 TEST_F(Rfb, RfbDevicesListsTheSimDevice) {
@@ -288,6 +288,17 @@ TEST_F(Rfb, RfbServeOpensItsPageInTheBrowser) {
   std::uint16_t const port = spawn_serve({"--open"});
   setenv("PATH", path.c_str(), 1); // NOLINT(concurrency-mt-unsafe,misc-include-cleaner)
   EXPECT_EQ(wait_for_line(opened, "/\n", std::chrono::steady_clock::now() + connect_limit), "http://127.0.0.1:" + std::to_string(port) + "/\n");
+}
+
+TEST_F(Rfb, RfbServeOpensThePageAtTheAddressItIsBoundTo) {
+  auto const opened = webui / "opened";
+  std::ofstream{webui / "xdg-open"} << "#!/bin/sh\necho $1 >" << opened.string() << '\n';
+  std::filesystem::permissions(webui / "xdg-open", std::filesystem::perms::owner_all);
+  std::string const path = std::getenv("PATH");             // NOLINT(concurrency-mt-unsafe)
+  setenv("PATH", (webui.string() + ":" + path).c_str(), 1); // NOLINT(concurrency-mt-unsafe,misc-include-cleaner)
+  std::uint16_t const port = spawn_serve({"--open", "--bind", "127.0.0.2"});
+  setenv("PATH", path.c_str(), 1); // NOLINT(concurrency-mt-unsafe,misc-include-cleaner)
+  EXPECT_EQ(wait_for_line(opened, "/\n", std::chrono::steady_clock::now() + connect_limit), "http://127.0.0.2:" + std::to_string(port) + "/\n");
 }
 #endif
 

@@ -19,12 +19,16 @@
 {"t":0.714785,"dir":"rx","data":"vbat\r\n4279 mV\r\nch> "}
 {"t":0.714851,"dir":"tx","data":"status\r"}
 {"t":0.71581,"dir":"rx","data":"status\r\nResumed\r\nch> "}
+{"t":0.71581,"dir":"tx","data":"mode low input\r"}
+{"t":0.71581,"dir":"rx","data":"mode low input\r\nch> "}
 {"t":0.715982,"dir":"tx","data":"sweep stop 118000000\r"}
 {"t":0.719855,"dir":"rx","data":"sweep stop 118000000\r\nch> "}
 {"t":0.71992,"dir":"tx","data":"sweep start 118000000\r"}
 {"t":0.843065,"dir":"rx","data":"sweep start 118000000\r\nch> "}
 {"t":0.843201,"dir":"tx","data":"rbw\r"}
 {"t":0.994958,"dir":"rx","data":"rbw\r\nusage: rbw 0.2..850|auto\r\n10kHz\r\nch> "}
+{"t":0.994958,"dir":"tx","data":"attenuate\r"}
+{"t":0.994958,"dir":"rx","data":"attenuate\r\nusage: attenuate 0..31|auto\r\n   0\r\nch> "}
 {"t":0.995098,"dir":"tx","data":"sweeptime\r"}
 {"t":1.145288,"dir":"rx","data":"sweeptime\r\nusage: sweeptime 0.003..60\r\n 1.8ms\r\nch> "}
 {"t":1.145807,"dir":"tx","data":"sweep start 88000000\r"}

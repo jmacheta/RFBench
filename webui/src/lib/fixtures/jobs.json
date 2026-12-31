@@ -224,6 +224,19 @@
       "spectrum"
     ]
   },
+  "tinysa_basic_analyzer": {
+    "autoset": true,
+    "generator": true,
+    "preset": true,
+    "response": true,
+    "run": [
+      "spectrum"
+    ]
+  },
+  "tinysa_basic_generator": {
+    "generator": true,
+    "preset": true
+  },
   "tinysa_generator": {
     "generator": true,
     "preset": true

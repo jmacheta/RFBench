@@ -168,23 +168,6 @@
       "tag": "",
       "type": "real",
       "unit": "dBm"
-    },
-    {
-      "access": "read",
-      "allowed": [],
-      "auto_of": "",
-      "choices": [],
-      "columns": [],
-      "description": "Noise floor: -174 dBm/Hz + 10 log10(RBW * ENBW) + a 10 dB noise figure.",
-      "group": "",
-      "id": "noise_floor",
-      "label": "Noise floor",
-      "log_scale": false,
-      "ranges": [],
-      "shapes_data": false,
-      "tag": "",
-      "type": "real",
-      "unit": "dBm"
     }
   ],
   "streams": [

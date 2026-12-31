@@ -37,11 +37,6 @@
       "id": "generator",
       "label": "Generator",
       "parent": ""
-    },
-    {
-      "id": "tone",
-      "label": "Tone",
-      "parent": ""
     }
   ],
   "parameters": [
@@ -142,63 +137,6 @@
       "tag": "generator.output",
       "type": "boolean",
       "unit": ""
-    },
-    {
-      "access": "read_write",
-      "allowed": [],
-      "auto_of": "",
-      "choices": [],
-      "columns": [],
-      "description": "Frequency of the simulated tone.",
-      "group": "tone",
-      "id": "tone.frequency",
-      "label": "Tone frequency",
-      "log_scale": false,
-      "ranges": [
-        {
-          "max": 6000000000.0,
-          "min": 0.0,
-          "step": 0.0
-        }
-      ],
-      "shapes_data": false,
-      "tag": "",
-      "type": "real",
-      "unit": "Hz"
-    },
-    {
-      "access": "read_write",
-      "allowed": [],
-      "auto_of": "",
-      "choices": [],
-      "columns": [],
-      "description": "Level of the simulated tone.",
-      "group": "tone",
-      "id": "tone.level",
-      "label": "Tone level",
-      "log_scale": false,
-      "ranges": [],
-      "shapes_data": false,
-      "tag": "",
-      "type": "real",
-      "unit": "dBm"
-    },
-    {
-      "access": "read",
-      "allowed": [],
-      "auto_of": "",
-      "choices": [],
-      "columns": [],
-      "description": "Noise floor: -174 dBm/Hz + 10 log10(RBW * ENBW) + a 10 dB noise figure.",
-      "group": "",
-      "id": "noise_floor",
-      "label": "Noise floor",
-      "log_scale": false,
-      "ranges": [],
-      "shapes_data": false,
-      "tag": "",
-      "type": "real",
-      "unit": "dBm"
     }
   ],
   "streams": []

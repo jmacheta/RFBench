@@ -1,6 +1,8 @@
+#include "../fuzz/fuzz_templates.hpp"
 #include "iq_job.hpp"
 #include "manager_test.hpp"
 #include "measure_json.hpp"
+#include "measure_requests_internal.hpp"
 #include "rfbench/conformance/golden.hpp"
 #include "rfbench/device/json.hpp"
 #include "rfbench/server/device_manager.hpp"
@@ -428,6 +430,20 @@ TEST_F(Server, MeasureSetTakesTheValuesAtItsLimitsAndKeepsWhatAMarkerAndAFixture
         ask("measure.ripple.import", {{"file", file_json(std::string{"# trace="} + trace + " format=logmag\nf1,f2,max\n9e6,1.08e8,0.5\n")}});
     EXPECT_EQ(refused["error"]["message"], "ripple R2: trace_no is not within 1-12") << trace;
   }
+}
+
+TEST(FuzzTemplates, EveryMeasureSetOfTheSessionFuzzerIsTaken) {
+  std::size_t checked = 0;
+  for(auto const &one : rfbench_fuzz::templates) {
+    if(std::string_view{one.method} != "measure.set") {
+      continue;
+    }
+    nlohmann::json const params = nlohmann::json::parse(one.params);
+    auto const settings = rfbench::server::parse_settings({.json = params, .scope = ""}, {"$x", "$y"});
+    EXPECT_TRUE(settings.has_value()) << one.params << ": " << settings.error();
+    ++checked;
+  }
+  EXPECT_GT(checked, 20U);
 }
 
 } // namespace

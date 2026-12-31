@@ -148,6 +148,9 @@ std::optional<std::string> check_memory_file(device::Frame const &file, device::
   if(file.channels.empty()) {
     return "the file's frame has no channel";
   }
+  if(device::frame_points(file) == 0) {
+    return "the file's frame has no points";
+  }
   for(auto const &channel : file.channels) {
     if(std::ranges::find(stream.channels, channel.id) == stream.channels.end()) {
       return "the file's channels do not match the stream's";

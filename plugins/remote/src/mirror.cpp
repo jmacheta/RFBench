@@ -46,12 +46,13 @@ device::Level level_of(std::string_view name) {
   return name == "trace" ? device::Level::trace : device::Level::debug;
 }
 
-// Held within a day of now.
-SteadyTime steady_from_utc(std::chrono::system_clock::time_point utc) {
-  constexpr std::chrono::hours day{24};
-  auto const now = std::chrono::system_clock::now();
-  // clamped before the difference, which would overflow for a time centuries away
-  return std::chrono::steady_clock::now() + (std::clamp(utc, now - day, now + day) - now);
+SteadyTime end_in(json const &seconds) {
+  if(!seconds.is_number()) {
+    return SteadyTime::max(); // no end is known
+  }
+  constexpr double day_s = 86400; // bounded before the sum, which would overflow for centuries
+  auto const span = std::chrono::duration<double>(std::clamp(seconds.get<double>(), 0.0, day_s));
+  return std::chrono::steady_clock::now() + std::chrono::duration_cast<std::chrono::steady_clock::duration>(span);
 }
 
 } // namespace
@@ -65,19 +66,13 @@ std::string text_of(json const &object, std::string_view name) {
   return value.is_string() ? value.get<std::string>() : std::string{};
 }
 
-void keep_known(std::map<device::Id, device::Value> &values, device::Values decoded, std::vector<device::Parameter> const &parameters) {
-  for(auto &[id, value] : decoded) {
-    if(std::ranges::find(parameters, id, &device::Parameter::id) != parameters.end()) {
-      values[id] = std::move(value);
-    }
-  }
-}
-
 device::Result<device::Values> decode_values(json const &object, std::vector<device::Parameter> const &parameters) {
   auto values = device::values_from_json(object, parameters);
   if(!values.has_value()) {
     return std::unexpected(malformed(values.error().message));
   }
+  // Only what the schema holds, so that a server cannot grow what is kept without end.
+  std::erase_if(*values, [&](auto const &entry) { return std::ranges::find(parameters, entry.first, &device::Parameter::id) == parameters.end(); });
   return values;
 }
 
@@ -112,8 +107,9 @@ device::Result<device::WriteReport> decode_report(json const &result, std::vecto
     if(!outcome.has_value()) {
       return std::unexpected(malformed("an unknown write outcome"));
     }
+    auto value = values->empty() ? device::Value{} : std::move(values->front().second);
     report.results.push_back(
-        device::WriteResult{.id = id, .outcome = outcome.value(), .value = std::move(values->front().second), .message = text_of(entry, "message")});
+        device::WriteResult{.id = id, .outcome = outcome.value(), .value = std::move(value), .message = text_of(entry, "message")});
   }
   auto changed = decode_values(member(result, "changed"), parameters);
   if(!changed.has_value()) {
@@ -166,7 +162,9 @@ device::Result<Notice> Mirror::apply(json const &message) {
     if(!decoded.has_value()) {
       return std::unexpected(decoded.error());
     }
-    keep_known(values, std::move(*decoded), schema.parameters);
+    for(auto &[id, value] : *decoded) {
+      values[id] = std::move(value);
+    }
     settings_sequence = sequence.value_or(settings_sequence);
     ++values_events;
   } else if(event == "device.busy") {
@@ -177,8 +175,8 @@ device::Result<Notice> Mirror::apply(json const &message) {
     if(!busy.get<bool>()) {
       return BusyNotice{.until = std::nullopt, .note = {}};
     }
-    auto const until = device::parse_iso_utc(text_of(params, "until"));
-    return BusyNotice{.until = until.has_value() ? steady_from_utc(*until) : SteadyTime::max(), .note = text_of(params, "note")};
+    // the seconds left, not `until`: the clocks of the two machines differ
+    return BusyNotice{.until = end_in(member(params, "seconds")), .note = text_of(params, "note")};
   } else if(event == "device.progress") {
     return SweepNotice{.fraction = fraction_of(params), .note = text_of(params, "note")};
   } else if(event == "device.unresponsive") {

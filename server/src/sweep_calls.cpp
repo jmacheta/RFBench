@@ -219,8 +219,14 @@ std::string DeviceManager::Impl::SweepCalls::restore() {
     }
     auto const start = number_in(before, sweeper.start);
     auto const stop = number_in(before, sweeper.stop);
-    if(start && stop) {
+    if(start && stop && *start <= *stop) {
       report(set_window(*start, *stop, std::move(changes), When::restoring));
+      return;
+    }
+    put_back(changes, sweeper.start);
+    put_back(changes, sweeper.stop);
+    if(!changes.empty()) {
+      report(set(std::move(changes), When::restoring));
     }
   });
 }

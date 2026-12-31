@@ -25,6 +25,10 @@
 {"t":0.728737,"dir":"rx","data":"attenuate\r\nusage: attenuate 0..31|auto\r\n  10\r\nch> "}
 {"t":0.728875,"dir":"tx","data":"sweeptime\r"}
 {"t":0.732336,"dir":"rx","data":"sweeptime\r\nusage: sweeptime 0.003..60\r\n 100ms\r\nch> "}
+{"t":0.732336,"dir":"tx","data":"mode low input\r"}
+{"t":0.732336,"dir":"rx","data":"mode low input\r\nch> "}
+{"t":0.732336,"dir":"tx","data":"sweep\r"}
+{"t":0.732336,"dir":"rx","data":"sweep\r\n100000000 100000000 450\r\nch> "}
 {"t":0.732589,"dir":"tx","data":"sweep start 100000000\r"}
 {"t":0.736231,"dir":"rx","data":"sweep start 100000000\r\nch> "}
 {"t":0.736324,"dir":"tx","data":"sweep stop 100000000\r"}
@@ -37,6 +41,8 @@
 {"t":0.988402,"dir":"rx","data":"trigger normal\r\nch> "}
 {"t":0.988514,"dir":"tx","data":"rbw\r"}
 {"t":1.109778,"dir":"rx","data":"rbw\r\nusage: rbw 0.2..850|auto\r\n30kHz\r\nch> "}
+{"t":1.109778,"dir":"tx","data":"attenuate\r"}
+{"t":1.109778,"dir":"rx","data":"attenuate\r\nusage: attenuate 0..31|auto\r\n  10\r\nch> "}
 {"t":1.110008,"dir":"tx","data":"sweeptime\r"}
 {"t":1.231766,"dir":"rx","data":"sweeptime\r\nusage: sweeptime 0.003..60\r\n 100ms\r\nch> "}
 {"t":1.232955,"dir":"tx","data":"rbw\r"}
@@ -71,14 +77,6 @@
 {"t":1.280158,"dir":"rx","data":"status\r\nResumed\r\nch> "}
 {"t":1.280183,"dir":"tx","data":"ext_gain\r"}
 {"t":1.281159,"dir":"rx","data":"ext_gain\r\nusage: ext_gain -100.0..+100.0\r\n0.0\r\nch> "}
-{"t":1.2812,"dir":"tx","data":"mode low input\r"}
-{"t":1.283204,"dir":"rx","data":"mode low input\r\nch> "}
-{"t":1.283204,"dir":"tx","data":"rbw\r"}
-{"t":1.283204,"dir":"rx","data":"rbw\r\nusage: rbw 0.2..850|auto\r\n30kHz\r\nch> "}
-{"t":1.283204,"dir":"tx","data":"attenuate\r"}
-{"t":1.283204,"dir":"rx","data":"attenuate\r\nusage: attenuate 0..31|auto\r\n  10\r\nch> "}
-{"t":1.283204,"dir":"tx","data":"sweeptime\r"}
-{"t":1.283204,"dir":"rx","data":"sweeptime\r\nusage: sweeptime 0.003..60\r\n 100ms\r\nch> "}
 {"t":1.283262,"dir":"tx","data":"scanraw 100000000 100000000 450\r"}
 {"t":3.369854,"dir":"tx","data":"trigger auto\r"}
 {"t":6.361449,"dir":"rx","data":"scanraw 100000000 100000000 450\r\ntrigger auto\r\nch> "}

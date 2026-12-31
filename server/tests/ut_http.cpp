@@ -74,6 +74,19 @@ TEST_F(Http, AWebSocketClientCompletesHello) {
   EXPECT_EQ((*answer)["result"]["server"].get<std::string>().rfind("rfbench ", 0), 0U);
 }
 
+TEST_F(Http, ANinthClientIsServed) {
+  std::ofstream{webui / "index.html"} << "page";
+  std::array<WsClient, 9> clients;
+  for(std::size_t index = 0; index + 1 < clients.size(); ++index) {
+    ASSERT_TRUE(clients.at(index).connect(server->port(), std::chrono::steady_clock::now() + limit));
+  }
+  std::string body;
+  ASSERT_EQ(http_get(server->port(), "/", body), 200);
+  ASSERT_TRUE(clients.back().connect(server->port(), std::chrono::steady_clock::now() + limit));
+  clients.back().send(request(1, "hello", {{"protocol", 2}}));
+  EXPECT_TRUE(clients.back().wait_answer(1).has_value());
+}
+
 TEST_F(Http, OnlyThisServersPagesConnect) {
   auto const status = [&](std::string const &host, std::string const &origin) {
     std::array<char, 256> error{};

@@ -311,4 +311,37 @@ TEST_F(Siglent, OneParameterLeavesTheSecondTraceAlone) {
   EXPECT_EQ(measure().channels.size(), 2U);
 }
 
+TEST_F(Siglent, APairOfAWriteSendsTheSameCommandsInEitherOrder) {
+  auto const commands = [this](Values const &before, Values const &pair) {
+    device.reset();
+    instrument = std::make_shared<Instrument>();
+    open();
+    for(auto const &[id, value] : before) {
+      write(id, value);
+    }
+    instrument->sent.clear();
+    auto const report = device->write(pair, sink);
+    EXPECT_TRUE(report.has_value());
+    for(auto const &result : report.has_value() ? report->results : std::vector<WriteResult>{}) {
+      EXPECT_NE(result.outcome, Outcome::rejected) << result.id << ": " << result.message;
+    }
+    std::vector<std::string> sent;
+    std::ranges::copy_if(instrument->sent, std::back_inserter(sent), [](std::string const &line) { return !line.contains('?'); });
+    return sent;
+  };
+  auto const either = [&](Values const &before, Values const &pair, std::vector<std::string> const &expected) {
+    auto const forward = commands(before, pair);
+    EXPECT_EQ(forward, commands(before, {pair[1], pair[0]})) << pair[0].first << " and " << pair[1].first;
+    if(!expected.empty()) {
+      EXPECT_EQ(forward, expected) << pair[0].first << " and " << pair[1].first;
+    }
+  };
+  either({}, {{"generator.output", true}, {"generator.level", -20.0}}, {"SOUR:POW -20", "OUTP ON"});
+  either({{"generator.output", true}}, {{"generator.level", -20.0}, {"generator.output", false}}, {"OUTP OFF", "SOUR:POW -20"});
+  either({}, {{"trigger.level", 2.0}, {"trigger.source", "video"s}}, {});
+  either({}, {{"trace[3].mode", "average"s}, {"trace[3].enabled", true}}, {});
+  either({{"trace[3].enabled", true}}, {{"trace[3].average_count", std::int64_t{7}}, {"trace[3].mode", "average"s}}, {});
+  either({}, {{"rbw", 9000.0}, {"rbw.filter", "emi"s}}, {});
+}
+
 } // namespace

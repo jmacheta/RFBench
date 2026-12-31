@@ -7,6 +7,7 @@
 #include <cstdlib>
 #include <iterator>
 #include <limits>
+#include <numeric>
 #include <system_error>
 #include <type_traits>
 #include <utility>
@@ -370,6 +371,56 @@ Values preset_values(Schema const &schema) {
   outputs.append_range(std::move(values));
   outputs.append_range(std::move(switches));
   return outputs;
+}
+
+bool took(Value const &wanted, Value const &now) {
+  constexpr double relative = 1e-6;
+  auto const left = as_number(wanted);
+  auto const right = as_number(now);
+  return left.has_value() && right.has_value() ? std::abs(*left - *right) <= relative * std::max(std::abs(*left), std::abs(*right))
+                                               : same_value(wanted, now);
+}
+
+void settle_results(Values const &changes, Values const &now, std::span<WriteResult> results) {
+  for(std::size_t index = 0; index < results.size(); ++index) {
+    WriteResult &result = results[index];
+    Value const *const held = find_value(now, result.id);
+    if(result.outcome == Outcome::rejected || held == nullptr || std::holds_alternative<std::monostate>(*held)) {
+      continue;
+    }
+    Value const &wanted = std::holds_alternative<std::monostate>(result.value) ? changes[index].second : result.value;
+    if(!took(wanted, *held)) {
+      result.outcome = Outcome::coerced;
+    }
+    result.value = *held;
+  }
+}
+
+int write_rank(Parameter const *parameter, Id const &id, Value const &value) {
+  if(id == "generator.output" || id == "calibration.output") { // the calibration output is an output too
+    bool const *const flag = std::get_if<bool>(&value);
+    auto const *const word = std::get_if<std::string>(&value);
+    bool const off = flag != nullptr ? !*flag : word != nullptr && *word == "off";
+    return off ? output_off_rank : output_on_rank;
+  }
+  if(id == "mode") {
+    return mode_rank;
+  }
+  if(id == "unit.power" || id.ends_with("rbw.filter") || id.ends_with(".auto") || (parameter != nullptr && !parameter->auto_of.empty())) {
+    return basis_rank;
+  }
+  return parameter != nullptr && parameter->applies_when.has_value() ? value_rank + 1 : value_rank;
+}
+
+std::vector<std::size_t> write_order(std::span<Parameter const> parameters, Values const &changes,
+                                     std::function<int(Parameter const *parameter, Id const &id, Value const &value)> const &rank) {
+  std::vector<std::size_t> order(changes.size());
+  std::ranges::iota(order, std::size_t{0});
+  std::ranges::stable_sort(order, {}, [&](std::size_t index) {
+    auto const &[id, value] = changes[index];
+    return rank(find_parameter(parameters, id), id, value);
+  });
+  return order;
 }
 
 std::optional<std::string> check_change(std::span<Parameter const> parameters, std::string_view id, Value const &value) {

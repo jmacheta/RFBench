@@ -129,11 +129,9 @@ struct Mirror {
   device::Result<Notice> apply(nlohmann::json const &message);
 };
 
-// {id: value} by the types of `parameters`; an id they do not hold decodes by its form.
+// {id: value} by the types of `parameters`; an id they do not hold is left out.
 device::Result<device::Values> decode_values(nlohmann::json const &object, std::vector<device::Parameter> const &parameters);
 device::Error decode_error(nlohmann::json const &object);
-// Only what the schema holds, so that a server cannot grow the mirror without end.
-void keep_known(std::map<device::Id, device::Value> &values, device::Values decoded, std::vector<device::Parameter> const &parameters);
 // An io_error: "the server sent <what>".
 device::Error malformed(std::string what);
 // Empty when the member is missing or no string.

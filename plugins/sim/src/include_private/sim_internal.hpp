@@ -306,14 +306,15 @@ private:
   bool drives_cable = false;
   std::int64_t iq_overflow_every = 0;
   ToneModulation modulation;
-  std::uint64_t writes = 0;            // counted for reject_write
-  std::uint64_t settings_sequence = 1; // increments on every shapes_data change
-  std::uint64_t sweeps_done = 0;       // device_sweep_count
-  Sweep pending;                       // in progress, or finished and not yet delivered
-  bool armed_once = false;             // single_sweep armed one sweep
-  bool busy_set = false;               // the busy state currently reported to the Progress
-  std::uint64_t iq_blocks = 0;         // blocks of the current stream run
-  double iq_time_s = 0;                // x position of the next IQ block, in s from the stream start
+  std::uint64_t writes = 0;                                    // counted for reject_write
+  std::uint64_t settings_sequence = 1;                         // increments on every shapes_data change
+  std::uint64_t sweeps_done = 0;                               // device_sweep_count
+  Sweep pending;                                               // in progress, or finished and not yet delivered
+  bool armed_once = false;                                     // single_sweep armed one sweep
+  bool busy_set = false;                                       // the busy state currently reported to the Progress
+  std::uint64_t iq_blocks = 0;                                 // blocks of the current stream run
+  double iq_time_s = 0;                                        // x position of the next IQ block, in s from the stream start
+  std::optional<std::chrono::steady_clock::time_point> iq_due; // when that block is taken; unset: the stream has not started
   bool first_read_done = false;
   std::uint64_t dpx_sequence = 0; // the sequence the bitmap and the lines belong to
   std::vector<float> dpx_hits;

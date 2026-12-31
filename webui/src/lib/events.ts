@@ -13,7 +13,7 @@ export interface EventParams {
   "calibration.level.prompt": LevelPrompt;
   "calibration.manual": { device: string; session: ManualSession | null; reason?: string };
   "connection.lost": undefined;
-  "device.busy": { device: string; busy: boolean; until: string | null; note?: string };
+  "device.busy": { device: string; busy: boolean; until: string | null; seconds: number | null; note?: string };
   "device.closed": { device: string; reason?: { message: string } | null };
   "device.log": { device: string; level: string; message: string };
   "device.opening": { note?: string };

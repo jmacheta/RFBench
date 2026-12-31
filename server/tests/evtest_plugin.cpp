@@ -13,6 +13,7 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -255,8 +256,10 @@ public:
   struct Options {
     bool attenuator = true;
     bool signal = true;
-    bool images = false; // one at 2 GHz while they are not rejected, and a line at 0 Hz
-    bool hot = false;    // overloads from a gain of 30 dB
+    bool images = false;   // one at 2 GHz while they are not rejected, and a line at 0 Hz
+    bool hot = false;      // overloads from a gain of 30 dB
+    bool no_stop = false;  // until written, it does not say where the sweep ends
+    bool reversed = false; // until written, it says start above stop
   };
 
   explicit SearchDevice(Options options) : options(options) {
@@ -272,6 +275,11 @@ public:
     }
     if(options.images) {
       values.emplace_back("signal_id", Value{false});
+    }
+    if(options.no_stop) {
+      told = {{"sweep.stop", Value{}}};
+    } else if(options.reversed) {
+      told = {{"sweep.start", Value{2e9}}, {"sweep.stop", Value{1e9}}};
     }
   }
 
@@ -318,6 +326,9 @@ public:
 
   Result<Values> read([[maybe_unused]] std::span<Id const> ids, [[maybe_unused]] Progress &progress) override {
     Values out = values;
+    for(auto const &[id, value] : told) {
+      std::ranges::find(out, id, &std::pair<Id, Value>::first)->second = value;
+    }
     if(options.attenuator) {
       out.emplace_back("least_attenuation", Value{least_attenuation});
     }
@@ -328,6 +339,7 @@ public:
     WriteReport report;
     for(auto const &[id, value] : changes) {
       std::ranges::find(values, id, &std::pair<Id, Value>::first)->second = value;
+      std::erase_if(told, [&](auto const &one) { return one.first == id; });
       report.results.push_back(WriteResult{.id = id, .outcome = Outcome::applied, .value = value, .message = ""});
       report.changed.emplace_back(id, value);
       if(id == "attenuation") {
@@ -391,7 +403,51 @@ private:
 
   Options options;
   Values values;
+  Values told; // read instead of `values`
   double least_attenuation = 31;
+  std::uint64_t sequence = 1;
+};
+
+/** A generator that has whole MHz only. */
+class CoarseGenerator final : public Device {
+public:
+  [[nodiscard]] Schema schema() override {
+    Schema schema;
+    schema.device_label = "Event test generator";
+    for(auto const &[id, type, unit] : {std::tuple{"generator.frequency", Type::real, "Hz"}, std::tuple{"generator.level", Type::real, "dBm"},
+                                        std::tuple{"generator.output", Type::boolean, ""}}) {
+      Parameter parameter;
+      parameter.id = parameter.label = parameter.tag = id;
+      parameter.type = type;
+      parameter.unit = unit;
+      parameter.access = Access::read_write;
+      schema.parameters.push_back(std::move(parameter));
+    }
+    return schema;
+  }
+
+  Result<Values> read([[maybe_unused]] std::span<Id const> ids, [[maybe_unused]] Progress &progress) override { return values; }
+
+  Result<WriteReport> write(Values const &changes, [[maybe_unused]] Progress &progress) override {
+    WriteReport report;
+    for(auto const &[id, value] : changes) {
+      auto &held = std::ranges::find(values, id, &std::pair<Id, Value>::first)->second;
+      held = id == "generator.frequency" ? Value{std::round(std::get<double>(value) / 1e6) * 1e6} : value;
+      report.results.push_back(WriteResult{.id = id, .outcome = held == value ? Outcome::applied : Outcome::coerced, .value = held, .message = ""});
+      report.changed.emplace_back(id, held);
+    }
+    report.settings_sequence = ++sequence;
+    return report;
+  }
+
+  Result<Values> run([[maybe_unused]] Id const &action, [[maybe_unused]] Values const &arguments, [[maybe_unused]] Progress &progress) override {
+    return Values{};
+  }
+
+  Result<void> acquire([[maybe_unused]] Sink &sink) override { return {}; }
+
+private:
+  Values values{{"generator.frequency", Value{1e8}}, {"generator.level", Value{-30.0}}, {"generator.output", Value{false}}};
   std::uint64_t sequence = 1;
 };
 
@@ -467,11 +523,16 @@ public:
       host.log(Level::trace, "the traffic stays in the server log");
       host.log(Level::warning, "the device warns while it opens");
     }
+    if(parsed->locator == "generator") {
+      return std::make_unique<CoarseGenerator>();
+    }
     if(parsed->locator.starts_with("search")) { // search, search-gain, search-empty, search-gain-empty
       return std::make_unique<SearchDevice>(SearchDevice::Options{.attenuator = !parsed->locator.contains("gain"),
                                                                   .signal = !parsed->locator.contains("empty"),
                                                                   .images = parsed->locator.contains("images"),
-                                                                  .hot = parsed->locator.contains("hot")});
+                                                                  .hot = parsed->locator.contains("hot"),
+                                                                  .no_stop = parsed->locator.contains("nostop"),
+                                                                  .reversed = parsed->locator.contains("reversed")});
     }
     return std::make_unique<TestDevice>(TestDevice::Options{.reports_sweep = reports_sweep,
                                                             .disconnects = parsed->locator == "drop",

@@ -85,7 +85,10 @@ Result<WriteReport> SimDevice::write(Values const &changes, Progress &progress) 
   remember();
   Mode const mode_before = mode;
 
-  for(auto const &[id, value] : changes) {
+  report.results.resize(changes.size());
+  std::vector<bool> applied(changes.size());
+  auto const apply = [&](std::size_t index) {
+    auto const &[id, value] = changes[index];
     WriteResult result = apply_change(schema, id, value);
     if(result.outcome == Outcome::rejected) {
       result.value = value_of(id);
@@ -93,7 +96,21 @@ Result<WriteReport> SimDevice::write(Values const &changes, Progress &progress) 
       schema = schema_for(mode);
       remember();
     }
-    report.results.push_back(std::move(result));
+    report.results[index] = std::move(result);
+    applied[index] = true;
+  };
+  // An output off and the mode first: the other settings are ranked by the schema of the new mode.
+  for(auto const index : write_order(schema.parameters, changes)) {
+    auto const &[id, value] = changes[index];
+    int const rank = write_rank(nullptr, id, value);
+    if(rank == mode_rank || (rank == output_off_rank && find_parameter(schema.parameters, id) != nullptr)) {
+      apply(index);
+    }
+  }
+  for(auto const index : write_order(schema.parameters, changes)) {
+    if(!applied[index]) {
+      apply(index);
+    }
   }
 
   settle_window(report.results, settings.start_hz, settings.stop_hz);
@@ -102,6 +119,7 @@ Result<WriteReport> SimDevice::write(Values const &changes, Progress &progress) 
   for(auto const &[id, old_value] : before) {
     now.emplace_back(id, value_of(id));
   }
+  settle_results(changes, now, report.results);
   report.changed = changed_since(before, std::move(now));
   report.schema_changed = std::ranges::any_of(report.changed, [](auto const &entry) { return changes_schema(entry.first); });
   bool const shapes_changed = std::ranges::any_of(report.changed, [&](auto const &entry) {
@@ -128,6 +146,7 @@ Result<WriteReport> SimDevice::write(Values const &changes, Progress &progress) 
     held_sequence = 0;
     iq_blocks = 0;
     iq_time_s = 0; // the iq stream restarts and x starts again at 0
+    iq_due.reset();
   }
   drives_cable = drives_cable || mode == Mode::generator;
   if(drives_cable) {
@@ -149,7 +168,9 @@ WriteResult SimDevice::apply_change(Schema const &schema, Id const &id, Value co
     return write_cable_gain(id, number.value_or(0));
   }
   if(id == "mode") {
-    mode = mode_from(std::get<std::string>(value));
+    Mode const wanted = mode_from(std::get<std::string>(value));
+    generator_output = generator_output && wanted == mode; // an output never comes on by itself
+    mode = wanted;
     return WriteResult{.id = id, .outcome = Outcome::applied, .value = value, .message = ""};
   }
   Value const taken = nearest_allowed(value, *find_parameter(schema.parameters, id));

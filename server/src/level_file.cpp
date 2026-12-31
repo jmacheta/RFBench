@@ -22,17 +22,20 @@ std::optional<std::string> check(measure::LevelCurve const &curve) {
   if(curve.points.size() < 2 || curve.points.size() > max_points) {
     return "a curve holds 2-4096 points";
   }
-  double last = 0;
-  for(auto const &point : curve.points) {
-    if(!std::isfinite(point.k_db) || !std::isfinite(point.hz) || point.hz <= last) {
-      return "the points are not ascending frequencies above 0 with a number each";
-    }
-    last = point.hz;
+  std::vector<double> frequencies;
+  std::ranges::transform(curve.points, std::back_inserter(frequencies), &measure::LevelPoint::hz);
+  if(!ascending_frequencies(frequencies) || !std::ranges::all_of(curve.points, [](auto const &point) { return std::isfinite(point.k_db); })) {
+    return "the points are not ascending frequencies above 0 with a number each";
   }
+  std::map<std::string, std::vector<double>> tables_at; // per element
   for(auto const &table : curve.gains) {
     if(table.steps.empty() || !std::ranges::is_sorted(table.steps, {}, [](auto const &step) { return step.first; })) {
       return "the gain steps of " + table.element + " are not ascending";
     }
+    tables_at[table.element].push_back(table.hz);
+  }
+  if(!std::ranges::all_of(tables_at, [](auto const &element) { return ascending_frequencies(element.second); })) {
+    return "the gain steps are not at ascending frequencies above 0";
   }
   return std::nullopt;
 }
@@ -40,6 +43,17 @@ std::optional<std::string> check(measure::LevelCurve const &curve) {
 std::filesystem::path file_of(std::string const &key, std::string const &name) { return level_directory(key) / (name + ".json"); }
 
 } // namespace
+
+bool ascending_frequencies(std::vector<double> const &frequencies) {
+  double last = 0;
+  for(double const next : frequencies) {
+    if(!std::isfinite(next) || !(next > last)) {
+      return false;
+    }
+    last = next;
+  }
+  return true;
+}
 
 std::filesystem::path level_directory(std::string const &key) { return user_data_directory("level_calibration") / file_safe(key, '_'); }
 
