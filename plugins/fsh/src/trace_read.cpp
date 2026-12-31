@@ -22,9 +22,6 @@ using namespace rfbench::device;
 namespace {
 
 // The `#4` header with its four digits, the levels, the newline.
-constexpr std::size_t real32_header_bytes = 6;
-constexpr std::size_t real32_data_bytes = 2524;
-constexpr std::size_t real32_reply_bytes = real32_header_bytes + real32_data_bytes + 1;
 
 // Also when the bytes start with no block header: the parse reports that.
 bool trace_bytes_complete(std::string_view bytes) {

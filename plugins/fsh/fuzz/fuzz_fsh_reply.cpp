@@ -12,7 +12,7 @@ using namespace rfbench::plugins::fsh;
 
 namespace {
 
-enum class Parser : std::uint8_t { settings, gps_state, gps_position, flags, trace, charge, catalog, count };
+enum class Parser : std::uint8_t { settings, gps_state, gps_position, flags, trace, charge, catalog, real32_trace, nan_settings, nan_poll, count };
 
 } // namespace
 
@@ -43,6 +43,15 @@ extern "C" int LLVMFuzzerTestOneInput(std::uint8_t const *data, std::size_t size
     break;
   case Parser::catalog:
     std::ignore = parse_fsh_transducer_catalog(reply);
+    break;
+  case Parser::real32_trace:
+    std::ignore = parse_fsh_real32_trace(reply);
+    break;
+  case Parser::nan_settings:
+    std::ignore = parse_fsh_nan_settings(reply);
+    break;
+  case Parser::nan_poll:
+    std::ignore = parse_fsh_nan_poll(reply);
     break;
   case Parser::count:
     break;

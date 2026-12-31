@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <chrono>
 #include <cmath>
@@ -62,6 +63,20 @@ protected:
   rfbench::test_support::QuietHost host{{}};
   TestSink sink;
   std::unique_ptr<Device> device;
+
+  /** No test makes the plugin send a command of the "never send" list. */
+  void TearDown() override {
+    constexpr std::array<std::string_view, 14> never{"SYST:SHUT", "SYST:REB", "SYST:FIRM", "SYST:PASS", "SYST:COMM", "SYST:LXI",     "SYST:IDEN",
+                                                     "SYST:LANG", "CAL:",     "*CAL",      "MMEM",      "DIAG",      "INP:ATT:PROT", "CAL "};
+    for(auto const &line : instrument->sent) {
+      for(auto const part : std::views::split(line, std::string_view{";"})) {
+        std::string_view command{part.begin(), part.end()};
+        command.remove_prefix(command.starts_with(':') ? 1 : 0);
+        bool const query = command.starts_with("MMEM") && command.contains('?');
+        EXPECT_TRUE(query || std::ranges::none_of(never, [command](std::string_view start) { return command.starts_with(start); })) << line;
+      }
+    }
+  }
 
   void open() {
     EsrOptions options;
@@ -480,6 +495,13 @@ TEST_F(Esr, LeavesAnInstrumentThatStoodStillStopped) {
   EXPECT_EQ(instrument->receiver["INIT2:CONT"], "0");
 }
 
+TEST_F(Esr, TheSchemaAfterAPresetIsOfTheModeItLeadsTo) {
+  instrument->mode = "SAN";
+  open();
+  ASSERT_TRUE(device->run("preset", {}, sink).has_value());
+  EXPECT_NE(find_parameter(device->schema().parameters, "receiver.frequency"), nullptr);
+}
+
 TEST_F(Esr, APresetIsToldWithTheModeItLeadsTo) {
   instrument->mode = "SAN";
   open();
@@ -623,6 +645,50 @@ TEST_F(Esr, ABlockLongerThanAnyScanIsRefusedAtItsHeader) {
   auto const ended = device->acquire(sink);
   ASSERT_FALSE(ended.has_value());
   EXPECT_TRUE(ended.error().message.contains("too long")) << ended.error().message;
+}
+
+TEST_F(Esr, ARefusedQueryOrCommandDuringAScanDoesNotEndIt) {
+  two_ranges();
+  instrument->measurement = 200ms;
+  instrument->refuses.insert("SYST:SPE:VOL");
+  open();
+  ASSERT_TRUE(device->run("single_sweep", {}, sink).has_value());
+  sink.done = [this](TestSink const &) { return instrument->count_of("*ESR?") > 0; };
+  EXPECT_TRUE(device->acquire(sink).has_value());
+  EXPECT_TRUE(device->read({}, sink).has_value()); // the lists of a search not made are refused
+  EXPECT_EQ(write("receiver.volume", 0.2).outcome, Outcome::rejected);
+  EXPECT_EQ(levels_of(watch("scan"), 0).size(), 6U);
+  EXPECT_EQ(instrument->count_of("ABOR"), 0U);
+}
+
+TEST_F(Esr, AUnitTurnedAtThePanelDuringAScanGivesNoFrameWithTheOldLabel) {
+  open();
+  instrument->on_command = [this](std::string_view command) {
+    if(command == "INIT2") {
+      instrument->receiver["CALC:UNIT:POW"] = "DBM";
+    }
+  };
+  EXPECT_EQ(measure("scan").channels.at(0).unit, "dBm");
+}
+
+TEST_F(Esr, AUnitTurnedAtThePanelDuringAReadingGivesNoFrameWithTheOldLabel) {
+  open();
+  write("continuous", false);
+  instrument->on_command = [this](std::string_view command) {
+    if(command == "TRAC? SINGLE") {
+      instrument->receiver["CALC:UNIT:POW"] = "DBM";
+    }
+  };
+  EXPECT_EQ(watch("level").channels.at(0).unit, "dBm");
+}
+
+TEST_F(Esr, AReadingSaysOverloadAndWithWhatItWasTaken) {
+  open();
+  write("continuous", false);
+  auto const frame = watch("level");
+  EXPECT_TRUE(frame.overload);
+  EXPECT_TRUE(frame.uncalibrated);
+  EXPECT_NE(find_value(frame.provenance, "level[1].detector"), nullptr);
 }
 
 TEST_F(Esr, AnErrorDuringAMeasurementAbortsIt) {

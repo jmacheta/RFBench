@@ -247,7 +247,11 @@ Result<void> EsrDevice::switch_mode(std::string_view target, Progress &progress)
   auto const sent = scpi.write(target == receiver_mode ? "INST REC" : "INST SAN");
   auto done = sent.has_value() ? wait_ready(options.mode_switch_limit) : std::unexpected(to_device_error(sent.error()));
   progress.not_busy();
-  return done.and_then([this] { return read_mode(); }).and_then([this] { return refresh(); });
+  if(!done.has_value()) {
+    std::ignore = reread(); // the mode may have changed all the same
+    return done;
+  }
+  return reread();
 }
 
 Result<Values> EsrDevice::run(Id const &action, [[maybe_unused]] Values const &arguments, Progress &progress) {
@@ -282,7 +286,8 @@ Result<Values> EsrDevice::preset(Progress &progress) {
   peaks.clear();
   finals.clear();
   look_due = true;
-  return done.transform([] { return Values{}; });
+  // the host reads the schema before the values: it has to be of the mode the preset ends in
+  return done.and_then([this] { return reread(); }).transform([] { return Values{}; });
 }
 
 Result<Values> EsrDevice::measure_peaks(Progress &progress) {
@@ -290,7 +295,9 @@ Result<Values> EsrDevice::measure_peaks(Progress &progress) {
     return fail(Code::invalid_argument, "the peak list is empty", "final_measurement");
   }
   abort_measurement();
-  if(auto const sent = send("FME:AUTO ON"); !sent.has_value()) { // else it waits for a key at every peak
+  taken = true; // the end of a continuous measurement cannot be waited for
+  // else it waits for a key at every peak
+  if(auto const sent = send("INIT2:CONT OFF;:FME:AUTO ON"); !sent.has_value()) {
     return std::unexpected(sent.error());
   }
   if(auto const sent = scpi.write("*CLS;:INIT2:FME;*OPC"); !sent.has_value()) {

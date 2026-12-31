@@ -49,6 +49,11 @@ struct FshFlags {
   bool overload = false;
 };
 
+// A `REAL,32` trace: the `#4` header with its four digits, the levels, the newline.
+inline constexpr std::size_t real32_header_bytes = 6;
+inline constexpr std::size_t real32_data_bytes = 2524;
+inline constexpr std::size_t real32_reply_bytes = real32_header_bytes + real32_data_bytes + 1;
+
 // The 11 values of the network analyzer settings query, in the order.
 struct FshNanSettings {
   double center_hz = 0;          // field 1
@@ -61,7 +66,6 @@ struct FshNanSettings {
   std::string s_parameter;       // field 8: S11, S21, S12 or S22
   double tg_level_dbm = 0;       // field 9: the tracking generator's level
   bool user_calibration = false; // field 10
-  bool continuous = false;       // field 11
 };
 
 // What the network analyzer's status poll reads in one line: the two flags and the eleven settings fields.

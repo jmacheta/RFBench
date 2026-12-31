@@ -31,7 +31,11 @@ extern "C" int LLVMFuzzerTestOneInput(std::uint8_t const *data, std::size_t size
   std::string const input(text.data() + 1, size - 1);
   test_support::QuietHost host;
   test_support::FuzzSink sink{budget};
-  auto opened = plugins::fsh::open_fsh(std::make_unique<test_support::FuzzStream>(input, timeouts, drops), host, sink);
+  plugins::fsh::FshOptions options; // no time is spent waiting for a reply that will not come
+  options.reply_limit = std::chrono::milliseconds(0);
+  options.mode_reply_wait = std::chrono::milliseconds(0);
+  options.mode_switch_limit = std::chrono::milliseconds(0);
+  auto opened = plugins::fsh::open_fsh(std::make_unique<test_support::FuzzStream>(input, timeouts, drops), host, sink, options);
   if(!opened.has_value()) {
     return 0;
   }

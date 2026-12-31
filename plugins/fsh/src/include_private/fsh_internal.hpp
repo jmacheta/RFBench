@@ -407,10 +407,9 @@ private:
   [[nodiscard]] device::Value value_of_spectrum(device::Id const &id) const;
   [[nodiscard]] device::Value value_of_state(device::Id const &id) const;
   [[nodiscard]] device::Values snapshot() const;
-  [[nodiscard]] device::Values shapes_now() const;
   [[nodiscard]] device::Values provenance_now() const;
-  [[nodiscard]] device::Schema schema_of(Mode in_mode) const;
-  [[nodiscard]] device::Schema analyzer_schema() const;
+  [[nodiscard]] device::Schema schema_of(Mode in_mode, bool every_trigger = false) const;
+  [[nodiscard]] device::Schema analyzer_schema(bool video) const;
   [[nodiscard]] device::Schema nan_schema() const;
 
   // write.cpp, commands.cpp
@@ -425,17 +424,18 @@ private:
   [[nodiscard]] bool shapes_id(std::string_view id) const;
   device::Result<void> drop_pending_measurement(WriteState const &state);
   device::Result<bool> apply_mode_write(device::Progress &progress, std::string_view target);
+  device::Result<void> confirm_factors(device::Values const &changes, WriteState &state);
   device::Result<void> send_commands(device::Values const &changes, std::vector<WriteCommand> const &commands, WriteState &state);
   device::Result<void> read_back_transducers(device::Values const &changes, WriteState const &state);
   void apply_continuous(device::Values const &changes, WriteState const &state);
   device::Result<void> reread_settings_after_write();
   void finalize_results(device::Values const &changes, WriteState &state, WindowPlan const &window) const;
-  void report_write_changes(device::WriteReport &report, device::Values const &before, bool shapes_sent);
+  void report_write_changes(device::WriteReport &report, bool shapes_sent);
+  [[nodiscard]] device::scpi::Told::News take_news();
 
   // acquire.cpp, trace_read.cpp
   device::Result<Step> check_mode(device::Sink &sink);
   device::Result<void> poll_status(device::Sink &sink);
-  void report_changes(device::Sink &sink, device::Values const &before);
   device::Result<void> start_measurement(device::Sink &sink);
   device::Result<Step> start_next_measurement(device::Sink &sink, bool mode_checked);
   device::Result<void> step_measurement(device::Sink &sink);
@@ -477,7 +477,7 @@ private:
   transport::Stream *raw_stream; // the stream scpi owns, for the block reads; declared before scpi so it is set first
   transport::Scpi scpi;
   device::Progress *current = nullptr;
-  device::Schema told_schema;
+  device::scpi::Told told;
   std::string model;
   std::string firmware;
   std::string options_text;
@@ -488,7 +488,6 @@ private:
   std::vector<FshTransducerFile> transducer_catalog;
   std::array<TransducerState, 2> transducers;
   Mode mode = Mode::analyzer;
-  bool mode_unreported = false; // a read synced the mode and left the change for the next acquire's mode check
   bool spectrum_unread = false; // opened in the network analyzer mode: transducers and GPS are read when the analyzer mode is first entered
   std::string power_source = "mains";
   std::optional<double> battery_percent;
@@ -496,6 +495,7 @@ private:
   bool armed = false;
   std::uint64_t sequence = 1;
   SteadyTime last_status{};
+  bool flags_due = false; // after a shaping write: polled once a sweep with the new settings has run
 
   FshGpsState gps_state;
   FshGpsPosition gps_position; // reset while the receiver is off or not connected

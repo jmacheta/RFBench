@@ -462,7 +462,6 @@ TEST(Fsh, FshRepliesOfAnotherShapeAreDeviceErrors) {
   EXPECT_EQ(nan_good->s_parameter, "S22");
   EXPECT_DOUBLE_EQ(nan_good->tg_level_dbm, -40);
   EXPECT_FALSE(nan_good->user_calibration);
-  EXPECT_FALSE(nan_good->continuous);
   std::vector<std::string> const nan_bad{
       nan_example + ";0",                // twelve fields
       with_field(nan_example, 1, "x"),   // no number in field 1
@@ -1276,6 +1275,13 @@ TEST(Fsh, AnFshOpensWithNothingSelectedSendsNoStateQueries) {
   EXPECT_EQ(session.log().size(), mark) << "the rejected write sent or read something";
 }
 
+// Without the catalog read before a selection.
+std::vector<std::string> from_the_selection(std::vector<std::string> writes) {
+  auto const selection = std::ranges::find_if(writes, [](std::string const &line) { return line.contains(":SEL '"); });
+  writes.erase(writes.begin(), selection);
+  return writes;
+}
+
 // In the hardware test's order.
 TEST(Fsh, AFshSelectsATransducerFactorAndSwitchesItOn) {
   Session session{"AFshSelectsAndSwitchesATransducerFactor"};
@@ -1301,7 +1307,7 @@ TEST(Fsh, AFshSelectsATransducerFactorAndSwitchesItOn) {
   EXPECT_FALSE(sel_report.schema_changed);
   std::vector<std::string> const select_expected{"CORR:TRAN1:SEL 'HE200A-500-3000.pritrd'\n", "CORR:TRAN1:STAT?;:CORR:TRAN1:UNIT?\n",
                                                  settings_query_text};
-  EXPECT_EQ(session.log().writes_from(select_mark), select_expected);
+  EXPECT_EQ(from_the_selection(session.log().writes_from(select_mark)), select_expected);
 
   // The reverse of the plugin's command order: SEL before ON before UNIT:POW DUVM.
   auto const combo_mark = session.log().size();
@@ -1317,7 +1323,7 @@ TEST(Fsh, AFshSelectsATransducerFactorAndSwitchesItOn) {
   ASSERT_NE(find(combo.changed, "ref_level"), nullptr) << "the factor shifted the reference level";
   EXPECT_DOUBLE_EQ(std::get<double>(*find(combo.changed, "ref_level")), 107.5);
   EXPECT_EQ(std::get<std::string>(*find(combo.changed, "unit.power")), "DUVM");
-  auto const combo_sent = session.log().writes_from(combo_mark);
+  auto const combo_sent = from_the_selection(session.log().writes_from(combo_mark));
   ASSERT_GE(combo_sent.size(), 5U);
   EXPECT_EQ(combo_sent[0], "CORR:TRAN1:SEL 'HE200A-500-3000.pritrd'\n");
   EXPECT_EQ(combo_sent[1], "CORR:TRAN1 ON\n");
@@ -1876,7 +1882,7 @@ constexpr char const *marker_save_query_text =
 
 // In the hardware test's order.
 TEST(Fsh, AnFshWritesAndReadsBackTheMinorSettings) {
-  Session session{"AFshWritesAndReadsBackTheMinorSettings"};
+  Session session{"AFshWritesAndReadsBackTheMinorSettings.video"}; // the video trigger held, so its level is offered
   ASSERT_TRUE(session.ok()) << session.message();
   std::vector<Id> const wanted{Id{"freq.offset"}, Id{"sweep.center_step"}, Id{"display.ref_position"}, Id{"display.scale"}, Id{"trigger.level"}};
   auto const found = session.read(wanted);
@@ -2096,7 +2102,7 @@ TEST(Fsh, AnFshRunsTheNoiseMarkerAction) {
   auto const result_unit = std::ranges::find_if(schema.actions, [](auto const &action) { return action.id == "noise_marker"; });
   ASSERT_NE(result_unit, schema.actions.end());
   ASSERT_EQ(result_unit->results.size(), 1U);
-  EXPECT_EQ(result_unit->results[0].unit, "") << "the density's unit is the level unit per Hz";
+  EXPECT_EQ(result_unit->results[0].unit, "dBm/Hz");
 }
 
 // The two crossings come from FREQ? and the bandwidth from RES?; a sentinel is no value.
@@ -2365,7 +2371,7 @@ struct TenSeconds {
   void phase2() {
     pause(32);
     auto const values = session.read();
-    EXPECT_EQ(values.size(), 49U); // every readable id of the mode
+    EXPECT_EQ(values.size(), 48U); // every readable id of the mode
     EXPECT_EQ(frame().size(), 1U);
   }
   // A write of rbw during the sweep: its report and the next frames.
@@ -2626,7 +2632,7 @@ TEST(Fsh, AnFshReplyLostAfterTheStatusQueryEndsTheMeasurement) {
   ASSERT_FALSE(done.has_value());
   EXPECT_EQ(done.error().code, Code::timeout) << done.error().message;
   EXPECT_GE(took, 0.5); // the reply limit of the session's options
-  EXPECT_LE(took, 0.7);
+  EXPECT_LE(took, std::chrono::duration<double>(rfbench::test_support::latency(700ms)).count());
   auto const mark = session.log().size();
   auto again = session.fresh_sink();
   auto const second_attempt = session.device().acquire(again); // the replay holds no further exchange: only the first write matters
@@ -2655,7 +2661,7 @@ TEST(Fsh, AnFshSettleTimeoutAfterTheStatusQueryEndsTheMeasurement) {
   ASSERT_FALSE(settled.has_value());
   EXPECT_EQ(settled.error().code, Code::timeout) << settled.error().message;
   EXPECT_GE(took, 0.5); // the reply limit of the session's options
-  EXPECT_LE(took, 0.7);
+  EXPECT_LE(took, std::chrono::duration<double>(rfbench::test_support::latency(700ms)).count());
   auto const mark = session.log().size();
   auto again = session.fresh_sink();
   auto const second_attempt = session.device().acquire(again); // the replay holds no further exchange: only the first write matters

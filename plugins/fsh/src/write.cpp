@@ -16,7 +16,6 @@ using namespace rfbench::device;
 
 namespace {
 
-// In one line, which is safe: a factor is selected then.
 // A written mode entry decides, else the copy the plugin holds.
 Mode target_mode_of(Values const &changes, Mode held) {
   for(auto const &entry : changes) {
@@ -62,7 +61,7 @@ std::string FshDevice::check_entry(Schema const &target, Schema const &other, Mo
 // A `.state` entry is validated after the selections it may need. Another point count than the FSH's is accepted without a command:
 // the report carries the count it sweeps.
 void FshDevice::validate_entries(Values const &changes, WriteState &state, bool state_write, Mode in_mode) const {
-  Schema const target = schema_of(in_mode);
+  Schema const target = schema_of(in_mode, true); // the video trigger is judged below, by the span the write ends in
   Schema const other = schema_of(in_mode == Mode::network ? Mode::analyzer : Mode::network);
   auto const check = [&](std::size_t index, bool write_selects) {
     auto const &[id, value] = changes[index];
@@ -86,6 +85,13 @@ void FshDevice::validate_entries(Values const &changes, WriteState &state, bool 
   for(std::size_t const index : deferred) {
     auto const *const number = changes[index].first.starts_with("correction.transducer[1]") ? "1" : "2";
     check(index, state.valid.contains(std::string{"correction.transducer["} + number + "].select"));
+  }
+  if(auto const found = state.valid.find("trigger.source"); in_mode == Mode::analyzer && found != state.valid.end() &&
+                                                            changes[found->second].second == Value{std::string{"video"}} &&
+                                                            plan_window(changes, state, in_mode).span != 0) {
+    state.results[found->second] =
+        WriteResult{.id = found->first, .outcome = Outcome::rejected, .value = Value{}, .message = "the video trigger works only in zero span"};
+    state.valid.erase(found);
   }
 }
 bool FshDevice::shapes_id(std::string_view id) const {
@@ -160,6 +166,35 @@ Result<Values> FshDevice::preset(Progress &progress) {
   ++sequence;
   last_status = SteadyTime::clock::now() - options.status_interval; // the next acquire tells what the preset changed
   return Values{};
+}
+
+// The FSH creates a factor for a name it does not have, so the catalog is read again before a selection.
+Result<void> FshDevice::confirm_factors(Values const &changes, WriteState &state) {
+  std::array<std::string, transducer_count> const select_ids{"correction.transducer[1].select", "correction.transducer[2].select"};
+  if(std::ranges::none_of(select_ids, [&](auto const &id) { return state.valid.contains(id); })) {
+    return {};
+  }
+  if(auto const ok = read_transducers(); !ok.has_value()) {
+    return ok;
+  }
+  auto const reject = [&](std::string const &id, char const *why) {
+    auto const index = state.valid.at(id);
+    state.results[index] = WriteResult{.id = changes[index].first, .outcome = Outcome::rejected, .value = Value{}, .message = why};
+    state.valid.erase(id);
+  };
+  for(std::size_t const slot : iota(std::size_t{0}, transducer_count)) {
+    auto const &select = select_ids[slot];
+    if(!state.valid.contains(select) ||
+       std::ranges::contains(factor_choices(slot), std::get<std::string>(changes[state.valid.at(select)].second), &Choice::id)) {
+      continue;
+    }
+    reject(select, "the instrument no longer has this factor");
+    auto const state_id = "correction.transducer[" + std::to_string(slot + 1) + "].state";
+    if(state.valid.contains(state_id) && transducers[slot].select.empty()) {
+      reject(state_id, "no factor is selected; select one first");
+    }
+  }
+  return {};
 }
 
 // A command the instrument refuses rejects its entries.
@@ -239,24 +274,17 @@ void FshDevice::finalize_results(Values const &changes, WriteState &state, Windo
     }
   }
 }
-// The snapshots pair by id: a mode switch changes the id list itself.
-void FshDevice::report_write_changes(WriteReport &report, Values const &before, bool shapes_sent) {
-  bool shapes_changed = shapes_sent;
-  auto const after = snapshot();
-  for(auto const &[entry_index, value] : enumerate(after)) {
-    auto const found = std::ranges::find_if(before, [&](auto const &old) { return old.first == value.first; });
-    if(found == before.end() || !same_value(found->second, value.second)) {
-      report.changed.push_back(value);
-      shapes_changed = shapes_changed || shapes_id(value.first);
-      if(value.first == "mode") {
-        mode_unreported = false; // the report carries the mode; a read's unreported sync is superseded
-      }
-    }
-  }
-  if(shapes_changed) {
+void FshDevice::report_write_changes(WriteReport &report, bool shapes_sent) {
+  auto const before = sequence;
+  auto news = take_news();
+  if(shapes_sent && sequence == before) { // also when the values held are the old ones
     ++sequence;
+  }
+  if(sequence != before) {
     held_frame.reset();
   }
+  report.changed = std::move(news.values);
+  report.schema_changed = news.schema;
 }
 
 Result<WriteReport> FshDevice::write(Values const &changes, Progress &progress) {
@@ -275,7 +303,6 @@ Result<WriteReport> FshDevice::write(Values const &changes, Progress &progress) 
   Mode const target = target_mode_of(changes, mode);
   WriteState state;
   validate_entries(changes, state, state_write, target);
-  Values const before = snapshot();
   if(auto const dropped = drop_pending_measurement(state); !dropped.has_value()) {
     return std::unexpected(dropped.error());
   }
@@ -299,6 +326,9 @@ Result<WriteReport> FshDevice::write(Values const &changes, Progress &progress) 
       state.valid.erase(changes[index].first);
     }
   }
+  if(auto const ok = confirm_factors(changes, state); !ok.has_value()) {
+    return std::unexpected(ok.error());
+  }
   auto const commands = plan_commands(changes, state, window, target);
   if(auto const sent = send_commands(changes, commands, state); !sent.has_value()) {
     return std::unexpected(sent.error());
@@ -318,10 +348,8 @@ Result<WriteReport> FshDevice::write(Values const &changes, Progress &progress) 
     }
   }
   finalize_results(changes, state, window);
-  report_write_changes(report, before, state.shapes_sent);
-  Schema now = schema();
-  report.schema_changed = now != told_schema;
-  told_schema = std::move(now);
+  report_write_changes(report, state.shapes_sent);
+  flags_due = flags_due || (state.shapes_sent && sweeping); // without a watch the next poll is soon enough
   report.results = std::move(state.results);
   report.settings_sequence = sequence;
   return report;

@@ -13,6 +13,7 @@
 #include <memory>
 #include <optional>
 #include <ranges>
+#include <set>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -102,6 +103,9 @@ struct FakeState {
   // Set by keep_settings: what each single query answers, by mode; the writes change it, a test turns it like a knob.
   std::map<std::string, std::map<std::string, std::string>> held;
   std::map<std::string, std::map<std::string, std::string>> preset;
+  std::set<std::string> refuses;  // commands, by name
+  std::deque<std::string> errors; // the error queue
+  unsigned events = 0;            // the error bits of *ESR?
 };
 
 // As the ASCII trace answers.
@@ -122,11 +126,8 @@ inline std::string real32_block() {
   return out + "\n";
 }
 
-// As the FSH holds a number: inside its limits, a bandwidth on its step.
-inline std::string as_held(std::string const &name, std::string const &value) {
-  static std::map<std::string, std::vector<double>> const steps{
-      {"BAND", {1, 3, 10, 30, 100, 300, 1e3, 3e3, 10e3, 30e3, 100e3, 200e3, 300e3, 1e6, 3e6, 5e6}},
-      {"BAND:VID", {1, 3, 10, 30, 100, 300, 1e3, 3e3, 10e3, 30e3, 100e3, 300e3, 1e6, 3e6}}};
+// The numbers the FSH refuses outside their limits (-222).
+inline bool out_of_range(std::string const &name, std::string const &value) {
   static std::map<std::string, std::pair<double, double>> const limits{{"DISP:TRAC:Y:RLEV:OFFS", {-200, 200}},
                                                                        {"DISP:TRAC:Y", {1, 150}},
                                                                        {"DISP:TRAC:Y:RPOS", {0, 10}},
@@ -137,11 +138,22 @@ inline std::string as_held(std::string const &name, std::string const &value) {
                                                                        {"FREQ:CENT:STEP", {1, 20e9}},
                                                                        {"FREQ:OFFS", {-100e9, 100e9}},
                                                                        {"SOUR:TG:POW", {-40, 0}},
-                                                                       {"FREQ:CENT", {9e3, 20e9}},
                                                                        {"FREQ:SPAN", {0, 20e9}},
-                                                                       {"FREQ:STAR", {0, 20e9}},
-                                                                       {"FREQ:STOP", {0, 20e9}},
                                                                        {"INP:IMP", {50, 75}}};
+  if(name == "FREQ:SPAN" && std::stod(value) > 0 && std::stod(value) < 10) {
+    return true;
+  }
+  auto const found = limits.find(name);
+  return found != limits.end() && (std::stod(value) < found->second.first || std::stod(value) > found->second.second);
+}
+
+// As the FSH holds a number: inside its limits, a bandwidth on its step.
+inline std::string as_held(std::string const &name, std::string const &value) {
+  static std::map<std::string, std::vector<double>> const steps{
+      {"BAND", {1, 3, 10, 30, 100, 300, 1e3, 3e3, 10e3, 30e3, 100e3, 200e3, 300e3, 1e6, 3e6, 5e6}},
+      {"BAND:VID", {1, 3, 10, 30, 100, 300, 1e3, 3e3, 10e3, 30e3, 100e3, 300e3, 1e6, 3e6}}};
+  static std::map<std::string, std::pair<double, double>> const limits{
+      {"FREQ:CENT", {9e3, 20e9}}, {"FREQ:STAR", {0, 20e9}}, {"FREQ:STOP", {0, 20e9}}};
   if(auto const found = limits.find(name); found != limits.end()) {
     return std::to_string(std::clamp(std::stod(value), found->second.first, found->second.second));
   }
@@ -191,6 +203,24 @@ public:
 
   transport::Result<void> write(std::string_view data) override {
     std::string const line{data.substr(0, data.size() - 1)};
+    if(line.starts_with("*CLS")) {
+      state->errors.clear();
+      state->events = 0;
+    }
+    if(auto const why = refusal(line); !why.empty()) {
+      state->errors.emplace_back(why);
+      state->events |= 0x10U;
+      return {};
+    }
+    if(line == "*ESR?" && state->events != 0) {
+      replies.push_back(std::to_string((state->continuous ? 0U : 1U) | std::exchange(state->events, 0U)) + "\n");
+      return {};
+    }
+    if(line == "SYST:ERR?" && !state->errors.empty()) {
+      replies.push_back(state->errors.front() + "\n");
+      state->errors.pop_front();
+      return {};
+    }
     if(!state->held.empty() && keep(line)) {
       return {};
     }
@@ -251,6 +281,51 @@ public:
     return {};
   }
 
+  // The error of a command the documents say is refused, else nothing.
+  [[nodiscard]] std::string refusal(std::string const &line) const {
+    auto const blank = line.find(' ');
+    if(blank == std::string::npos || line.find('?') != std::string::npos) {
+      return "";
+    }
+    std::string const name = line.substr(0, blank);
+    std::string const value = line.substr(blank + 1);
+    if(state->refuses.contains(name)) {
+      return "-221,\"Settings conflict\"";
+    }
+    if(out_of_range(name, value)) {
+      return "-222,\"Data out of range\"";
+    }
+    if(name == "FREQ:STAR" && state->mode == "NAN" && std::stod(value) < 100e3) {
+      return "-222,\"Data out of range\"";
+    }
+    if(name == "TRIG:SOUR" && value == "VID" && span_above_zero()) {
+      return "-221,\"Settings conflict\"";
+    }
+    if(name == "UNIT:POW" && !std::ranges::contains(std::initializer_list<std::string_view>{"DBM", "DBUV", "DBMV", "V", "W"}, value) &&
+       !transducer_selected()) {
+      return "-221,\"Settings conflict\"";
+    }
+    return "";
+  }
+
+  [[nodiscard]] bool span_above_zero() const {
+    auto const held = state->held.find(state->mode);
+    if(held == state->held.end()) {
+      return false;
+    }
+    auto const span = held->second.find("FREQ:SPAN");
+    return span != held->second.end() && std::stod(span->second) > 0;
+  }
+
+  [[nodiscard]] bool transducer_selected() const {
+    auto const held = state->held.find(state->mode);
+    return held == state->held.end() ||
+           std::ranges::any_of(std::initializer_list<char const *>{"CORR:TRAN1:SEL", "CORR:TRAN2:SEL"}, [&](char const *name) {
+             auto const found = held->second.find(name);
+             return found != held->second.end() && found->second.size() > 2;
+           });
+  }
+
   // A query line all of whose parts are held, or a write of a held value.
   bool keep(std::string const &line) {
     auto &held = state->held[state->mode];
@@ -276,7 +351,7 @@ public:
       return true;
     }
     auto const blank = line.find(' ');
-    if(blank == std::string::npos) {
+    if(blank == std::string::npos || line.starts_with("INST ")) { // else the old mode's INST? answers the new one
       return false;
     }
     std::string name = line.substr(0, blank);

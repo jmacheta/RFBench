@@ -36,5 +36,8 @@ extern "C" int LLVMFuzzerTestOneInput(std::uint8_t const *data, std::size_t size
   std::ignore = device.run(Id{"peak_search"}, {}, sink);
   std::ignore = device.run(Id{"final_measurement"}, {}, sink);
   std::ignore = device.acquire(sink);
+  std::ignore = device.write({{Id{"mode"}, Value{std::string{"analyzer"}}}}, sink);
+  std::ignore = device.run(Id{"preset"}, {}, sink);
+  std::ignore = device.acquire(sink);
   return 0;
 }

@@ -169,7 +169,6 @@ Result<void> FshDevice::ensure_tg_auto(Sink &sink) {
     return std::unexpected(device_error("the window answers '" + *start_reply + "' and '" + *stop_reply + "', not numbers"));
   }
   auto const restore = *stop_hz > *start_hz;
-  Values const before = snapshot();
   std::ignore = scpi.write("SOUR:TG:AUTO ON");
   if(restore) {
     std::ignore = scpi.write("FREQ:STAR " + std::format("{:.0f}", *start_hz));
@@ -178,7 +177,7 @@ Result<void> FshDevice::ensure_tg_auto(Sink &sink) {
   if(auto const ok = read_nan_settings(); !ok.has_value()) {
     return ok;
   }
-  report_changes(sink, before);
+  tell_changes(sink);
   if(restore) {
     auto const center_hz = (*start_hz + *stop_hz) / 2;
     auto const span_hz = *stop_hz - *start_hz;

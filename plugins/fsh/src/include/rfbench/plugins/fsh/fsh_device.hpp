@@ -19,7 +19,7 @@ namespace rfbench::plugins::fsh {
 
 // Tuning of the waits of an open device; the defaults are the product's, tests shorten them.
 struct FshOptions {
-  std::chrono::milliseconds status_interval{10000}, sweep_limit_floor{60000}, mode_switch_limit{18000};
+  std::chrono::milliseconds status_interval{2000}, sweep_limit_floor{60000}, mode_switch_limit{18000};
   std::chrono::milliseconds reply_limit{5000};     // a reply or a trace not complete after this is given up
   std::chrono::milliseconds poll_interval{20};     // the pause between two *ESR? polls, and before a trace is asked again
   std::chrono::milliseconds mode_reply_wait{1000}; // the wait for one INST? reply while the instrument switches modes
@@ -27,7 +27,7 @@ struct FshOptions {
 
 /**
  * Opens an FSH over a stream the caller chose: the real device through Driver::open, a test through transport::replay. Checks the
- * identity, enters the spectrum analyzer mode, reads all values.
+ * identity and reads all values of the mode it finds.
  *
  * @param stream the byte stream, already recorded when the address asked for it
  * @param host where to log

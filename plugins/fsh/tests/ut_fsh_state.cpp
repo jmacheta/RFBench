@@ -6,6 +6,7 @@
 
 #include "fsh_parse.hpp"
 #include "fsh_session.hpp"
+#include "rfbench/device/helpers.hpp"
 
 namespace {
 
@@ -165,6 +166,105 @@ TEST(FshState, APresetForgetsTheTraceFormatAndTheArmedSweep) {
   auto after = session.fresh_sink();
   ASSERT_TRUE(session.device().acquire(after).has_value());
   EXPECT_EQ(session.log().count_writes("*CLS;:INIT;*OPC\n", "", mark), 0);
+}
+
+TEST(FshState, ARefusedWriteDuringASweepDoesNotEndIt) {
+  auto state = fake_state();
+  keep_settings(*state);
+  state->held["SAN"]["SWE:TIME"] = "0.001";
+  state->held["SAN"]["*ESR"] = "0";
+  Session session{std::make_unique<FakeFsh>(state)};
+  ASSERT_TRUE(session.ok()) << session.message();
+  session.write({{Id{"continuous"}, Value{false}}});
+  ASSERT_TRUE(session.device().run("single_sweep", {}, session.sink()).has_value());
+  auto started = session.fresh_sink();
+  started.stop_after("*ESR?\n", 1, StopReason::pause);
+  ASSERT_TRUE(session.device().acquire(started).has_value());
+  state->refuses.insert("DISP:TRAC:Y:RPOS");
+  auto const report = session.write({{Id{"display.ref_position"}, Value{std::int64_t{1}}}});
+  ASSERT_EQ(report.results.size(), 1U);
+  EXPECT_EQ(report.results[0].outcome, Outcome::rejected);
+  state->held["SAN"]["*ESR"] = "1";
+  auto sink = session.fresh_sink();
+  auto const done = session.device().acquire(sink);
+  ASSERT_TRUE(done.has_value()) << done.error().message;
+  EXPECT_EQ(sink.frames().size(), 1U);
+}
+
+TEST(FshState, AReadOfOneValueLeavesTheOtherChangesOfThePanelToBeTold) {
+  auto state = fake_state();
+  keep_settings(*state);
+  state->held["SAN"]["SWE:TIME"] = "0.001";
+  Session session{std::make_unique<FakeFsh>(state)};
+  ASSERT_TRUE(session.ok()) << session.message();
+  state->held["SAN"]["BAND"] = "1000";
+  state->held["SAN"]["FREQ:CENT"] = "200000000";
+  session.read({Id{"sweep.center"}});
+  auto sink = session.fresh_sink();
+  sink.idle_after_frames(1);
+  ASSERT_TRUE(session.device().acquire(sink).has_value());
+  Values told;
+  for(auto const &[values, sequence] : sink.changed()) {
+    told.append_range(values);
+  }
+  EXPECT_NE(find(told, "rbw"), nullptr);
+  EXPECT_NE(find(told, "sweep.center"), nullptr);
+  auto const frames = sink.frames();
+  ASSERT_EQ(frames.size(), 1U);
+  EXPECT_EQ(frames[0].settings_sequence, sink.changed().back().second);
+}
+
+TEST(FshState, TheVideoTriggerIsOfferedInZeroSpanOnly) {
+  auto state = fake_state();
+  keep_settings(*state);
+  Session session{std::make_unique<FakeFsh>(state)};
+  ASSERT_TRUE(session.ok()) << session.message();
+  auto const offers_video = [&session] {
+    auto const schema = session.device().schema();
+    return std::ranges::contains(find_parameter(schema.parameters, "trigger.source")->choices, std::string{"video"}, &Choice::id);
+  };
+  EXPECT_FALSE(offers_video());
+  auto const both = session.write({{Id{"trigger.source"}, Value{std::string{"video"}}}, {Id{"sweep.span"}, Value{0.0}}});
+  ASSERT_EQ(both.results.size(), 2U);
+  EXPECT_EQ(both.results[0].outcome, Outcome::applied) << both.results[0].message;
+  EXPECT_TRUE(both.schema_changed);
+  EXPECT_TRUE(offers_video());
+  auto const wide = session.write({{Id{"sweep.span"}, Value{1e6}}, {Id{"trigger.source"}, Value{std::string{"video"}}}});
+  ASSERT_EQ(wide.results.size(), 2U);
+  EXPECT_EQ(wide.results[1].outcome, Outcome::rejected);
+}
+
+TEST(FshState, TheFramesAfterAShapingWriteCarryTheNewFlags) {
+  auto state = fake_state();
+  keep_settings(*state);
+  state->held["SAN"]["SWE:TIME"] = "0.001";
+  Session session{std::make_unique<FakeFsh>(state)};
+  ASSERT_TRUE(session.ok()) << session.message();
+  auto before = session.fresh_sink();
+  before.stop_after("TRAC:DATA? TRACE1\n", 2, StopReason::pause); // the watch goes on, as around a write
+  ASSERT_TRUE(session.device().acquire(before).has_value());
+  ASSERT_FALSE(before.frames().at(0).overload);
+  state->held["SAN"]["STAT:QUES:POW"] = "4";
+  session.write({{Id{"attenuation"}, Value{0.0}}});
+  auto after = session.fresh_sink();
+  after.idle_after_frames(1);
+  ASSERT_TRUE(session.device().acquire(after).has_value());
+  EXPECT_TRUE(after.frames().at(0).overload);
+}
+
+TEST(FshState, AFactorDeletedAtTheInstrumentIsNotSelected) {
+  auto state = fake_state();
+  keep_settings(*state);
+  state->held["SAN"]["MMEM:CAT"] = "1,1,CABLE,pritrd,1,2023,07,25,13,14,48";
+  Session session{std::make_unique<FakeFsh>(state)};
+  ASSERT_TRUE(session.ok()) << session.message();
+  state->held["SAN"]["MMEM:CAT"] = "0,0";
+  auto const report = session.write({{Id{"correction.transducer[1].select"}, Value{std::string{"CABLE.pritrd"}}}});
+  ASSERT_EQ(report.results.size(), 1U);
+  EXPECT_EQ(report.results[0].outcome, Outcome::rejected);
+  EXPECT_EQ(report.results[0].message, "the instrument no longer has this factor");
+  EXPECT_EQ(session.log().count_writes("CORR:TRAN1:SEL 'CABLE.pritrd'\n", ""), 0);
+  EXPECT_TRUE(report.schema_changed);
 }
 
 } // namespace
