@@ -52,20 +52,22 @@ TEST_F(Server, MeasureSetRefusesSettingsThatBreakARule) {
   for(int band = 1; band < 65; ++band) {
     many_bands += R"(,{"f1":0,"f2":1,"max":1})";
   }
-  // without a message, the code alone is checked
+  std::string const format_names = "format is not logmag, phase, delay, swr, mag, re, im or unwrap";
   std::vector<std::pair<nlohmann::json, std::string>> refused{
-      {{{"stream", "nope"}}, ""},
-      {{{"markers", nlohmann::json::array({{{"id", "m1"}, {"kind", "x"}}})}}, ""},
-      {{{"markers", nlohmann::json::array({{{"id", "m1"}, {"kind", "ndb"}, {"of", "m0"}}})}}, ""},
-      {{{"markers", nlohmann::json::array({{{"id", "m1"}, {"kind", "peak"}, {"track", "no"}}})}}, ""},
-      {{{"excursion", -1.0}}, ""},
-      {{{"traces", nlohmann::json::array({{{"id", 1}, {"math", "M1"}}})}}, ""},
-      {{{"traces", nlohmann::json::array({{{"id", 1}, {"offset", 201.0}}})}}, ""},
-      {{{"traces", nlohmann::json::array({{{"id", 1}, {"smoothing", 101.0}}})}}, ""},
-      {{{"delay_aperture", 0}}, ""},
-      {{{"delay_aperture", 4.0}, {"delay_aperture_unit", "points"}}, ""},
-      {{{"limits", nlohmann::json::array({bad_limit})}}, ""},
-      {{{"ripple", nlohmann::json::array({bad_ripple})}}, ""},
+      {{{"stream", "nope"}}, "stream names no trace stream of sim_1"},
+      {{{"markers", nlohmann::json::array({{{"id", "m1"}, {"kind", "x"}}})}}, "marker m1: an x or noise marker needs x"},
+      {{{"markers", nlohmann::json::array({{{"id", "m1"}, {"kind", "ndb"}, {"of", "m0"}}})}}, "marker m1: of names no earlier marker"},
+      {{{"markers", nlohmann::json::array({{{"id", "m1"}, {"kind", "peak"}, {"track", "no"}}})}},
+       "a marker must be an object with the marker fields"},
+      {{{"excursion", -1.0}}, "excursion is not a number of at least 0"},
+      {{{"traces", nlohmann::json::array({{{"id", 1}, {"math", "M1"}}})}},
+       "trace 1: math is not none or an operation -, +, * or / with T<n> or T<n>M<k>"},
+      {{{"traces", nlohmann::json::array({{{"id", 1}, {"offset", 201.0}}})}}, "trace 1: offset is not within -200-200"},
+      {{{"traces", nlohmann::json::array({{{"id", 1}, {"smoothing", 101.0}}})}}, "trace 1: smoothing is not within 0-100"},
+      {{{"delay_aperture", 0}}, "delay_aperture is not above 0"},
+      {{{"delay_aperture", 4.0}, {"delay_aperture_unit", "points"}}, "delay_aperture_unit is not pts or hz"},
+      {{{"limits", nlohmann::json::array({bad_limit})}}, "limit L1: " + format_names},
+      {{{"ripple", nlohmann::json::array({bad_ripple})}}, "ripple R1: " + format_names},
       {traces("nope"), "traces is not an array"},
       {traces(nlohmann::json::array({{{"id", 0}}})), "a trace id is not within 1-12 or used twice"},
       {traces(nlohmann::json::array({{{"id", 13}}})), "a trace id is not within 1-12 or used twice"},
@@ -108,9 +110,7 @@ TEST_F(Server, MeasureSetRefusesSettingsThatBreakARule) {
     ASSERT_TRUE(answer.has_value());
     ASSERT_TRUE(answer->contains("error")) << params.dump().substr(0, 200);
     EXPECT_EQ((*answer)["error"]["code"], "bad_request") << params.dump().substr(0, 200);
-    if(!why.empty()) {
-      EXPECT_EQ((*answer)["error"]["message"], why) << params.dump().substr(0, 200);
-    }
+    EXPECT_EQ((*answer)["error"]["message"], why) << params.dump().substr(0, 200);
   }
   manager->request(client, request(++id, "measure.set", {{"device", "d99"}, {"stream", "spectrum"}}));
   auto const missing = wait_answer(*manager, client, id);

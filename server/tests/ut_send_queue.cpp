@@ -16,6 +16,7 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <future>
 #include <gtest/gtest.h>
 #include <limits>
 #include <memory>
@@ -172,6 +173,49 @@ TEST(SendQueue, TextGoesBeforeQueuedFramesAndAFullStreamStarvesNoOther) {
   EXPECT_EQ(pop_frame(queue), "trace");
   EXPECT_EQ(pop_frame(queue), "1");
   EXPECT_EQ(pop_frame(queue), "2");
+}
+
+TEST(SendQueue, AddedStreamsKeepTheModeTheClientChose) {
+  SendQueue queue;
+  queue.set_streams("d1", {{"rx", Delivery::none}});
+  queue.add_streams("d1", {{"rx", Delivery::all}, {"spectrum", Delivery::latest}});
+  queue.push_frame("d1", "rx", std::make_shared<std::string const>("samples"), false);
+  queue.push_frame("d1", "spectrum", std::make_shared<std::string const>("trace"), false);
+  EXPECT_EQ(pop_frame(queue), "trace");
+  EXPECT_EQ(pop_frame(queue), "");
+}
+
+TEST(SendQueue, ValuesAreMergedOnlyWithTheLastMessageAndTakeItsSettingsSequence) {
+  SendQueue queue;
+  auto const push = [&queue](char const *device, int sequence) {
+    queue.push_text({{"event", "device.values"}, {"params", {{"device", device}, {"values", {{"rbw", sequence}}}, {"settings_sequence", sequence}}}});
+  };
+  std::vector<std::pair<std::string, int>> popped;
+  auto const pop_all = [&queue, &popped] {
+    popped.clear();
+    while(auto const out = queue.pop(std::chrono::milliseconds(0))) {
+      auto const &params = std::get<nlohmann::json>(*out).at("params");
+      popped.emplace_back(params.at("device"), params.at("settings_sequence"));
+    }
+  };
+  push("d1", 1);
+  push("d1", 2);
+  pop_all();
+  EXPECT_EQ(popped, (std::vector<std::pair<std::string, int>>{{"d1", 2}}));
+  push("d1", 3);
+  push("d2", 4);
+  push("d1", 5);
+  pop_all();
+  EXPECT_EQ(popped, (std::vector<std::pair<std::string, int>>{{"d1", 3}, {"d2", 4}, {"d1", 5}}));
+}
+
+TEST(SendQueue, CloseEndsAWaitingPop) {
+  SendQueue queue;
+  auto waiting = std::async(std::launch::async, [&queue] { return queue.pop(std::chrono::minutes(1)); });
+  EXPECT_EQ(waiting.wait_for(std::chrono::milliseconds(50)), std::future_status::timeout);
+  queue.close();
+  ASSERT_EQ(waiting.wait_for(std::chrono::seconds(30)), std::future_status::ready);
+  EXPECT_FALSE(waiting.get().has_value());
 }
 
 TEST(BlockQueue, PastItsBoundTheWaitingBlocksAreDroppedAndTheNextPopSaysSo) {

@@ -257,11 +257,31 @@ TEST_F(Http, AClientThatReadsAgainAfterAShortStallKeepsItsConnection) {
   ASSERT_TRUE(slow.wait_answer(9).has_value());
   slow.send(request(4, "device.watch", {{"device", device}}));
   ASSERT_TRUE(slow.wait_answer(4).has_value());
-  ASSERT_TRUE(slow.wait_binary().has_value());
+  auto const sequence = [&slow] {
+    auto const frame = slow.wait_binary();
+    if(!frame.has_value()) {
+      return std::uint64_t{0};
+    }
+    auto const decoded = rfbench::device::decode_frame(*frame);
+    return decoded.has_value() ? decoded->second.sequence : std::uint64_t{0};
+  };
+  ASSERT_GT(sequence(), 0U);
+  bool const little = WsClient::take_little(server->port());
 
   slow.reads = false;
-  std::this_thread::sleep_for(std::chrono::seconds(4)); // the socket fills first, then the send waits
+  std::this_thread::sleep_for(std::chrono::seconds(2)); // the socket fills first, then the send waits
   slow.reads = true;
+  if(little) {
+    // What waited behind the blocked send was replaced by newer frames.
+    std::uint64_t last = sequence();
+    std::uint64_t jump = 0;
+    for(int count = 0; count < 2000 && jump < 20 && last != 0; ++count) {
+      std::uint64_t const next = sequence();
+      jump = next > last ? next - last : 0;
+      last = next;
+    }
+    EXPECT_GE(jump, 20U) << "the sender was never blocked";
+  }
   EXPECT_FALSE(slow.wait_closed(std::chrono::seconds(2)));
   slow.send(request(5, "device.unwatch", {{"device", device}}));
   auto const answered = slow.wait_answer(5);

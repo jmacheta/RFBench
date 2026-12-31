@@ -222,6 +222,13 @@ TEST_F(Server, OperationsOfTwoDevicesAreToldApart) {
   auto const done_b = wait_event(*manager, second, "operation.done");
   ASSERT_TRUE(done_b.has_value());
   EXPECT_EQ((*done_b)["operation"], operation_b);
+  EXPECT_EQ((*done_b)["error"]["code"], "cancelled") << done_b->dump();
+
+  // The first one's operation still runs: no end of it is queued ahead of this answer.
+  manager->request(first, request(9, "devices.list"));
+  for(auto const &message : texts_until(*manager, first, 9)) {
+    EXPECT_NE(message.value("event", std::string{}), "operation.done") << message.dump();
+  }
 
   manager->request(first, request(7, "operation.cancel", {{"operation", operation_a}}));
   auto const cancelled_a = wait_answer(*manager, first, 7);
@@ -230,6 +237,7 @@ TEST_F(Server, OperationsOfTwoDevicesAreToldApart) {
   auto const done_a = wait_event(*manager, first, "operation.done");
   ASSERT_TRUE(done_a.has_value());
   EXPECT_EQ((*done_a)["operation"], operation_a);
+  EXPECT_EQ((*done_a)["error"]["code"], "cancelled") << done_a->dump();
 }
 
 TEST_F(Server, CancelEndsARunningOperationAsCancelled) {
