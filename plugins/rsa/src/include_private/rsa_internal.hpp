@@ -288,6 +288,7 @@ private:
   static void add_iq_config_step(device::Values const &changes, WriteState &state);
   int send_step(Step const &step, WriteState &state, char const *&function);
   device::Result<void> send_steps(device::Values const &changes, WriteState &state);
+  void drop_window(std::string const &message, WriteState &state) const;
   device::Result<void> restore_center(device::Values const &changes, std::string const &message, WriteState &state);
   void fail_generator_entries(WriteState &state, device::Values const &changes, std::optional<double> const &level_before);
   device::WriteReport build_report(device::Values const &changes, WriteState const &state, device::Values const &before);

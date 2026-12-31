@@ -172,6 +172,9 @@ int RsaDevice::send_step(Step const &step, WriteState &state, char const *&funct
 // write with its Error.
 Result<void> RsaDevice::send_steps(Values const &changes, WriteState &state) {
   for(Step const &step : state.steps) {
+    if(step.entries.empty()) {
+      continue; // its entries were rejected with the window
+    }
     char const *function = "";
     int const status = send_step(step, state, function);
     if(status == v::noError) {
@@ -190,6 +193,16 @@ Result<void> RsaDevice::send_steps(Values const &changes, WriteState &state) {
         return restored;
       }
     }
+    if(step.op == Step::Op::center && !state.sweep_entries.empty()) {
+      drop_window(message, state);
+    }
+    if(step.op == Step::Op::iq_config && !zero_span) { // the dummy span of zero span is taken back
+      state.zero_span = false;
+      state.span_hz = state.initial_span_hz;
+      if(int const sent = send_settings(api, state, limits.minSpan, true); ends_write(classify(sent))) {
+        return std::unexpected{status_error(api, "SPECTRUM_SetSettings", sent)};
+      }
+    }
     if(step.op == Step::Op::output_on) {
       state.generator_failed = true;
     }
@@ -197,7 +210,22 @@ Result<void> RsaDevice::send_steps(Values const &changes, WriteState &state) {
   return {};
 }
 
-// A window is taken whole or not at all: after a refused SetSettings the center sent before it goes back.
+// A window is taken whole or not at all: after a refused center nothing of it is sent.
+void RsaDevice::drop_window(std::string const &message, WriteState &state) const {
+  for(std::size_t const index : state.sweep_entries) {
+    state.rejected[index] = message;
+  }
+  state.center_hz = state.initial_center_hz;
+  state.span_hz = state.initial_span_hz;
+  state.zero_span = zero_span;
+  for(Step &step : state.steps) {
+    if(step.op != Step::Op::center) {
+      std::erase_if(step.entries, [&](std::size_t index) { return std::ranges::contains(state.sweep_entries, index); });
+    }
+  }
+}
+
+// After a refused SetSettings the center sent before it goes back.
 Result<void> RsaDevice::restore_center(Values const &changes, std::string const &message, WriteState &state) {
   auto const center = std::ranges::find(state.steps, Step::Op::center, &Step::op);
   if(state.sweep_entries.empty() || center == state.steps.end() || center->entries.empty()) {

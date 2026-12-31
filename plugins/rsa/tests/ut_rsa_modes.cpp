@@ -57,5 +57,54 @@ TEST_F(Rsa, APresetInIqAndDpxModeStopsTheDeviceAndTheStreamGoesOn) {
   }
 }
 
+Values window_of(Values const &values) {
+  Values out;
+  for(char const *id : {"sweep.center", "sweep.start", "sweep.stop", "sweep.span"}) {
+    out.emplace_back(id, *find(values, id));
+  }
+  return out;
+}
+
+TEST_F(Rsa, ARefusedCenterSendsNoHalfOfTheWindow) {
+  open();
+  auto const before = window_of(values());
+  double const span = fake().settings.span;
+  fake().clear_calls();
+  fake().fail("CONFIG_SetCenterFreq", v::errorFrequencyOutOfRange);
+  auto const report = written({{Id{"sweep.start"}, Value{100e6}}, {Id{"sweep.stop"}, Value{300e6}}});
+  EXPECT_EQ(result_for(report, "sweep.start").outcome, Outcome::rejected);
+  EXPECT_EQ(result_for(report, "sweep.stop").outcome, Outcome::rejected);
+  EXPECT_FALSE(contains(fake().calls(), "SPECTRUM_SetSettings"));
+  EXPECT_EQ(fake().settings.span, span);
+  auto const after = window_of(values());
+  for(auto const &[id, value] : before) {
+    EXPECT_EQ(real(after, id), std::get<double>(value)) << id;
+  }
+}
+
+TEST_F(Rsa, ARefusedCenterKeepsTheOtherSettingsOfTheWrite) {
+  open();
+  double const span = fake().settings.span;
+  fake().fail("CONFIG_SetCenterFreq", v::errorFrequencyOutOfRange);
+  auto const report = written({{Id{"sweep.start"}, Value{100e6}}, {Id{"sweep.stop"}, Value{300e6}}, {Id{"rbw"}, Value{100e3}}});
+  EXPECT_EQ(result_for(report, "rbw").outcome, Outcome::applied) << result_for(report, "rbw").message;
+  EXPECT_EQ(fake().settings.rbw, 100e3);
+  EXPECT_EQ(fake().settings.span, span);
+}
+
+TEST_F(Rsa, ARefusedZeroSpanPutsTheSpanBack) {
+  open();
+  auto const before = window_of(values());
+  double const span = fake().settings.span;
+  fake().fail("IQBLK_SetIQBandwidth", v::errorParameter);
+  auto const report = written({{Id{"sweep.span"}, Value{0.0}}});
+  EXPECT_EQ(result_for(report, "sweep.span").outcome, Outcome::rejected);
+  EXPECT_EQ(fake().settings.span, span);
+  auto const after = window_of(values());
+  for(auto const &[id, value] : before) {
+    EXPECT_EQ(real(after, id), std::get<double>(value)) << id;
+  }
+}
+
 } // namespace
 } // namespace rsa_test
