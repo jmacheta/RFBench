@@ -34,7 +34,7 @@ test.afterEach(async ({ page }) => {
 async function open(page: Page, modulation: string): Promise<void> {
   const [device] = await server.open(address);
   await writeSettings(server, device, [["mode", "iq"]]);
-  await writeSettings(server, device, [["tone.frequency", 100.1e6], ["tone.modulation", modulation]]); // IQ mode has these
+  await writeSettings(server, device, [["tone.frequency", 100.1e6], ["tone.modulation", modulation], ["tone.level", 0]]); // 0 dBm is full scale
   await page.goto(`/#/device/${device}`);
 }
 
