@@ -156,4 +156,24 @@ TEST_F(SiglentFailures, ALateEventStatusIsNotTakenForTheNextReply) {
   EXPECT_EQ(std::get<double>(written.value), 1e9) << "the center read behind the write";
 }
 
+TEST_F(SiglentFailures, AUnitOrWindowChangedAtThePanelDuringASweepLabelsNoFrameWithTheOldOne) {
+  options.status_interval = 1h;
+  open();
+  instrument->sweep = 200ms;
+  ASSERT_TRUE(device->run("single_sweep", {}, sink).has_value());
+  sink.done = [](TestSink const &seen) { return !seen.note.empty(); };
+  ASSERT_TRUE(device->acquire(sink).has_value());
+  for(auto const &[query, reply] : {std::pair{"UNIT:POW", "DBUV"}, std::pair{"FREQ:STOP", "2000000000"}}) {
+    SCOPED_TRACE(query);
+    instrument->analyzer[query] = reply;
+    ASSERT_TRUE(acquire_one().has_value());
+    ASSERT_EQ(sink.frames.size(), 1U);
+    auto const &frame = sink.frames.front();
+    EXPECT_EQ(std::get<std::string>(*find_value(frame.provenance, "unit.power")), "dBµV");
+    EXPECT_EQ(frame.channels.front().unit, "dBµV");
+    EXPECT_EQ(std::get<double>(*find_value(frame.provenance, "sweep.stop")), std::get<Grid>(frame.x.points).stop);
+    ASSERT_TRUE(device->run("single_sweep", {}, sink).has_value());
+  }
+}
+
 } // namespace

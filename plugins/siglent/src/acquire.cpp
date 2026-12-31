@@ -175,7 +175,12 @@ Result<void> SiglentDevice::step_sweep(Sink &sink) {
       armed = armed || sweep.single;
       return std::unexpected(frame.error());
     }
-    sink.frame(*std::move(frame));
+    if(!frame->has_value()) {
+      armed = armed || sweep.single;
+      look_due = true;
+      return {};
+    }
+    sink.frame(**std::move(frame));
     return {};
   }
   if(ended.error().status == transport::Status::aborted) {
@@ -218,7 +223,18 @@ void SiglentDevice::release() {
   std::ignore = scpi.write("*CLS"); // none of these was checked
 }
 
-Result<Frame> SiglentDevice::swept_frame(Pending const &sweep) {
+Result<bool> SiglentDevice::unit_changed() {
+  auto const &table = tables.at(mode);
+  auto const setting = std::ranges::find(table, std::string_view{"unit.power"}, &Setting::id);
+  if(setting == table.end() || !available(*setting)) {
+    return false;
+  }
+  return ask(setting->command + "?")
+      .and_then([&](std::string const &reply) { return value_of(*setting, reply); })
+      .transform([&](Value const &now) { return !same_value(held.at(setting->id), now); });
+}
+
+Result<std::optional<Frame>> SiglentDevice::swept_frame(Pending const &sweep) {
   Frame frame;
   frame.stream = measures_network() ? "s_parameters" : "spectrum";
   frame.settings_sequence = sweep.sequence;
@@ -227,6 +243,31 @@ Result<Frame> SiglentDevice::swept_frame(Pending const &sweep) {
   auto const parameters = schema().parameters;
   std::ranges::copy_if(values(), std::back_inserter(frame.provenance),
                        [&parameters](auto const &entry) { return find_parameter(parameters, entry.first)->shapes_data; });
+  bool const zero_span = !measures_network() && held_number(held, "sweep.span", unknown) == 0; // x is time
+  double start = 0;
+  double stop = held_number(held, "sweep_time", unknown);
+  auto const relabelled = unit_changed();
+  if(!relabelled.has_value()) {
+    return std::unexpected(relabelled.error());
+  }
+  bool changed = *relabelled;
+  if(!zero_span) { // asked with each frame: the panel may have moved the window since the last look
+    auto const edge = [this](std::string_view query) {
+      return ask(query).transform([](std::string const &reply) { return parse_number(reply).value_or(unknown); });
+    };
+    auto const first = edge("FREQ:STAR?");
+    auto const last = first.has_value() ? edge("FREQ:STOP?") : first;
+    if(!last.has_value()) {
+      return std::unexpected(last.error());
+    }
+    start = *first;
+    stop = *last;
+    changed = changed || !took(Value{held_number(held, "sweep.start", start)}, Value{start}) ||
+              !took(Value{held_number(held, "sweep.stop", stop)}, Value{stop});
+  }
+  if(changed) {
+    return std::optional<Frame>{};
+  }
   for(auto const &[index, name] : enumerate(channels())) {
     auto channel = read_channel(name, static_cast<std::size_t>(index) + 1);
     if(!channel.has_value()) {
@@ -240,26 +281,11 @@ Result<Frame> SiglentDevice::swept_frame(Pending const &sweep) {
   if(points < 2 || std::ranges::any_of(frame.channels, [&](Channel const &channel) { return points_of(channel) != points; })) {
     return fail(Code::device_error, std::format("the traces do not have the same {} points", points));
   }
-  bool const zero_span = !measures_network() && held_number(held, "sweep.span", unknown) == 0; // x is time
-  double start = 0;
-  double stop = held_number(held, "sweep_time", unknown);
-  if(!zero_span) { // asked with each frame: the panel may have moved the window since the last look
-    auto const edge = [this](std::string_view query) {
-      return ask(query).transform([](std::string const &reply) { return parse_number(reply).value_or(unknown); });
-    };
-    auto const first = edge("FREQ:STAR?");
-    auto const last = first.has_value() ? edge("FREQ:STOP?") : first;
-    if(!last.has_value()) {
-      return std::unexpected(last.error());
-    }
-    start = *first;
-    stop = *last;
-  }
   if(!std::isfinite(start) || !std::isfinite(stop)) {
     return fail(Code::device_error, "the axis of the sweep is not known");
   }
   frame.x = Axis{.points = Grid{.start = start, .stop = stop, .count = static_cast<std::uint32_t>(points)}, .unit = zero_span ? "s" : "Hz"};
-  return frame;
+  return std::optional{std::move(frame)};
 }
 
 Result<Channel> SiglentDevice::read_channel(std::string const &channel, std::size_t number) {

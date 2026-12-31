@@ -125,7 +125,9 @@ private:
   void abort_sweep();
   void release();
   [[nodiscard]] double expected_seconds() const;
-  device::Result<device::Frame> swept_frame(Pending const &sweep);
+  /** Nothing when the panel changed the unit or the window: the frame would not be what its provenance says. */
+  device::Result<std::optional<device::Frame>> swept_frame(Pending const &sweep);
+  device::Result<bool> unit_changed();
   device::Result<device::Channel> read_channel(std::string const &channel, std::size_t number);
 
   transport::Stream *stream; // owned by scpi
