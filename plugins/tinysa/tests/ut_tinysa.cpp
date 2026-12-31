@@ -278,6 +278,7 @@ std::map<std::string, std::string> open_answers() {
           {"trace", "trace\r\n1: dBm -20.000000000 10.000000000 \r\n"},
           {"vbat", "vbat\r\n4275 mV\r\n"},
           {"status", "status\r\nready\r\n"},
+          {"mode low input", "mode low input\r\n"}, // sent before the first setting or scan
           // asked in the generator mode
           {"modulation", "modulation\r\nusage: modulation off|am|fm|freq|depth|deviation|burst|period|ontime|count|trigger|ctcss [value]\r\n"},
           {"modulation ctcss", "modulation ctcss\r\noff\r\n"}};
@@ -1375,9 +1376,8 @@ TEST(TinySa, ATinySaShortScanAfterALongOneClearsBusy) {
 TEST(TinySa, ATinySaWriteDuringAScanWaitsForItsEndAndDropsThePendingFrame) {
   auto session = open_runner_to_scan(open_session("ATinySaRunsInARunnerForSixtySeconds"));
   ASSERT_TRUE(session->ok());
-  // The three queries behind the mode command take a stop check each, the acquire loop checks twice before a scan and once per read
-  // slice: check 7 sends scan 2 and check 9 pauses within it.
-  session->progress().pause_after_checks(9);
+  // The acquire loop checks twice before a scan and once per read slice: check 4 sends scan 2 and check 6 pauses within it.
+  session->progress().pause_after_checks(6);
   auto const acquired = session->device().acquire(session->progress());
   ASSERT_TRUE(acquired.has_value()) << acquired.error().message;
   ASSERT_EQ(session->progress().frames().size(), 1U);
@@ -1405,7 +1405,7 @@ TEST(TinySa, ATinySaWriteDuringAScanWaitsForItsEndAndDropsThePendingFrame) {
 TEST(TinySa, ATinySaReadDuringAScanKeepsItsFrameForTheNextAcquire) {
   auto session = open_runner_to_scan(open_session("ATinySaRunsInARunnerForSixtySeconds"));
   ASSERT_TRUE(session->ok());
-  session->progress().pause_after_checks(9); // pause mid-scan-2 - it stays pending
+  session->progress().pause_after_checks(6); // pause mid-scan-2 - it stays pending
   auto const acquired = session->device().acquire(session->progress());
   ASSERT_TRUE(acquired.has_value()) << acquired.error().message;
   ASSERT_EQ(session->progress().frames().size(), 1U);
@@ -1938,6 +1938,7 @@ TEST(TinySa, ATinySaRejectsUnusableValuesWithoutSendingAnything) {
                    {Id{"generator.frequency"}, Value{std::string{"x"}}},
                    {Id{"generator.level"}, Value{infinity}},
                    {Id{"generator.output"}, Value{1.0}}};
+  ASSERT_TRUE(session.device->write({{Id{"mode"}, Value{std::string{"analyzer"}}}}, session.progress).has_value());
   auto const sent_before = session.stream->writes.size();
   for(auto const &entry : bad) {
     auto const report = session.device->write({entry}, session.progress);
@@ -2052,6 +2053,7 @@ TEST(TinySa, ATinySaCommandTheDeviceDoesNotKnowRejectsItsEntry) {
   ScriptedSession session;
   ASSERT_NE(session.device, nullptr);
   session.stream->answers["rbw 10"] = "rbw 10\r\n?\r\n";
+  ASSERT_TRUE(session.device->write({{Id{"mode"}, Value{std::string{"analyzer"}}}}, session.progress).has_value());
   auto const report = session.device->write({{Id{"rbw"}, Value{10e3}}}, session.progress);
   ASSERT_TRUE(report.has_value()) << report.error().message;
   EXPECT_EQ(report->results.at(0).outcome, Outcome::rejected);
@@ -2443,7 +2445,8 @@ TEST(TinySa, ATinySaWritesSendTheirCommandsInOrder) {
     std::string_view commands;
   };
   std::vector<Step> const steps{
-      {{{Id{"sweep.start"}, Value{90e6}}, {Id{"sweep.stop"}, Value{100e6}}}, "sweep stop 100000000; sweep start 90000000; rbw; sweeptime"},
+      {{{Id{"sweep.start"}, Value{90e6}}, {Id{"sweep.stop"}, Value{100e6}}},
+       "mode low input; sweep stop 100000000; sweep start 90000000; rbw; attenuate; sweeptime"},
       {{{Id{"sweep.start"}, Value{120e6}}, {Id{"sweep.stop"}, Value{130e6}}}, "sweep stop 130000000; sweep start 120000000; rbw; sweeptime"},
       {{{Id{"rbw"}, Value{11e3}}, {Id{"sweep_time"}, Value{0.5}}, {Id{"sweep.span"}, Value{2e6}}, {Id{"sweep.center"}, Value{98e6}}},
        "sweep start 97000000; sweep stop 99000000; rbw 10; sweeptime 0.5; rbw; sweeptime"},
@@ -2469,7 +2472,7 @@ TEST(TinySa, ATinySaWritesSendTheirCommandsInOrder) {
       {{{Id{"trigger.mode"}, word("normal")}, {Id{"trigger.level"}, Value{-40.0}}}, "trigger -40; trigger normal"},
       {{{Id{"trace[1].mode"}, word("maxh")}}, "calc 1 maxh; calc 1"},
       {{{Id{"calibration.output"}, word("10")}}, "caloutput 10"},
-      {{{Id{"measurement"}, word("channel_power")}}, "mode low input; measure channel_power 98000000 200000; rbw; attenuate; sweeptime; trace"},
+      {{{Id{"measurement"}, word("channel_power")}}, "measure channel_power 98000000 200000; rbw; attenuate; sweeptime; trace"},
       {{{Id{"measurement.channel_width"}, Value{1e5}}}, "measure channel_power 98000000 100000; rbw; sweeptime"},
       {{{Id{"sweep.center"}, Value{99e6}}}, "sweep stop 100000000; sweep start 98000000; measure channel_power 99000000 100000; rbw; sweeptime"},
       {{{Id{"measurement"}, word("off")}}, "measure off; sweep start 98000000; sweep stop 100000000"},
@@ -2590,6 +2593,27 @@ TEST(TinySa, ATinySaSwitchOnAfterAModeTripWhoseReplyIsLostSendsOff) {
   session.stream->answers.erase("output on");
   EXPECT_FALSE(session.device->write({{Id{"generator.output"}, Value{true}}}, session.progress).has_value());
   EXPECT_EQ(session.stream->writes.back(), "output off\r");
+}
+
+// The fake starts as a device that was left a generator: no mode is read, so the write sends it first.
+TEST(TinySa, ATinySaLeftInTheGeneratorModeGetsItsModeBeforeTheFirstSetting) {
+  rfbench::test_support::QuietHost host{std::filesystem::temp_directory_path()};
+  TestProgress progress;
+  for(Values const &changes : {Values{{Id{"preamp"}, true}}, Values{{Id{"sweep.stop"}, 100e6}}}) {
+    auto const log = std::make_shared<std::vector<std::string>>();
+    auto stream = std::make_unique<rfbench::tinysa_fake::FakeTinySa>(log);
+    ASSERT_TRUE(stream->write("mode low output\r").has_value());
+    stream->discard_input();
+    auto device = open_tinysa(std::move(stream), host, progress, quick);
+    ASSERT_TRUE(device.has_value()) << device.error().message;
+    log->clear();
+    ASSERT_TRUE((*device)->write(changes, progress).has_value());
+    ASSERT_FALSE(log->empty());
+    EXPECT_EQ(log->front(), "mode low input") << changes[0].first;
+    auto const start = (*device)->read(std::vector<Id>{"sweep.start"}, progress);
+    ASSERT_TRUE(start.has_value());
+    EXPECT_DOUBLE_EQ(std::get<double>(start->at(0).second), 0.0) << "the analyzer's window, not the generator's 10 MHz";
+  }
 }
 
 } // namespace

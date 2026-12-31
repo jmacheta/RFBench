@@ -27,16 +27,18 @@
 {"t":0.714321,"dir":"rx","data":"sweeptime\r\nusage: sweeptime 0.003..60\r\n 669ms\r\nch> "}
 {"t":0.714399,"dir":"tx","data":"trace\r"}
 {"t":0.718343,"dir":"rx","data":"trace\r\n1: dBm -20.000000000 10.000000000 \r\nch> "}
+{"t":0.718343,"dir":"tx","data":"mode low input\r"}
+{"t":0.718343,"dir":"rx","data":"mode low input\r\nch> "}
 {"t":0.718545,"dir":"tx","data":"sweep start 97950000\r"}
 {"t":0.723295,"dir":"rx","data":"sweep start 97950000\r\nch> "}
 {"t":0.723356,"dir":"tx","data":"sweep stop 98050000\r"}
 {"t":0.850411,"dir":"rx","data":"sweep stop 98050000\r\nch> "}
 {"t":0.850523,"dir":"tx","data":"rbw\r"}
 {"t":0.975423,"dir":"rx","data":"rbw\r\nusage: rbw 0.2..850|auto\r\n30kHz\r\nch> "}
+{"t":0.975423,"dir":"tx","data":"attenuate\r"}
+{"t":0.975423,"dir":"rx","data":"attenuate\r\nusage: attenuate 0..31|auto\r\n  10\r\nch> "}
 {"t":0.975526,"dir":"tx","data":"sweeptime\r"}
 {"t":0.993409,"dir":"rx","data":"sweeptime\r\nusage: sweeptime 0.003..60\r\n 237ms\r\nch> "}
-{"t":0.993623,"dir":"tx","data":"mode low input\r"}
-{"t":0.99744,"dir":"rx","data":"mode low input\r\nch> "}
 {"t":0.997492,"dir":"tx","data":"measure channel_power 98000000 200000\r"}
 {"t":1.1254,"dir":"rx","data":"measure channel_power 98000000 200000\r\nch> "}
 {"t":1.12551,"dir":"tx","data":"rbw\r"}

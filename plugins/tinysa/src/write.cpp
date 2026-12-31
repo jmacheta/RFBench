@@ -199,13 +199,6 @@ std::string TinySaDevice::measure_command() const {
 }
 
 Result<WriteResult> TinySaDevice::write_measurement(std::string const &wanted, WriteState &state) {
-  auto const low = ensure_low_input(state.progress);
-  if(!low.has_value()) {
-    return std::unexpected(low.error());
-  }
-  if(*low) { // the mode may have changed on the device, which resets these
-    state.read_back |= read_rbw | read_attenuation | read_sweep_time;
-  }
   bool const switched_on = wanted == "channel_power";
   auto result = send_and_keep("measurement", switched_on ? measure_command() : "measure off", false, measurement, wanted, state);
   if(!taken(result)) {
@@ -437,6 +430,21 @@ Result<WriteReport> TinySaDevice::write_values(Values const &changes, Progress &
   Values before;
   for(Id const &id : readable_ids(current_schema)) {
     before.emplace_back(id, value_of(id));
+  }
+
+  // No mode is read, so the device may be a generator: it gets its mode before the first setting, as before the first scan.
+  auto const setting_of_a_mode = [this](std::pair<Id, Value> const &change) {
+    auto const &[id, value] = change;
+    return id != "continuous" && id != "sweep.points" && id != "measurement.channel_width" && id != "calibration.output" &&
+           !check_change(current_schema.parameters, id, value).has_value();
+  };
+  bool const moded = std::ranges::contains(changes, Id{"mode"}, &std::pair<Id, Value>::first);
+  if(!mode.has_value() && !moded && std::ranges::any_of(changes, setting_of_a_mode)) {
+    if(auto const low = ensure_low_input(progress); !low.has_value()) {
+      return std::unexpected(low.error());
+    }
+    forget_reset_settings();
+    state.read_back |= read_rbw | read_attenuation | read_sweep_time;
   }
 
   auto const apply = [&](std::size_t index) -> Result<void> {
