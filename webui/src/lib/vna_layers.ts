@@ -15,6 +15,7 @@ export function drawLimitArt(u: uPlot, { limitArt, rippleArt, xValues }: VnaScen
   ctx.font = `${11 * ratio}px ${plot_font}`;
   ctx.textAlign = "center";
   ctx.textBaseline = "top";
+  ctx.lineWidth = ratio;
   for (const table of rippleArt) {
     for (const band of table.bands) {
       const x1 = u.valToPos(band.from, "x", true);
@@ -78,15 +79,16 @@ export function drawTimeArt(u: uPlot, { gateArt, faultArt }: VnaScene, low: bool
   ctx.font = `${11 * ratio}px ${plot_font}`;
   ctx.textAlign = "center";
   ctx.textBaseline = "top";
+  ctx.lineWidth = ratio;
+  const warn = cssColor("--warn", "#8a5a00");
   if (gateArt !== null) {
     const x1 = u.valToPos(gateArt.start, "x", true);
     const x2 = u.valToPos(gateArt.stop, "x", true);
     if (Number.isFinite(x1) && Number.isFinite(x2)) {
-      const color = gateArt.notch ? "#b28600" : "#0057b8";
+      const color = gateArt.notch ? warn : cssColor("--accent", "#0b5cd6");
       ctx.fillStyle = `${color}24`; // ~14 %
       ctx.fillRect(Math.min(x1, x2), u.bbox.top, Math.abs(x2 - x1), u.bbox.height);
       ctx.strokeStyle = color;
-      ctx.lineWidth = 1;
       ctx.beginPath();
       ctx.moveTo(x1, u.bbox.top);
       ctx.lineTo(x1, u.bbox.top + u.bbox.height);
@@ -95,7 +97,7 @@ export function drawTimeArt(u: uPlot, { gateArt, faultArt }: VnaScene, low: bool
       ctx.stroke();
     }
   }
-  ctx.strokeStyle = "#b28600";
+  ctx.strokeStyle = warn;
   ctx.setLineDash([3 * ratio, 3 * ratio]);
   // Labels of close faults would overlap: each takes the first row where it fits, below the badges.
   const placed: { row: number; x1: number; x2: number }[] = [];

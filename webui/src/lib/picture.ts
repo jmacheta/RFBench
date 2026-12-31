@@ -248,7 +248,7 @@ function runTable(run: RunStatus): Table {
   };
 }
 
-function resultFacts(frame: DecodedFrame): Fact[] {
+export function resultFacts(frame: DecodedFrame): Fact[] {
   const readout = measurementOf(measureOfFrame(frame));
   const step = frameStep(frame);
   const headline = headlineOf(readout, step, frame.header.x?.unit ?? "");
@@ -257,8 +257,8 @@ function resultFacts(frame: DecodedFrame): Fact[] {
   }
   const verdict = headline.verdict?.text ?? "";
   return [
-    { label: headline.label, value: headline.value === "" ? headline.note || "no result" : [headline.value, headline.unit, verdict].join(" ").trim(), warn: verdict === "FAIL" },
-    ...rowTexts(readout, frame.header.x.unit ?? "", step).map((row) => ({ label: row.label, value: [row.x, row.value, row.limit, row.margin, row.verdict].filter((part) => part !== "").join("  "), warn: row.verdict === "FAIL" })),
+    { label: headline.label, value: headline.value === "" ? headline.note || "no result" : [headline.value, headline.unit, verdict].join(" ").trim(), fail: verdict === "FAIL" },
+    ...rowTexts(readout, frame.header.x.unit ?? "", step).map((row) => ({ label: row.label, value: [row.x, row.value, row.limit, row.margin, row.verdict].filter((part) => part !== "").join("  "), fail: row.verdict === "FAIL" })),
     ...(headline.value !== "" && headline.note !== "" ? [{ label: "Warning", value: headline.note, warn: true }] : []),
   ];
 }
