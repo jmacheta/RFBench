@@ -950,7 +950,7 @@ TEST(RunTrace, JoinedPartsKeepTheWorstAndAPartWithoutPointsChangesNothing) {
   EXPECT_EQ(two.trace.x, (std::vector<double>{1, 2}));
   ASSERT_TRUE(two.worst.has_value());
   EXPECT_EQ(two.worst->x, 2) << "of equal margins the later one";
-  Joined const none = two.with({}, {.margins = {std::nullopt}});
+  Joined const none = two.with({}, {.x = {}, .level = {}, .limit = {}, .margin = {}, .margins = {std::nullopt}});
   EXPECT_EQ(none.trace.x, two.trace.x);
   EXPECT_EQ(none.worst->x, 2);
   EXPECT_EQ(none.margins, two.margins);
