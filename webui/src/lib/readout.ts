@@ -139,6 +139,9 @@ function lumped(num: (key: keyof PointFormats) => number, series: boolean, omega
   if (!Number.isFinite(reactive) || !(omega > 0)) {
     return { y: "—", yu: "" };
   }
+  if (reactive === 0) {
+    return { y: cornerNumber(resistance), yu: "Ω" };
+  }
   const inductive = reactive > 0 === series;
   const part = formatParts(inductive === series ? Math.abs(reactive) / omega : 1 / (omega * Math.abs(reactive)), inductive ? "H" : "F", 4);
   return { y: `${cornerNumber(resistance)} Ω ${series ? "+" : "∥"} ${part.mantissa}`, yu: part.unit };

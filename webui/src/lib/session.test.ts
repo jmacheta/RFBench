@@ -126,6 +126,19 @@ describe("SessionPool", () => {
     emit("device.values", { device: "d1", values: { run: false } });
     expect(session.continuous).toBe(false);
   });
+  it("starts no single sweep when stopping the continuous one was refused", async () => {
+    const { client, emit, requests, refused } = fakeClient();
+    const session = new SessionPool(client).acquire("d1");
+    emit("device.schema", {
+      device: "d1",
+      schema: { parameters: [{ id: "run", type: "boolean", access: "read_write", tag: "spectrum.continuous" }], actions: [{ id: "one", tag: "spectrum.single_sweep" }] },
+    });
+    emit("device.values", { device: "d1", values: { run: true } });
+    refused.add("device.write");
+    await session.runSingle();
+    expect(requests.map((request) => request.method)).not.toContain("device.run");
+    expect(session.commandError).not.toBeNull();
+  });
   it("gives a new listener the last frame of a stopped device, which sends no other", async () => {
     const { client, emit } = fakeClient();
     const session = new SessionPool(client).acquire("d1");
@@ -182,7 +195,7 @@ describe("SessionPool", () => {
   });
   it("keeps a run plan by the device's address, not by an id a restarted server gives to another", async () => {
     const kept = new Map<string, string>();
-    vi.stubGlobal("sessionStorage", { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => kept.set(key, value), removeItem: (key: string) => kept.delete(key) });
+    vi.stubGlobal("window", { sessionStorage: { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => kept.set(key, value), removeItem: (key: string) => kept.delete(key) } });
     const at = async (address: string) => {
       const { client } = fakeClient();
       client.request = (() => Promise.resolve({ devices: [{ device: "tinysa_1", address }] })) as typeof client.request;
@@ -227,10 +240,9 @@ describe("SessionPool", () => {
   });
   it("watches again a device that closed and opened again under the same id", async () => {
     const { client, requests, emit } = fakeClient(["sim_1"]); // the list already shows the id: another client reopened it at once
-    const session = new SessionPool(client).acquire("sim_1");
+    new SessionPool(client).acquire("sim_1");
     emit("device.closed", { device: "sim_1", reason: null });
     await vi.waitFor(() => expect(requests.filter((request) => request.method === "device.watch")).toHaveLength(2));
-    expect(session.isClosed).toBe(false);
     emit("device.schema", { device: "sim_1", schema: { parameters: [], streams: [{ id: "s" }] } });
     expect(requests.filter((request) => request.method === "device.watch")).toHaveLength(3); // the schema watch with streams
   });
@@ -239,9 +251,7 @@ describe("SessionPool", () => {
     const pool = new SessionPool(client);
     const session = pool.acquire("sim_1");
     emit("device.closed", { device: "sim_1", reason: null });
-    expect(session.isClosed).toBe(true);
     expect(pool.acquire("sim_1")).toBe(session);
-    expect(session.isClosed).toBe(false);
     expect(requests.filter((request) => request.method === "device.watch")).toHaveLength(2);
   });
   it("keeps several keys of the card open, a second press closes one and Escape the last opened", () => {

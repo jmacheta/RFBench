@@ -123,11 +123,8 @@ export function decodeFrame(buffer: ArrayBuffer): DecodedFrame {
     if (offset + count * stride > buffer.byteLength) {
       throw new Error("a frame holds fewer data bytes than its channels name");
     }
-    const values = new Float32Array(count * (spec.complex ? 2 : 1));
-    for (let i = 0; i < values.length; ++i) {
-      values[i] = view.getFloat32(offset, true);
-      offset += 4;
-    }
+    const values = new Float32Array(buffer.slice(offset, offset + count * stride)); // little-endian, as every browser host
+    offset += count * stride;
     channels.push({ id: spec.id, unit: spec.unit, complex: spec.complex, values });
   }
   return { header, channels };
@@ -341,8 +338,8 @@ export class ProtocolClient {
       const begin = counter === null ? 0 : performance.now();
       try {
         this.#dispatch("frame", decodeFrame(event.data));
-      } catch {
-        // A frame this client cannot decode is dropped; the text messages carry the state.
+      } catch (error) {
+        console.error(error); // the frame is dropped; the text messages carry the state
       }
       perfDone(counter, begin);
     }

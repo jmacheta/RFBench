@@ -400,8 +400,11 @@ export function failingPoints(xs: ArrayLike<number>, values: ArrayLike<number>, 
     drawn.reduce<number | null>((best, index) => (best === null || Math.abs(xs[index] - x) < Math.abs(xs[best] - x) ? index : best), null);
   const runs = failing.ranges.map(([from, to]) => {
     const inside = drawn.filter((index) => xs[index] >= from && xs[index] <= to);
+    if (inside.length > 0) {
+      return inside;
+    }
     const fallback = nearest((from + to) / 2);
-    return inside.length > 0 || fallback === null ? inside : [fallback];
+    return fallback === null ? inside : [fallback];
   });
   return { runs, worst: failing.worst === null ? null : nearest(failing.worst) };
 }

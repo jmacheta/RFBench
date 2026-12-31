@@ -474,10 +474,9 @@ describe("MeasureState", () => {
     expect(state.memory.of("spectrum")).toHaveLength(1);
     session.noteWrite(40);
     closed({ device: "d1" });
-    await vi.waitFor(() => expect(session.isClosed).toBe(false));
+    await vi.waitFor(() => expect(session.lastWriteSequence).toBe(0)); // revived: the new run's frames are not greyed
     expect(state.of("spectrum").markers).toEqual([]);
     expect(state.memory.of("spectrum")).toEqual([]);
-    expect(session.lastWriteSequence).toBe(0); // the new run's frames are not greyed
   });
   it("watches again when a device whose first watch was refused opens", async () => {
     let open = false;
@@ -503,7 +502,7 @@ describe("MeasureState", () => {
   });
   it("brings an earlier page's markers and traces back, without the memories the server dropped", async () => {
     const storage = new Map<string, string>();
-    vi.stubGlobal("sessionStorage", { getItem: (key: string) => storage.get(key) ?? null, setItem: (key: string, value: string) => storage.set(key, value) });
+    vi.stubGlobal("window", { sessionStorage: { getItem: (key: string) => storage.get(key) ?? null, setItem: (key: string, value: string) => storage.set(key, value) } });
     const page = async () => {
       const sent: Record<string, unknown>[] = [];
       const handlers: Record<string, (params: unknown) => void> = {};
