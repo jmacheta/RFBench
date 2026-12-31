@@ -30,12 +30,6 @@ struct SafeWrite {
   std::string doc;
 };
 
-/** The values that put the device into its run state, and the action to run after them. */
-struct Running {
-  device::Values values;
-  std::optional<device::Id> action;
-};
-
 /** The cancellable action of check 6 and its arguments. */
 struct CancelAction {
   device::Id id;
@@ -73,7 +67,7 @@ struct Fixture {
   /** The commands that only read or change no state the user sees. */
   std::vector<std::string> read_only;
   std::vector<SafeWrite> safe_writes;
-  std::optional<Running> running;
+  device::Values running;              // written to put the device into its run state; empty: none
   std::uint64_t settings_sequence = 1; // the one the device holds after `open`; above 1 when `open` writes to it
   std::vector<StreamUnit> x_units;
   std::string level_unit; // only for a schema without unit.power; empty: none

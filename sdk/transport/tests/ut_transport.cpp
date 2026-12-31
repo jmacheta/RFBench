@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <chrono>
 #include <csignal>
@@ -747,11 +748,14 @@ TEST(ChildProcess, RunsAProgramAndStopsIt) {
 
 TEST(ChildProcess, StopKillsAProgramThatIgnoresSigterm) {
   // sh traps SIGTERM away; stop() escalates to SIGKILL after the grace time and reaps the process.
-  auto started = rfbench::transport::ChildProcess::start_with_channel("/bin/sh", {"-c", "trap '' TERM; while :; do sleep 0.1; done"});
+  auto started = rfbench::transport::ChildProcess::start_with_channel("/bin/sh", {"-c", "trap '' TERM; echo >&3; while :; do sleep 0.1; done"});
   ASSERT_TRUE(started.has_value());
+  std::array<char, 1> trapped{};
+  ASSERT_TRUE(started->channel.read_some(trapped, rfbench::test_support::latency(5s)).has_value()); // before that SIGTERM ends it
   auto const begin = std::chrono::steady_clock::now();
   started->process.stop(200ms);
   EXPECT_FALSE(started->process.is_running());
+  EXPECT_EQ(started->process.how_it_ended(), "signal 9");
   EXPECT_LT(std::chrono::steady_clock::now() - begin, rfbench::test_support::latency(2s)) << "the kill ends the program within the grace time";
 }
 #else

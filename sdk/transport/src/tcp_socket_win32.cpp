@@ -99,8 +99,9 @@ Result<TcpSocket> TcpSocket::connect(std::string const &host, std::uint16_t port
       int size = sizeof(code);
       // a refused connection is POLLERR and POLLHUP, and its reason is SO_ERROR
       // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): Winsock's signature
-      if(getsockopt(descriptor, SOL_SOCKET, SO_ERROR, reinterpret_cast<char *>(&code), &size) != 0 || code != 0) {
-        return socket_error("connect to " + where, code);
+      bool const asked = getsockopt(descriptor, SOL_SOCKET, SO_ERROR, reinterpret_cast<char *>(&code), &size) == 0;
+      if(!asked || code != 0) {
+        return socket_error("connect to " + where, asked ? code : WSAGetLastError());
       }
       if(!ready.has_value()) {
         return std::unexpected{ready.error()};

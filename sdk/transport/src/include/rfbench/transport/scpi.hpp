@@ -19,6 +19,9 @@ namespace rfbench::transport {
  */
 enum class ScpiErrors { queue, event_status };
 
+/** The error bits of *ESR?: query, device-dependent, execution and command error. */
+inline constexpr unsigned event_status_errors = 0x3CU;
+
 /** What differs between instruments' SCPI; a SCPI profile describes it. */
 struct ScpiDialect {
   ScpiErrors errors = ScpiErrors::queue;

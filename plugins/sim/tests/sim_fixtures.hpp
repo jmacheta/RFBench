@@ -15,7 +15,7 @@ inline conformance::Fixture analyzer_fixture() {
   using device::Value;
   conformance::Fixture analyzer;
   analyzer.x_units = {{"spectrum", "Hz"}};
-  analyzer.running = conformance::Running{.values = {{"continuous", Value{true}}}, .action = std::nullopt};
+  analyzer.running = {{"continuous", Value{true}}};
   analyzer.safe_writes = {
       {"sweep.points", Value{std::int64_t{201}}, Value{std::int64_t{1}}, "the device accepts it and coerces out-of-range values"},
       {"rbw", Value{10000.0}, Value{1.0e12}, "the device accepts it and coerces out-of-range values"},

@@ -90,6 +90,11 @@ ChildProcess::~ChildProcess() { stop(); }
 
 namespace {
 
+std::string describe(int status) {
+  // NOLINTNEXTLINE(hicpp-signed-bitwise): the macros of <sys/wait.h>
+  return WIFSIGNALED(status) ? "signal " + std::to_string(WTERMSIG(status)) : "exit code " + std::to_string(WEXITSTATUS(status));
+}
+
 // The channel goes to descriptor 3, the input is /dev/null, output and error are inherited.
 Result<int> spawn(std::filesystem::path const &program, std::vector<std::string> const &arguments, int channel) {
   // everything the child needs is made before fork, which in a threaded program allows only async-signal-safe calls afterwards
@@ -230,8 +235,7 @@ bool ChildProcess::is_running() {
   int status = 0;
   if(pid != 0 && ::waitpid(pid, &status, WNOHANG) == pid) {
     pid = 0;
-    // NOLINTNEXTLINE(hicpp-signed-bitwise): the macros of <sys/wait.h>
-    ending = WIFSIGNALED(status) ? "signal " + std::to_string(WTERMSIG(status)) : "exit code " + std::to_string(WEXITSTATUS(status));
+    ending = describe(status);
   }
   return pid != 0;
 }
@@ -250,7 +254,10 @@ void ChildProcess::stop(std::chrono::milliseconds grace) {
   ::kill(pid, SIGTERM);
   if(!wait(grace)) {
     ::kill(pid, SIGKILL);
-    ::waitpid(pid, nullptr, 0);
+    int status = 0;
+    if(::waitpid(pid, &status, 0) == pid) {
+      ending = describe(status);
+    }
     pid = 0;
   }
 }

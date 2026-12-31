@@ -46,7 +46,7 @@ Fixture fixture_of(std::shared_ptr<Harness> const &harness, std::string const &l
   };
   fixture.sent = [harness] { return harness->instrument == nullptr ? std::vector<std::string>{} : commands_of(*harness->instrument); };
   fixture.read_only = {"*CLS"};
-  fixture.running = rfbench::conformance::Running{.values = {{"continuous", Value{true}}}, .action = std::nullopt};
+  fixture.running = {{"continuous", Value{true}}};
   fixture.opt_outs = {{Check::stop, "cancel", "it has no action that can be cancelled"}};
   return fixture;
 }

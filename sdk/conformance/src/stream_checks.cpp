@@ -23,28 +23,19 @@ using device::StopReason;
 
 using Clock = std::chrono::steady_clock;
 
-/** False when the write or the action fails. */
+/** False when the write fails. */
 bool start_running(Session &session) {
-  Fixture const &fixture = session.fixture();
-  if(!fixture.running.has_value()) {
+  device::Values const &running = session.fixture().running;
+  if(running.empty()) {
     return true;
   }
-  if(!fixture.running->values.empty()) {
-    auto report = session.write(fixture.running->values);
-    if(!report.has_value()) {
-      ADD_FAILURE() << "the running values do not write: " << report.error().message;
-      return false;
-    }
-    for(auto const &result : report->results) {
-      EXPECT_NE(result.outcome, device::Outcome::rejected) << result.id << " is rejected: " << result.message;
-    }
+  auto const report = session.write(running);
+  if(!report.has_value()) {
+    ADD_FAILURE() << "the running values do not write: " << report.error().message;
+    return false;
   }
-  if(fixture.running->action.has_value()) {
-    auto ran = session.run(*fixture.running->action, {});
-    if(!ran.has_value()) {
-      ADD_FAILURE() << "the running action " << *fixture.running->action << " failed: " << ran.error().message;
-      return false;
-    }
+  for(auto const &result : report->results) {
+    EXPECT_NE(result.outcome, device::Outcome::rejected) << result.id << " is rejected: " << result.message;
   }
   return true;
 }

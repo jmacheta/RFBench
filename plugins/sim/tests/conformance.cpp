@@ -101,7 +101,7 @@ std::vector<Fixture> fixtures() {
   receiver.module = RFBENCH_UT_MODULE_SIM;
   receiver.open = [options](Check, rfbench::device::Host &, rfbench::device::Progress &) { return make_sim_receiver(clock(), options); };
   receiver.x_units = {{"scan", "Hz"}, {"level", "s"}};
-  receiver.running = rfbench::conformance::Running{.values = {{"continuous", rfbench::device::Value{true}}}, .action = std::nullopt};
+  receiver.running = {{"continuous", rfbench::device::Value{true}}};
   receiver.shapes_data_deviations = {{"ref_level", false}};
   receiver.safe_writes = {
       {"receiver.frequency", rfbench::device::Value{30.0e6}, rfbench::device::Value{1.0e12}, "the device accepts it and coerces out-of-range values"},

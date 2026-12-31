@@ -17,7 +17,6 @@ namespace {
 constexpr std::chrono::milliseconds slice{10};
 constexpr std::string_view terminator = "\n"; // ends every command and reply
 constexpr int most_errors = 32;               // read from a queue at once; more are left there
-constexpr unsigned error_bits = 0x3CU;        // query, device-dependent, execution and command error
 constexpr std::array<std::string_view, 4> error_names{"a query error", "a device-dependent error", "an execution error", "a command error"};
 
 [[nodiscard]] std::unexpected<Error> aborted() { return std::unexpected{Error{.status = Status::aborted, .message = "aborted"}}; }
@@ -139,7 +138,7 @@ Result<void> Scpi::check_errors() {
   if(!number.has_value()) {
     return std::unexpected{Error{.status = Status::failed, .message = "the instrument answers '" + *reply + "' to " + std::string{error_query()}}};
   }
-  unsigned const bits = static_cast<unsigned>(number->first) & error_bits;
+  unsigned const bits = static_cast<unsigned>(number->first) & event_status_errors;
   if(bits == 0) {
     return {};
   }
