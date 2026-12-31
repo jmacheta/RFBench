@@ -134,17 +134,8 @@ using Held = std::map<std::string, Value, std::less<>>;
  */
 [[nodiscard]] bool took(Value const &wanted, Value const &now);
 
-/**
- * The order in which the changes of a write are sent.
- *
- * @param parameters of the schema
- * @param changes of the write
- * @param rank of one change, the lower the earlier; the parameter is null for an unknown id
- *
- * @return the indices of the changes; equal ranks keep their order
- */
-[[nodiscard]] std::vector<std::size_t> write_order(std::vector<Parameter> const &parameters, Values const &changes,
-                                                   int (*rank)(Parameter const *parameter, Id const &id));
+/** How many settings of the table stand between this one and being available. */
+[[nodiscard]] int when_depth(std::span<Setting const> table, std::string_view id);
 
 /** What the host was last told. */
 class Told {

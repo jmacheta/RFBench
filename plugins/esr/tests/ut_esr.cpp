@@ -637,4 +637,39 @@ TEST_F(Esr, AnErrorDuringAMeasurementAbortsIt) {
   EXPECT_EQ(instrument->count_of("ABOR"), 1U);
 }
 
+TEST_F(Esr, APairOfAWriteSendsTheSameCommandsInEitherOrder) {
+  std::string mode = "SAN";
+  auto const commands = [this, &mode](Values const &before, Values const &pair) {
+    device.reset();
+    instrument = std::make_shared<Instrument>();
+    instrument->mode = mode;
+    open();
+    for(auto const &[id, value] : before) {
+      write(id, value);
+    }
+    instrument->sent.clear();
+    auto const report = device->write(pair, sink);
+    EXPECT_TRUE(report.has_value());
+    for(auto const &result : report.has_value() ? report->results : std::vector<WriteResult>{}) {
+      EXPECT_NE(result.outcome, Outcome::rejected) << result.id << ": " << result.message;
+    }
+    std::vector<std::string> sent;
+    std::ranges::copy_if(instrument->sent, std::back_inserter(sent), [](std::string const &line) { return !line.contains('?'); });
+    return sent;
+  };
+  auto const either = [&](Values const &before, Values const &pair, std::vector<std::string> const &expected) {
+    auto const forward = commands(before, pair);
+    EXPECT_EQ(forward, commands(before, {pair[1], pair[0]})) << pair[0].first << " and " << pair[1].first;
+    if(!expected.empty()) {
+      EXPECT_EQ(forward, expected) << pair[0].first << " and " << pair[1].first;
+    }
+  };
+  either({}, {{"trigger.level", 2.0}, {"trigger.source", "external"s}}, {});
+  either({}, {{"trace[3].mode", "average"s}, {"trace[3].enabled", true}}, {});
+  mode = "REC"; // the peaks belong to the receiver
+  either({}, {{"peaks.subranges", std::int64_t{5}}, {"peaks.method", "subranges"s}}, {});
+  mode = "SAN";
+  either({}, {{"rbw", 9000.0}, {"rbw.filter", "cispr"s}}, {});
+}
+
 } // namespace

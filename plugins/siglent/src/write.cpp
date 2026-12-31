@@ -10,21 +10,6 @@ namespace rfbench::plugins::siglent {
 
 using namespace rfbench::device;
 
-namespace {
-
-/** The mode decides what the others are, the unit what a level means, and an automatic goes off with a value written after it. */
-int write_rank(Parameter const *parameter, Id const &id) {
-  if(id == "mode") {
-    return 0;
-  }
-  if(id == "unit.power" || (parameter != nullptr && !parameter->auto_of.empty())) {
-    return 1;
-  }
-  return 2;
-}
-
-} // namespace
-
 Result<Values> SiglentDevice::read(std::span<Id const> ids, Progress &progress) {
   ProgressScope const running{current, progress};
   if(!pending.has_value()) { // a running sweep lets nothing through; its settings are those held
@@ -39,7 +24,15 @@ Result<Values> SiglentDevice::read(std::span<Id const> ids, Progress &progress) 
 Result<WriteReport> SiglentDevice::write(Values const &changes, Progress &progress) {
   ProgressScope const running{current, progress};
   auto const parameters = schema().parameters;
-  auto const order = write_order(parameters, changes, write_rank);
+  auto const order = write_order(parameters, changes, [this](Parameter const *parameter, Id const &id, Value const &value) {
+    int rank = write_rank(parameter, id, value);
+    if(rank >= value_rank && rank < output_on_rank) { // a setting another one needs goes before it; the mode may change in this write
+      for(auto const &[name, table] : tables) {
+        rank = std::max(rank, value_rank + when_depth(table, id));
+      }
+    }
+    return rank;
+  });
   WriteReport report;
   report.results.resize(changes.size());
   bool sent = false;
