@@ -110,7 +110,11 @@ Values EsrDevice::values() const {
   return all;
 }
 
-device::scpi::Told::News EsrDevice::take_news() { return told.take(values(), schema(), sequence); }
+device::scpi::Told::News EsrDevice::take_news() {
+  auto news = told.take(values(), schema());
+  sequence += news.shapes_data ? 1 : 0;
+  return news;
+}
 
 Result<void> EsrDevice::read_mode() {
   auto const reply = ask("INST?");
