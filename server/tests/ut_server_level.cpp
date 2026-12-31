@@ -55,7 +55,12 @@ protected:
   std::string open(std::string const &address) { return ok("device.open", {{"address", address}}).value("device", std::string{}); }
 
   using ManagerTest::write;
-  void write(std::string const &id, json changes) { ok("device.write", {{"device", id}, {"changes", std::move(changes)}}); }
+  void write(std::string const &id, json changes) {
+    auto const result = ok("device.write", {{"device", id}, {"changes", std::move(changes)}});
+    if(id == sdr) {
+      written = result.value("settings_sequence", written);
+    }
+  }
 
   // The generator is left in its analyzer mode: the calibration switches it.
   void bench(std::string const &sdr_options = "cable=1") {
@@ -127,7 +132,8 @@ protected:
     for(int count = 0; count < settled; ++count) {
       frame.reset();
       auto const end = std::chrono::steady_clock::now() + limit;
-      while(!frame.has_value() && std::chrono::steady_clock::now() < end) {
+      // a frame of the settings before the last write may still be on its way
+      while((!frame.has_value() || frame->settings_sequence < written) && std::chrono::steady_clock::now() < end) {
         next(client, std::chrono::milliseconds(50));
       }
     }
